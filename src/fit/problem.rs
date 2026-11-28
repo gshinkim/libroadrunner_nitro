@@ -68,7 +68,86 @@ impl Noise {
 /// A row of the parameter table. Bounds and nominal value are linear values (as PEtab); `scale` is the scale the
 /// optimizer works on.
 #[derive(Clone, Debug)]
-pub struct ParamDef { pub id: String, pub scale: Scale, pub lb: f64, pub ub: f64, pub nominal: f64, pub estimate: bool }
+pub struct ParamDef { pub id: String, pub scale: Scale, pub lb: f64, pub ub: f64, pub nominal: f64, pub estimate: bool, pub prior: Option<Prior> }
+
+/// PEtab's prior distributions (objectivePriorType). The plain kinds are densities of the parameter's linear value
+/// x, the parameterScale kinds of its value on its scale; logNormal and logLaplace are of ln x.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PriorKind { Uniform, Normal, Laplace, LogNormal, LogLaplace, ParameterScaleUniform, ParameterScaleNormal, ParameterScaleLaplace }
+
+/// A prior on an estimated parameter: kind and its two parameters (uniform: lower, upper; normal and logNormal:
+/// mean, standard deviation; laplace and logLaplace: location, scale). Its negative log density is added to the
+/// objective (which becomes the negative log posterior, up to a constant).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prior { pub kind: PriorKind, pub a: f64, pub b: f64 }
+
+impl Prior {
+    /// From PEtab's objectivePriorType and objectivePriorParameters ("a;b"). An empty type: no prior.
+    pub fn parse(kind: &str, params: &str) -> Result<Option<Prior>, String> {
+        let kind = match kind.trim() {
+            "" => return Ok(None),
+            "uniform" => PriorKind::Uniform, "normal" => PriorKind::Normal, "laplace" => PriorKind::Laplace,
+            "logNormal" => PriorKind::LogNormal, "logLaplace" => PriorKind::LogLaplace,
+            "parameterScaleUniform" => PriorKind::ParameterScaleUniform, "parameterScaleNormal" => PriorKind::ParameterScaleNormal,
+            "parameterScaleLaplace" => PriorKind::ParameterScaleLaplace,
+            k => return Err(format!("unknown prior type '{k}' (uniform, normal, laplace, logNormal, logLaplace, parameterScaleUniform, \
+                                     parameterScaleNormal, parameterScaleLaplace)")),
+        };
+        let v: Vec<f64> = params.split(';').map(|s| s.trim().parse::<f64>()).collect::<Result<_, _>>()
+            .map_err(|_| format!("prior parameters '{params}': two numbers separated by ';'"))?;
+        let &[a, b] = &v[..] else { return Err(format!("prior parameters '{params}': two numbers separated by ';'")) };
+        Prior::new(kind, a, b).map(Some)
+    }
+
+    pub fn new(kind: PriorKind, a: f64, b: f64) -> Result<Prior, String> {
+        if !(a.is_finite() && b.is_finite()) { return Err("prior parameters must be finite".into()); }
+        match kind {
+            PriorKind::Uniform | PriorKind::ParameterScaleUniform if !(a < b) => Err("uniform prior: lower < upper needed".into()),
+            PriorKind::Uniform | PriorKind::ParameterScaleUniform => Ok(Prior { kind, a, b }),
+            _ if !(b > 0.0) => Err("prior: the standard deviation or scale must be > 0".into()),
+            _ => Ok(Prior { kind, a, b }),
+        }
+    }
+
+    /// Normal in the value it is a density of: it can be written as a residual (v - a) / b.
+    pub fn is_normal(&self) -> bool { matches!(self.kind, PriorKind::Normal | PriorKind::ParameterScaleNormal) }
+    pub fn is_uniform(&self) -> bool { matches!(self.kind, PriorKind::Uniform | PriorKind::ParameterScaleUniform) }
+
+    /// The value the density is of and its derivative with respect to theta (the parameter on its scale).
+    fn arg(&self, scale: Scale, theta: f64) -> (f64, f64) {
+        match self.kind {
+            PriorKind::ParameterScaleUniform | PriorKind::ParameterScaleNormal | PriorKind::ParameterScaleLaplace => (theta, 1.0),
+            _ => (scale.unscale(theta), scale.dunscale(theta)),
+        }
+    }
+
+    /// Negative log density at theta and its derivative with respect to theta (infinity outside the support).
+    pub fn nlp(&self, scale: Scale, theta: f64) -> (f64, f64) {
+        let (v, dv) = self.arg(scale, theta);
+        let (a, b) = (self.a, self.b);
+        let ln2pi = (2.0 * PI).ln();
+        match self.kind {
+            PriorKind::Uniform | PriorKind::ParameterScaleUniform => {
+                if v >= a && v <= b { ((b - a).ln(), 0.0) } else { (f64::INFINITY, 0.0) }
+            }
+            PriorKind::Normal | PriorKind::ParameterScaleNormal => {
+                let z = (v - a) / b;
+                (0.5 * ln2pi + b.ln() + 0.5 * z * z, z / b * dv)
+            }
+            PriorKind::Laplace | PriorKind::ParameterScaleLaplace => ((2.0 * b).ln() + (v - a).abs() / b, (v - a).signum() / b * dv),
+            PriorKind::LogNormal => {
+                if !(v > 0.0) { return (f64::INFINITY, 0.0); }
+                let (l, z) = (v.ln(), (v.ln() - a) / b);
+                (l + 0.5 * ln2pi + b.ln() + 0.5 * z * z, (1.0 / v + z / (b * v)) * dv)
+            }
+            PriorKind::LogLaplace => {
+                if !(v > 0.0) { return (f64::INFINITY, 0.0); }
+                let l = v.ln();
+                ((2.0 * b).ln() + l + (l - a).abs() / b, (1.0 / v + (l - a).signum() / (b * v)) * dv)
+            }
+        }
+    }
+}
 
 /// A condition-table entry: a number, or a parameter-table id.
 #[derive(Clone, Debug)]
@@ -147,7 +226,16 @@ pub struct Data { pub values: Vec<f64>, pub weights: Vec<f64> }
 /// What `evaluate` returns. `grad`, `res`, `jac` are empty unless asked for; `jac` is row-major
 /// (measurements x free parameters).
 #[derive(Clone, Debug, Default)]
-pub struct Eval { pub nllh: f64, pub grad: Vec<f64>, pub res: Vec<f64>, pub jac: Vec<f64> }
+pub struct Eval {
+    /// the objective: negative log likelihood plus the priors' negative log densities
+    pub nllh: f64,
+    pub grad: Vec<f64>,
+    /// residuals: one per measurement, then one per normal prior
+    pub res: Vec<f64>,
+    pub jac: Vec<f64>,
+    /// the priors' part of nllh (0 without priors)
+    pub prior: f64,
+}
 
 
 /// Scratch of one condition, reused across evaluations so the inner loop does not allocate.
@@ -184,6 +272,8 @@ pub struct Problem {
     /// normal noise everywhere and no noise depending on a free parameter or the state: the objective is
     /// 0.5 * sum(res^2) + constant, so least-squares methods apply
     pub least_squares: bool,
+    /// priors of free parameters: (free index, prior)
+    priors: Vec<(usize, Prior)>,
     /// integrator tolerances of every simulation
     pub rtol: f64,
     pub atol: f64,
@@ -610,11 +700,10 @@ impl Problem {
             }
         }
         let dir_ks: Vec<usize> = (0..np).filter(|&k| dep[k]).collect();
-        // A switch time in a rate law that depends on an estimated parameter: moving the switch moves the trajectory,
-        // which forward sensitivities only capture with a jump at the switch (not implemented yet). Refused rather
-        // than give a silently wrong gradient.
-        // least squares: normal noise, noise depending on no state and no free parameter
-        let mut least_squares = def.observables.iter().all(|o| o.noise == Noise::Normal);
+        // least squares: normal noise, noise depending on no state and no free parameter, and priors that are normal
+        // (residuals) or uniform (constant)
+        let priors: Vec<(usize, Prior)> = free.iter().enumerate().filter_map(|(f, &j)| def.params[j].prior.map(|p| (f, p))).collect();
+        let mut least_squares = def.observables.iter().all(|o| o.noise == Noise::Normal) && priors.iter().all(|(_, p)| p.is_normal() || p.is_uniform());
         let is_free = |s: &Slot| matches!(s, Slot::Par(j, _) if def.params[*j].estimate);
         for d in &obs_d {
             for &(sig, l, _) in d {
@@ -648,7 +737,7 @@ impl Problem {
             for (k, &(_, _, q)) in c.meas.iter().enumerate() { loc[q] = (ci, k); }
         }
         Ok(Problem {
-            params: def.params, free, observables: def.observables, measurements: def.measurements, least_squares,
+            params: def.params, free, observables: def.observables, measurements: def.measurements, least_squares, priors,
             rtol: 1e-8, atol: 1e-12, extras, pre, pre_d, obs, obs_d, ph_base, obs_time: ph_base + nph, ph, tconds, conds, base_keys, dir_ks,
             sens: (0..=compartment_models.len()).map(|_| OnceLock::new()).collect(), compartment_models,
             fpos, loc, state_outs: (0..nx as u32).collect(), pool: Mutex::new(vec![]), model,
@@ -924,6 +1013,18 @@ impl Problem {
                     e.jac.extend((0..nf).map(|f| sw * dh * dy[f] / sig));
                 }
             }
+            for &(f, pr) in &self.priors {
+                let (v, d) = pr.nlp(self.params[self.free[f]].scale, theta[f]);
+                if !v.is_finite() { return Err(format!("parameter '{}' is outside the support of its prior", self.params[self.free[f]].id)); }
+                e.prior += v;
+                if grad { e.grad[f] += d; }
+                if res && pr.is_normal() {
+                    let (x, dx) = pr.arg(self.params[self.free[f]].scale, theta[f]);
+                    e.res.push((x - pr.a) / pr.b);
+                    e.jac.extend((0..nf).map(|g| if g == f { dx / pr.b } else { 0.0 }));
+                }
+            }
+            e.nllh += e.prior;
             Ok(e)
         })
     }

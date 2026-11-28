@@ -4,7 +4,7 @@ use crate::api::{inst, run, st};
 use crate::types::*;
 use libc::{c_char, c_int, c_void};
 use roadrunner_nitro::fit::trf::Status;
-use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Prior, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 use std::ptr::null_mut;
 
 type R<T> = Result<T, String>;
@@ -100,7 +100,19 @@ pub unsafe extern "C" fn fitAddParameter(p: FitProblemHandle, id: *const c_char,
         let id = st(id)?;
         if pr.def.params.iter().any(|q| q.id == id) { return Err(format!("parameter '{id}' already added")); }
         let scale = Scale::parse(&opt_st(scale))?;
-        pr.changed().params.push(ParamDef { id, scale, lb: lowerBound, ub: upperBound, nominal: nominalValue, estimate });
+        pr.changed().params.push(ParamDef { id, scale, lb: lowerBound, ub: upperBound, nominal: nominalValue, estimate, prior: None });
+        Ok(true)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitSetParameterPrior(p: FitProblemHandle, id: *const c_char, priorType: *const c_char, a: f64, b: f64) -> bool {
+    run(false, || {
+        let pr = prob(p)?;
+        let id = st(id)?;
+        let prior = Prior::parse(&opt_st(priorType), &format!("{a};{b}"))?;
+        let j = pr.def.params.iter().position(|q| q.id == id).ok_or(format!("parameter '{id}' is not in the parameter table"))?;
+        pr.changed().params[j].prior = prior;
         Ok(true)
     })
 }

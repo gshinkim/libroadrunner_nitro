@@ -286,6 +286,66 @@ T10 = np.array([0, 2, 4, 6, 8, 10, 15, 20, 25, 30.])
 Y10 = np.array([0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6])
 
 
+def test_priors():
+    th = TRUTH.copy()
+    p0 = problem(noise=0.05)
+    p = fit.Problem.from_antimony(MODEL)
+    p.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('normal', 0.8, 0.1))
+    p.add_parameter('k2', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    p.add_parameter('scale', 'log', 0.1, 10, 1.0)
+    for pid in ['full', 'half']:
+        p.add_condition(pid, None if pid == 'full' else {'X0': 5})
+    p.add_observable('S1_obs', 'S1', '0.1')
+    p.add_observable('S1_scaled', 'scale*S1', '0.05', transformation='log10')
+    rng = np.random.default_rng(1)
+    for cond, x0 in [('full', 10.0), ('half', 5.0)]:
+        p.add_measurements(cond, 'S1_obs', TIMES, s1(TIMES, x0) + 0.05 * rng.standard_normal(TIMES.size))
+        p.add_measurements(cond, 'S1_scaled', TIMES, 2.0 * s1(TIMES, x0))
+    # the priors' negative log densities are added: the difference to the same problem without them
+    normal = 0.5 * np.log(2 * np.pi) + np.log(0.1) + 0.5 * ((10 ** th[0] - 0.8) / 0.1) ** 2
+    laplace = np.log(0.4) + abs(th[1] + 0.5) / 0.2
+    assert p.objective(th) - p0.objective(th) == pytest.approx(normal + laplace, rel=1e-9)
+    assert not p.least_squares  # the Laplace prior
+    f, g = p.gradient(th)
+    for k in range(3):
+        e = np.eye(3)[k] * 1e-6
+        assert g[k] == pytest.approx((p.objective(th + e) - p.objective(th - e)) / 2e-6, rel=1e-5, abs=1e-6)
+    with pytest.raises(ValueError):
+        fit.Problem.from_antimony(MODEL).add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('gauss', 0, 1))
+
+
+def test_fit_timecourse_problem_carries_the_estimated_error():
+    # sigma estimated: the returned problem uses s_hat, so its Fisher intervals are the printed ones, and its
+    # objective is that of a problem built with sigma = s_hat
+    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    best = r.result.best
+    fi = r.problem.fisher(best, r.level)
+    for k, i in enumerate(fi.ids):
+        assert (fi.lower_linear[k], fi.upper_linear[k]) == pytest.approx(r.intervals[i], rel=1e-12)
+    np.testing.assert_allclose(r.fisher.sd, fi.sd, rtol=1e-12)
+    q = fit.Problem.from_antimony(SIMPLE)
+    for pid, (lo, hi) in [('k1', (1e-3, 1e3)), ('k2', (1e-3, 1e3))]:
+        q.add_parameter(pid, None, lo, hi, 1.0)
+    q.add_condition('data')
+    q.add_observable('S1', 'S1', repr(r.sigma))
+    q.add_measurements('data', 'S1', T10, Y10)
+    assert r.problem.objective(best) == pytest.approx(q.objective(best), rel=1e-12)
+    # the fit's objective values are on the same footing
+    assert r.result.best_value == pytest.approx(r.problem.objective(best), rel=1e-9)
+    assert r.result.problem is r.problem and r.sigma_estimated
+    # a profile of the returned problem gives intervals close to the Fisher ones (k1, k2 nearly linear here)
+    pr = r.problem.profile(best)
+    for k, i in enumerate(fi.ids):
+        lo, hi = pr.intervals[i]
+        assert abs(lo - fi.lower[k]) < 0.3 * fi.sd[k] and abs(hi - fi.upper[k]) < 0.3 * fi.sd[k], i
+    # sigma given: the problem keeps it, and nothing is rescaled
+    g = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=0.5)
+    assert g.sigma == 0.5 and not g.sigma_estimated
+    fg = g.problem.fisher(g.result.best, g.level)
+    np.testing.assert_allclose(fg.sd, g.fisher.sd, rtol=1e-12)
+    assert g.result.best_value == pytest.approx(g.problem.objective(g.result.best), rel=1e-12)
+
+
 def test_fit_timecourse_matches_curve_fit():
     so = pytest.importorskip('scipy.optimize')
     r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])

@@ -3,7 +3,7 @@
 //!
 //! Covers the core tables, placeholders, pre-equilibration and steady-state measurements (time inf). Features of
 //! later stages (priors) are refused with an error naming the table, row and column, never ignored.
-use super::problem::{Measurement, Noise, ObservableDef, ParamDef, ProblemDef, Scale, Value};
+use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Prior, ProblemDef, Scale, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -113,7 +113,7 @@ pub fn load(yaml: &Path) -> Result<ProblemDef, String> {
 
 fn parameters(t: &Table) -> Result<Vec<ParamDef>, String> {
     let (id, sc, lb, ub, nom, est) = (t.need("parameterId")?, t.col("parameterScale"), t.col("lowerBound"), t.col("upperBound"), t.col("nominalValue"), t.need("estimate")?);
-    for c in ["objectivePriorType", "objectivePriorParameters"] { t.refuse(c, "priors come in stage 3")?; }
+    let (pt, pp) = (t.col("objectivePriorType"), t.col("objectivePriorParameters"));
     let mut out = vec![];
     for (r, row) in t.rows.iter().enumerate() {
         let get = |k: Option<usize>| k.map_or("", |k| row[k].as_str());
@@ -123,6 +123,7 @@ fn parameters(t: &Table) -> Result<Vec<ParamDef>, String> {
             id: row[id].clone(), scale,
             lb: num(get(lb), || t.at(r, "lowerBound"))?, ub: num(get(ub), || t.at(r, "upperBound"))?,
             nominal: num(get(nom), || t.at(r, "nominalValue"))?, estimate,
+            prior: Prior::parse(get(pt), get(pp)).map_err(|e| format!("{}: {e}", t.at(r, "objectivePriorType")))?,
         };
         if p.id.is_empty() { return Err(format!("{}: empty", t.at(r, "parameterId"))); }
         if estimate && (p.lb.is_nan() || p.ub.is_nan()) { return Err(format!("{}: estimated parameter needs both bounds", t.at(r, "lowerBound"))); }

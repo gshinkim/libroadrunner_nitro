@@ -4,7 +4,7 @@ use super::global::{Global, GlobalOptions};
 use super::optimize::{fisher, fit, FitOptions};
 use super::bootstrap::{bootstrap, BootstrapOptions, Kind};
 use super::profile::{profile, ProfileOptions};
-use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Prior, Problem, ProblemDef, Scale, Value};
 use super::trf::Status;
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -64,11 +64,15 @@ impl PyFitProblem {
         Ok(p)
     }
 
-    #[pyo3(signature = (id, scale="lin", lower=f64::NAN, upper=f64::NAN, nominal=f64::NAN, estimate=true))]
-    fn add_parameter(&mut self, id: String, scale: &str, lower: f64, upper: f64, nominal: f64, estimate: bool) -> PyResult<()> {
+    /// prior: None, or (type, a, b) with PEtab's prior types (normal: mean, sd; uniform: lower, upper; ...).
+    #[pyo3(signature = (id, scale="lin", lower=f64::NAN, upper=f64::NAN, nominal=f64::NAN, estimate=true, prior=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_parameter(&mut self, id: String, scale: &str, lower: f64, upper: f64, nominal: f64, estimate: bool,
+                     prior: Option<(String, f64, f64)>) -> PyResult<()> {
         if self.def.params.iter().any(|q| q.id == id) { return Err(verr(format!("parameter '{id}' already added"))); }
         let scale = Scale::parse(scale).map_err(verr)?;
-        self.changed().params.push(ParamDef { id, scale, lb: lower, ub: upper, nominal, estimate });
+        let prior = match prior { None => None, Some((k, a, b)) => Prior::parse(&k, &format!("{a};{b}")).map_err(verr)? };
+        self.changed().params.push(ParamDef { id, scale, lb: lower, ub: upper, nominal, estimate, prior });
         Ok(())
     }
 

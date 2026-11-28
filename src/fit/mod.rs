@@ -22,7 +22,7 @@ pub use bootstrap::{bootstrap, Bootstrap, BootstrapOptions, Kind, Replicate};
 pub use global::{Global, GlobalOptions, GlobalResult};
 pub use optimize::{fisher, fit, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
 pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
-pub use problem::{Data, Eval, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+pub use problem::{Data, Eval, Measurement, Prior, PriorKind, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 
 #[cfg(test)]
 mod tests {
@@ -31,7 +31,7 @@ mod tests {
     fn sbml(ant: &str) -> String { antimony::sbml::write_sbml(&antimony::parse(ant).document) }
 
     fn par(id: &str, scale: Scale, lb: f64, ub: f64, nominal: f64, estimate: bool) -> ParamDef {
-        ParamDef { id: id.into(), scale, lb, ub, nominal, estimate }
+        ParamDef { id: id.into(), scale, lb, ub, nominal, estimate, prior: None }
     }
     fn obs(id: &str, f: &str, noise: &str, dist: Noise, tr: Scale) -> ObservableDef {
         ObservableDef { id: id.into(), formula: f.into(), noise_formula: noise.into(), noise: dist, transform: tr }
@@ -360,6 +360,75 @@ mod tests {
                      cov[0], cov[1], wald[0] as f64 / datasets as f64, wald[1] as f64 / datasets as f64);
             for c in cov { assert!((0.89..=0.99).contains(&c), "{kind:?}: coverage {c}"); }
         }
+    }
+
+    #[test]
+    fn prior_densities() {
+        use std::f64::consts::PI;
+        let ln2pi = (2.0 * PI).ln();
+        // (prior, scale, theta, expected negative log density)
+        let x = 2.0f64;
+        let cases = [
+            (Prior::new(PriorKind::Normal, 1.5, 0.4).unwrap(), Scale::Lin, x, 0.5 * ln2pi + 0.4f64.ln() + 0.5 * ((x - 1.5) / 0.4).powi(2)),
+            (Prior::new(PriorKind::Normal, 1.5, 0.4).unwrap(), Scale::Log10, x.log10(), 0.5 * ln2pi + 0.4f64.ln() + 0.5 * ((x - 1.5) / 0.4).powi(2)),
+            (Prior::new(PriorKind::Laplace, 1.0, 0.5).unwrap(), Scale::Log, x.ln(), (2.0 * 0.5f64).ln() + (x - 1.0f64).abs() / 0.5),
+            (Prior::new(PriorKind::Uniform, 0.5, 4.0).unwrap(), Scale::Lin, x, 3.5f64.ln()),
+            (Prior::new(PriorKind::LogNormal, 0.2, 0.3).unwrap(), Scale::Log10, x.log10(),
+             x.ln() + 0.5 * ln2pi + 0.3f64.ln() + 0.5 * ((x.ln() - 0.2) / 0.3).powi(2)),
+            (Prior::new(PriorKind::LogLaplace, 0.2, 0.3).unwrap(), Scale::Lin, x, (0.6f64).ln() + x.ln() + (x.ln() - 0.2f64).abs() / 0.3),
+            (Prior::new(PriorKind::ParameterScaleNormal, 0.1, 0.2).unwrap(), Scale::Log10, x.log10(),
+             0.5 * ln2pi + 0.2f64.ln() + 0.5 * ((x.log10() - 0.1) / 0.2).powi(2)),
+            (Prior::new(PriorKind::ParameterScaleLaplace, 0.1, 0.2).unwrap(), Scale::Log10, x.log10(), (0.4f64).ln() + (x.log10() - 0.1f64).abs() / 0.2),
+            (Prior::new(PriorKind::ParameterScaleUniform, -1.0, 1.0).unwrap(), Scale::Log10, x.log10(), 2.0f64.ln()),
+        ];
+        for (pr, sc, th, want) in cases {
+            let (v, d) = pr.nlp(sc, th);
+            assert!((v - want).abs() < 1e-12, "{pr:?} {sc:?}: {v} vs {want}");
+            let h = 1e-6;
+            let fd = (pr.nlp(sc, th + h).0 - pr.nlp(sc, th - h).0) / (2.0 * h);
+            assert!((d - fd).abs() < 1e-6 * (1.0 + fd.abs()), "{pr:?} {sc:?}: derivative {d} vs {fd}");
+        }
+        assert!(Prior::new(PriorKind::Uniform, 0.5, 4.0).unwrap().nlp(Scale::Lin, 5.0).0.is_infinite());
+        assert!(Prior::new(PriorKind::LogNormal, 0.0, 1.0).unwrap().nlp(Scale::Lin, -1.0).0.is_infinite());
+        // PEtab text
+        assert_eq!(Prior::parse("parameterScaleNormal", "0.5;2").unwrap(), Some(Prior::new(PriorKind::ParameterScaleNormal, 0.5, 2.0).unwrap()));
+        assert_eq!(Prior::parse("", "").unwrap(), None);
+        assert!(Prior::parse("normal", "1").is_err() && Prior::parse("normal", "1;0").is_err() && Prior::parse("gauss", "0;1").is_err());
+    }
+
+    #[test]
+    fn priors_in_the_objective() {
+        let mut base = Problem::new(exp_problem()).unwrap();
+        (base.rtol, base.atol) = (1e-11, 1e-14);
+        let theta = [4.6, 0.28f64.log10()];
+        let e0 = base.evaluate(&theta, true, true).unwrap();
+        // a normal prior on k (linear value): still least squares, one more residual, nllh + its negative log density
+        let mut def = exp_problem();
+        def.params[1].prior = Some(Prior::new(PriorKind::Normal, 0.25, 0.05).unwrap());
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        assert!(p.least_squares);
+        let e = p.evaluate(&theta, true, true).unwrap();
+        let want = Prior::new(PriorKind::Normal, 0.25, 0.05).unwrap().nlp(Scale::Log10, theta[1]).0;
+        assert!((e.prior - want).abs() < 1e-12 && (e.nllh - e0.nllh - want).abs() < 1e-6, "{} {} {want}", e.nllh, e0.nllh);
+        assert_eq!(e.res.len(), e0.res.len() + 1);
+        fd_check(&p, &theta, 1e-5);
+        // the fit moves k towards the prior's mean
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let r0 = fit(&base, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        assert!((10f64.powf(r.best().x[1]) - 0.25).abs() < (10f64.powf(r0.best().x[1]) - 0.25).abs());
+        // a Laplace prior: not least squares any more, L-BFGS-B, exact gradient
+        let mut def = exp_problem();
+        def.params[0].prior = Some(Prior::new(PriorKind::Laplace, 5.0, 1.0).unwrap());
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        assert!(!p.least_squares);
+        fd_check(&p, &theta, 1e-5);
+        // outside a uniform prior's support: the point cannot be evaluated
+        let mut def = exp_problem();
+        def.params[0].prior = Some(Prior::new(PriorKind::Uniform, 4.0, 6.0).unwrap());
+        let p = Problem::new(def).unwrap();
+        assert!(p.least_squares && p.evaluate(&[3.0, theta[1]], false, false).err().unwrap().contains("outside the support"));
     }
 
     #[test]

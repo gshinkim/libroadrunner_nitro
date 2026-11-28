@@ -92,17 +92,24 @@ class Problem:
 
     # ------------------------------------------------------------ building
 
-    def add_parameter(self, id, scale=None, lower=np.nan, upper=np.nan, nominal=np.nan, estimate=True):
+    def add_parameter(self, id, scale=None, lower=np.nan, upper=np.nan, nominal=np.nan, estimate=True, prior=None):
         """A parameter-table row. Bounds and nominal value are linear values. An id that is a model parameter,
         species or compartment overrides the model's value; other ids can appear in observable and noise
         formulas and in conditions.
 
         scale: 'lin', 'log' or 'log10', the scale the optimizer searches on. None picks log10 for a positive range
         spanning a factor of 100 or more (rate constants, usually), so the search covers every order of magnitude
-        evenly; lin otherwise."""
+        evenly; lin otherwise.
+
+        prior: None, or (type, a, b), PEtab's prior types: 'normal' (mean, sd), 'laplace' (location, scale),
+        'uniform' (lower, upper), 'logNormal' and 'logLaplace' (of the natural log of the value), and
+        'parameterScaleNormal', 'parameterScaleLaplace', 'parameterScaleUniform' (of the value on its scale). Its
+        negative log density is added to the objective."""
         if scale is None:
             scale = _auto_scale(lower, upper)
-        self._p.add_parameter(id, scale, float(lower), float(upper), float(nominal), bool(estimate))
+        if prior is not None:
+            prior = (str(prior[0]), float(prior[1]), float(prior[2]))
+        self._p.add_parameter(id, scale, float(lower), float(upper), float(nominal), bool(estimate), prior)
         return self
 
     def add_condition(self, id, overrides=None):
@@ -600,7 +607,11 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
             values are also used as the first starting point.
     sigma:  the measurement error (standard deviation): one number, a dict per column, or None (the default) to
             estimate one common error from the scatter of the data around the fit, as lmfit and scipy's
-            curve_fit do. The confidence intervals use it.
+            curve_fit do: sqrt(SSR / (n - k)) for n data points and k parameters. The confidence intervals use
+            it, and so does the returned problem (result.problem): its objective, fisher, profile and bootstrap
+            all use the estimated error. Like lmfit and curve_fit, intervals then treat the estimated error as
+            known; with few data points they are somewhat too narrow, since the error was estimated from the
+            same data.
     n_starts, seed: starting points of the multistart fit and the random seed choosing them; with a global method,
             the number of its best points refined by the local fit.
     level:  confidence level of the intervals.
@@ -615,8 +626,7 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
     if not isinstance(params, dict):
         params = {k: None for k in params}
     rr = RoadRunner(sbml)
-    p = Problem(sbml)
-    x0 = []
+    rows = []  # (id, lower, upper, initial)
     for pid, spec in params.items():
         try:
             v = float(rr[pid])
@@ -630,37 +640,48 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
         else:
             lo, hi = float(spec[0]), float(spec[1])
             init = float(spec[2]) if len(spec) > 2 else (v if lo <= v <= hi else np.sqrt(lo * hi) if lo > 0 else 0.5 * (lo + hi))
-        p.add_parameter(pid, None, lo, hi, init)
-        x0.append(init)
-    p.add_condition('data')
-    for name, values in cols.items():
-        sym = _symbol(name)
-        s = sigma.get(name, sigma.get(sym)) if isinstance(sigma, dict) else sigma
-        p.add_observable(name, sym, '1' if s is None else repr(float(s)))
-        ok = ~np.isnan(values)
-        p.add_measurements('data', name, times[ok], values[ok])
+        rows.append((pid, lo, hi, init))
     estimate = sigma is None or (isinstance(sigma, dict) and any(sigma.get(n, sigma.get(_symbol(n))) is None for n in cols))
     if estimate and isinstance(sigma, dict):
         raise ValueError('sigma: give every column an error, or none (to estimate one common error)')
-    start = p.to_scale(x0)
-    lower, upper = p.bounds
-    start = np.clip(start, lower, upper)
+
+    def build(s_est):
+        """The problem, with the given errors, or s_est for every column when the error is estimated."""
+        q = Problem(sbml)
+        for pid, lo, hi, init in rows:
+            q.add_parameter(pid, None, lo, hi, init)
+        q.add_condition('data')
+        for name, values in cols.items():
+            sym = _symbol(name)
+            s = s_est if estimate else (sigma.get(name, sigma.get(sym)) if isinstance(sigma, dict) else sigma)
+            q.add_observable(name, sym, repr(float(s)))
+            ok = ~np.isnan(values)
+            q.add_measurements('data', name, times[ok], values[ok])
+        return q
+
+    # With the error estimated, fit with sigma = 1 (the same estimates for any common sigma), then estimate it
+    # from the residuals.
+    p = build(1.0)
+    start = np.clip(p.to_scale([r[3] for r in rows]), *p.bounds)
     result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method)
     best = result.best
     res = p.residuals(best)
     n, k = len(res), len(best)
     ssr = float(np.sum(res ** 2))
-    fi = p.fisher(best, level)
     if estimate:
         s_hat = np.sqrt(ssr / (n - k)) if n > k else np.nan
-        # the residuals were computed with sigma = 1: scale the covariance by the estimated error
-        z = (fi.upper - fi.x) / np.where(fi.sd > 0, fi.sd, 1)
-        sd = fi.sd * s_hat
-        fi = FisherResult(ids=fi.ids, x=fi.x, sd=sd, lower=fi.x - z * sd, upper=fi.x + z * sd, identifiable=fi.identifiable,
-                          cov=fi.cov * s_hat ** 2, corr=fi.corr, level=fi.level, scales=fi.scales)
+        if np.isfinite(s_hat) and s_hat > 0:
+            # the returned problem carries the estimated error, so its objective, Fisher intervals, profiles and
+            # bootstrap agree with the intervals printed here; the objective values of the fit are converted to it
+            # (every term has sigma = 1 at fit time: nllh(s) = nllh(1) + n ln s + (1/s^2 - 1) SSR / 2)
+            p = build(s_hat)
+            result.value = np.asarray(result.value) + n * np.log(s_hat) + (1 / s_hat ** 2 - 1) * 0.5 * (
+                2 * (np.asarray(result.value) - 0.5 * n * np.log(2 * np.pi)))
+            result.problem = p
         sig, ssr_out = float(s_hat), ssr * s_hat ** 2
     else:
         sig, ssr_out = sigma, None
+    fi = p.fisher(best, level)
     values = p.to_linear(best)
     intervals = {i: (float(lo), float(hi)) for i, lo, hi in zip(fi.ids, fi.lower_linear, fi.upper_linear)}
     return TimecourseFit(values=values, intervals=intervals, identifiable=dict(zip(fi.ids, fi.identifiable)),

@@ -61,6 +61,13 @@ C_DECL_SPEC FitProblemHandle rrcCallConv fitCreateProblemFromSBML(const char* sb
 C_DECL_SPEC bool rrcCallConv fitAddParameter(FitProblemHandle p, const char* id, const char* scale,
                                              double lowerBound, double upperBound, double nominalValue, bool estimate);
 
+/** Set the prior of a parameter-table row already added: priorType is one of PEtab's prior types ("uniform",
+ *  "normal", "laplace", "logNormal", "logLaplace", "parameterScaleUniform", "parameterScaleNormal",
+ *  "parameterScaleLaplace"; NULL or "" removes the prior) with its two parameters a and b (uniform: lower, upper;
+ *  normal and logNormal: mean, standard deviation; laplace and logLaplace: location, scale). The prior's negative
+ *  log density is added to the objective. */
+C_DECL_SPEC bool rrcCallConv fitSetParameterPrior(FitProblemHandle p, const char* id, const char* priorType, double a, double b);
+
 /** Add an experimental condition: n (target, value) pairs. A target is a model parameter, a species (its
  *  initial value, in the species' units) or a compartment (its size: a number or a fixed parameter). A value is a number, a parameter-table id, or "" / "nan" (keep the
  *  model's value). n may be 0. */

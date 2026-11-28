@@ -36,7 +36,7 @@ end";
 /// Two conditions, two observables, n measurement times over [0, tend].
 fn problem(n: usize, tend: f64) -> Problem {
     let sbml = antimony::sbml::write_sbml(&antimony::parse(ANT).document);
-    let p = |id: &str, nominal: f64| ParamDef { id: id.into(), scale: Scale::Log10, lb: 1e-3, ub: 1e3, nominal, estimate: true };
+    let p = |id: &str, nominal: f64| ParamDef { id: id.into(), scale: Scale::Log10, lb: 1e-3, ub: 1e3, nominal, estimate: true, prior: None };
     let mut meas = vec![];
     for c in ["a", "b"] {
         for q in 0..n {
