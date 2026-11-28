@@ -299,9 +299,12 @@ are almost always best searched on a log scale. A log scale needs a lower bound 
 \code{estimate=False} is fixed at its \code{nominal} value. Bounds and nominal values are always given on the
 linear scale.
 
-Give every estimated parameter a \code{nominal} value. It is not taken from the model: left out, it is NaN, and
-\code{p.nominal}, the usual first point to evaluate, cannot be simulated. (The fit itself does not need it: its
-starting points come from the bounds.) An id that is a model
+The \code{nominal} value is the parameter's value when it is fixed, and the problem's nominal point
+(\code{p.nominal}) when it is estimated. Left out, a model parameter, species or compartment takes its value in
+the model (for a species with only substance units, its amount). An extra parameter that is not in the model has
+no value of its own, so give it one; a fixed extra parameter must have one. (The fit itself does not need
+nominal values: its starting points come from the bounds.) \code{parameter\_table()} shows the values the
+problem uses. An id that is a model
 parameter, species or compartment overrides the model's value; an id that is not in the model is an extra
 parameter that observables and conditions can use, such as a scale factor or an offset.
 
