@@ -4,13 +4,13 @@
 The module \code{roadrunner\_nitro.fit} estimates model parameters from measured data. It has three levels:
 
 \begin{itemize}
-  \item \code{fit.ModelFitter}: the same fit as \code{fit\_model}, set up one step at a time (the model, each
-        parameter, each set of measurements, then the fit), with every step checked as it is made. The easiest
-        to read and to teach with (section~\ref{sec:modelfitter}).
   \item \code{fit.fit\_model(model, data, params)}: one table of data, fitted in a single call that returns
         confidence intervals and a plot (section~\ref{sec:timecourse}). The table is a time course, with any
         number of measured species or other quantities, or measurements against another variable such as a
         substrate concentration or a dose (\code{x=}, section~\ref{sec:xvar}).
+  \item \code{fit.ModelFitter}: the same fit as \code{fit\_model}, set up one step at a time (the model, each
+        parameter, each set of measurements, then the fit), with every step checked as it is made. The easiest
+        to read and to teach with (section~\ref{sec:modelfitter}).
   \item \code{fit.Problem}: several experiments, observables that are formulas of the model, measurement error
         models, pre-equilibration, PEtab files and every option of the optimizers (section~\ref{sec:problem}).
 \end{itemize}
@@ -44,8 +44,8 @@ result.plot()                  # the data and the fitted curve (needs matplotlib
 \end{lstlisting}
 \begin{lstlisting}[style=out]
 Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
-  k1 = 0.47004    (95% interval 0.4275 to 0.5168)
-  k2 = 0.18585    (95% interval 0.1652 to 0.2091)
+  k1 = 0.47004    +0.047/-0.043    (95% interval 0.4275 to 0.5168)
+  k2 = 0.18585    +0.023/-0.021    (95% interval 0.1652 to 0.2091)
   measurement error estimated from the scatter of the data: 0.7813
   AIC 27.2125, AICc 31.2125, BIC 28.1202
 \end{lstlisting}
@@ -63,8 +63,13 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
         good. Rate constants are fitted on a log scale, so the interval is not symmetric about the value. A
         parameter the data do not determine is reported as ``not identifiable from these data'' instead of
         with an interval.
+  \item[+0.047/-0.043] How far the 95\% interval reaches above and below the value, for reading the
+        uncertainty at a glance. When the two sides are equal it is written \code{+/- 0.0048}. It is the
+        half-width of the interval, about twice the standard error that lmfit and many other programs print
+        after +/-; the standard errors are in \code{result.stderr} (section~\ref{sec:shortresult}).
   \item[measurement error] The intervals depend on how noisy the data are. Unless you give the error, it is
-        estimated from how far the data lie from the fitted curve (section~\ref{sec:sigma}).
+        estimated from how far the data lie from the fitted curve (section~\ref{sec:sigma}). With priors the
+        line reads ``estimated with the parameters'' (section~\ref{sec:shortpriors}).
   \item[AIC, AICc, BIC] Information criteria, for comparing this model with others fitted to the same data:
         lower is better (section~\ref{sec:aic}).
 \end{description}
@@ -97,7 +102,8 @@ print(result)
 \end{lstlisting}
 
 \code{f.fit()} calls \code{fit\_model} with the pieces collected, so the result is the same \code{ModelFit}
-as in the previous section, with the same printout, plot, intervals and \code{result.problem}. Everything later in
+as in the previous section, with the same printout (here identical to the first fit's), plot, intervals and
+\code{result.problem}. Everything later in
 this section about the result applies to it unchanged.
 
 \paragraph{The steps.}
@@ -283,9 +289,9 @@ print(result)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
 Fit of 2 parameters to 10 data points (10 of 10 starts reached the best fit)
-  k1 = 0.4745     (95% interval 0.4366 to 0.5191)
-  k2 = 0.18797    (95% interval 0.1692 to 0.2102)
-  measurement error estimated from the scatter of the data: 0.7005
+  k1 = 0.4745     +0.045/-0.038    (95% interval 0.4366 to 0.5191)
+  k2 = 0.18797    +0.022/-0.019    (95% interval 0.1692 to 0.2102)
+  measurement error estimated with the parameters: 0.7005
   AIC 27.2583, AICc 31.2583, BIC 28.1661
 \end{lstlisting}
 
@@ -332,9 +338,9 @@ print(result)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
 Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
-  k1 = 0.49284    (95% interval 0.4859 to 0.4998)
-  k2 = 0.29536    (95% interval 0.2906 to 0.3002)
-  k3 = 0.097288   (95% interval 0.09498 to 0.09965)
+  k1 = 0.49284    +0.007/-0.0069   (95% interval 0.4859 to 0.4998)
+  k2 = 0.29536    +/- 0.0048       (95% interval 0.2906 to 0.3002)
+  k3 = 0.097288   +0.0024/-0.0023  (95% interval 0.09498 to 0.09965)
   measurement error estimated from the scatter of the data: 0.2431
   AIC 4.96327, AICc 7.46327, BIC 9.14136
 \end{lstlisting}
@@ -372,6 +378,8 @@ The result holds:
 \begin{itemize}
   \item \code{values} and \code{intervals}: dictionaries by parameter id (an interval end is \code{None} where a
         profile interval is open); \code{identifiable}: whether the data determine each parameter.
+  \item \code{stderr}: one standard error per parameter, on the linear scale, as lmfit reports after +/-.
+        It comes from the Fisher information, so it is NaN when the intervals are profile intervals.
   \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
   \item \code{roadrunner()}: a \code{RoadRunner} of the model with the fitted values set.
   \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time);
@@ -450,15 +458,16 @@ print(result)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
 Fit of 3 parameters to 100 data points (5 of 10 starts reached the best fit)
-  a = 0.50193    (95% interval 0.4948 to 0.5091)
-  k = 3.997      (95% interval 3.987 to 4.007)
-  b = 0.30066    (95% interval 0.2945 to 0.3068)
+  a = 0.50193    +/- 0.0071       (95% interval 0.4948 to 0.5091)
+  k = 3.997      +/- 0.01         (95% interval 3.987 to 4.007)
+  b = 0.30066    +/- 0.0062       (95% interval 0.2945 to 0.3068)
   measurement error estimated from the scatter of the data: 0.01729
   AIC -522.749, AICc -522.328, BIC -512.329
 \end{lstlisting}
 
 The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02), and
-the estimates are lmfit's. lmfit gives standard errors where roadrunner\_nitro gives 95\% intervals. The AIC
+the estimates are lmfit's. So are the standard errors: \code{result.stderr} gives 0.0036, 0.0053 and 0.0031, as
+lmfit prints. The printout's +/- is the half-width of the 95\% interval instead, about twice as large. The AIC
 differs from lmfit's by $n(1 + \ln 2\pi) + 2 = 285.8$ and the BIC by $n(1 + \ln 2\pi) + \ln n = 288.4$, for
 $n = 100$: lmfit leaves out a constant and does not count the estimated error (section~\ref{sec:aic}). Both
 offsets are the same for every model fitted to the same data, so differences between models are the same in
@@ -469,10 +478,12 @@ both.
 \toprule
 lmfit & roadrunner\_nitro \\
 \midrule
-\code{def f(t, a, k, b): return ...} & \code{y := ...} in the model, with \code{time} as the variable \\
+\code{def f(t, a, k, b): return ...} & \code{y := ...} in the model, with \code{time} as the variable, or a
+  parameter named with \code{x=} \\
 \code{params.add('a', value=0.2, min=0, max=1)} & \code{\{'a': (0, 1, 0.2)\}}: lower, upper, starting value \\
 \code{Model(f).fit(y, params, t=t)} & \code{fit\_model(model, \{'time': t, 'y': y\}, params)} \\
-\code{result.params['a'].value}, \code{.stderr} & \code{result.values['a']}, \code{result.intervals['a']} \\
+\code{result.params['a'].value}, \code{.stderr} & \code{result.values['a']}, \code{result.stderr['a']}; and
+  \code{result.intervals['a']}, the 95\% interval \\
 \code{result.aic}, \code{result.bic} & \code{result.aic}, \code{result.bic} (same differences between models;
   section~\ref{sec:aic}) \\
 \code{result.plot\_fit()} & \code{result.plot()} \\
@@ -554,7 +565,7 @@ Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
 \end{lstlisting}
 
 The steady state is $P = (V_m/k_d)\,L/(K + L)$, and the data were made with $V_m = 4$, $K = 2$, $k_d = 0.5$
-and noise of standard deviation 0.1. Only the ratio $V_m/k_d$ shows in a steady state, so $k_d$ is held at its
+and noise of standard deviation about 0.05. Only the ratio $V_m/k_d$ shows in a steady state, so $k_d$ is held at its
 model value; estimating both would leave them not identifiable. The steady state of each dose is found from the
 model's initial state, as in pre-equilibration (section~\ref{sec:preeq}), and its gradient is exact. A model
 whose rates depend on time has no steady state to read, and is refused.
@@ -1218,9 +1229,9 @@ print(result_mm)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
 Fit of 3 parameters to 10 data points (10 of 10 starts reached the best fit)
-  k1 = 0.49023    (95% interval 0.3579 to 0.6716)
-  Vm = 42.872     (95% interval 0.1225 to 1.5e+04)
-  Km = 196.96     (95% interval 0.1954 to 1.985e+05)
+  k1 = 0.49023    +0.18/-0.13      (95% interval 0.3579 to 0.6716)
+  Vm = 42.872     +1.5e+04/-43     (95% interval 0.1225 to 1.5e+04)
+  Km = 196.96     +2e+05/-2e+02    (95% interval 0.1954 to 1.985e+05)
   measurement error estimated from the scatter of the data: 0.83
   AIC 29.0846, AICc 37.0846, BIC 30.2949
 \end{lstlisting}
