@@ -43,6 +43,7 @@ Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
   k1 = 0.47004    (95% interval 0.4275 to 0.5168)
   k2 = 0.18585    (95% interval 0.1652 to 0.2091)
   measurement error estimated from the scatter of the data: 0.7813
+  AIC 27.2125, AICc 31.2125, BIC 28.1202
 \end{lstlisting}
 
 The data were made with $k_1 = 0.5$ and $k_2 = 0.2$ plus noise, and the fit comes out close to those values.
@@ -60,6 +61,8 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
         with an interval.
   \item[measurement error] The intervals depend on how noisy the data are. Unless you give the error, it is
         estimated from how far the data lie from the fitted curve (section~\ref{sec:sigma}).
+  \item[AIC, AICc, BIC] Information criteria, for comparing this model with others fitted to the same data:
+        lower is better (section~\ref{sec:aic}).
 \end{description}
 
 The complete program is \code{examples/python/fit\_simple.py}.
@@ -76,7 +79,9 @@ The data is a table with a time column and one column per measured quantity:
 \begin{itemize}
   \item The time column is called \code{time}, \code{t} or \code{[time]}, in any case.
   \item Each measured column is named by its model symbol: a species (\code{S1} or \code{[S1]}, its
-        concentration), a parameter, or an assignment-rule variable.
+        concentration), a parameter, or an assignment-rule variable. Here both names mean the concentration,
+        unlike in \code{simulate} and \code{r[...]}, where \code{S1} is the amount
+        (chapter~\ref{ch:simulation}); the two are the same in a compartment of size 1.
   \item Every column has as many values as the time column. A missing value is NaN and is skipped, so
         quantities measured at different times can share one table.
   \item The simulation starts at time 0 from the model's initial state.
@@ -127,7 +132,7 @@ import roadrunner_nitro as rn
 
 r = rn.RoadRunner(rn.antimony_to_sbml(model))
 r['k1'], r['k2'] = 0.5, 0.2                  # the values the fit should find
-data = r.simulate(0, 30, 11, ['time', 'S1'])
+data = r.simulate(0, 30, 11, ['time', '[S1]'])   # [S1]: the concentration
 rng = np.random.default_rng(1)
 data[:, 1] += rng.normal(0, 0.5, len(data))  # measurement noise, sd 0.5
 result = fit.fit_timecourse(model, data, ['k1', 'k2'])
@@ -195,6 +200,7 @@ Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
   k2 = 0.29536    (95% interval 0.2906 to 0.3002)
   k3 = 0.097288   (95% interval 0.09498 to 0.09965)
   measurement error estimated from the scatter of the data: 0.2431
+  AIC 4.96327, AICc 7.46327, BIC 9.14136
 \end{lstlisting}
 
 The data were made with $k_1 = 0.5$, $k_2 = 0.3$, $k_3 = 0.1$ and noise of standard deviation 0.3. The
@@ -232,6 +238,8 @@ The result holds:
   \item \code{roadrunner()}: a \code{RoadRunner} of the model with the fitted values set.
   \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time).
   \item \code{plot()}: the data as points and the fit as lines.
+  \item \code{aic}, \code{aicc} and \code{bic}, and \code{k}, the number of parameters they count
+        (section~\ref{sec:aic}).
   \item \code{problem}, \code{result} and \code{fisher}: the \code{Problem}, \code{FitResult} and
         \code{FisherResult} behind the fit (sections~\ref{sec:problem} to~\ref{sec:intervals}).
 \end{itemize}
@@ -240,15 +248,13 @@ The result holds:
 likelihood intervals (section~\ref{sec:intervals}) for the first fit:
 
 \begin{lstlisting}[language=Python]
-result = fit.fit_timecourse(model, data, ['k1', 'k2'], sigma=0.8)
+result = fit.fit_timecourse(model, data, ['k1', 'k2'])
 p = result.problem
 print(p.profile(result.result.best))
 \end{lstlisting}
 
-Give \code{sigma} when you do this. When the error is estimated, the problem itself is built with an error of 1,
-and the estimate is applied only to the intervals \code{fit\_timecourse} reports; a profile or bootstrap of that
-problem would use the error 1. If you do not know the error, fit once without \code{sigma}, then again with
-\code{sigma=result.sigma}.
+When the measurement error was estimated, \code{result.problem} carries the estimate, so profiles, the bootstrap
+and Fisher intervals computed from it use the same error as the intervals \code{fit\_timecourse} printed.
 
 \section{Fitting problems}
 \label{sec:problem}
@@ -423,9 +429,11 @@ profile the problem without the priors as well. The bootstrap fits every replica
 each replicate's estimate is drawn towards the prior too; parametric replicates resample the data, not the
 priors.
 
-\paragraph{The objective value.} \code{objective} and \code{best\_value} include the priors. The prior part is not
-reported on its own yet, so an objective with priors is not directly comparable with a likelihood computed
-without them, such as the reference values published with the PEtab Benchmark Collection.
+\paragraph{The objective value.} \code{objective} and \code{best\_value} include the priors.
+\code{p.objective\_parts(theta)} splits the objective into the negative log-likelihood of the data and the
+priors' part; the first is what compares with a likelihood computed without priors, such as the reference
+values published with the PEtab Benchmark Collection. A fit's \code{log\_likelihood} and information criteria
+(section~\ref{sec:aic}) leave the priors out.
 
 \paragraph{The short form.} \code{fit\_timecourse} has no \code{prior} argument. To use priors there, build the
 problem with \code{fit.Problem} (section~\ref{sec:problem}).
@@ -475,6 +483,7 @@ On the problem built above:
 \begin{lstlisting}[language=Python]
 theta = p.nominal                  # parameters on their scales: log10 here, chosen for the 1e-3 to 1e3 range
 p.objective(theta)
+p.objective_parts(theta)           # (likelihood part, prior part); they add up to the objective
 f, g = p.gradient(theta)           # objective and its gradient
 res = p.residuals(theta)           # least-squares problems only
 res, J = p.residual_jacobian(theta)
@@ -511,10 +520,14 @@ r = p.fit(n_starts=20)
 print(r)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
-<fit.FitResult: best objective 11.63135785, 18 of 20 starts within 1e-3 of it, 20 converged>
-  k1 = 0.47004482
-  k2 = 0.18585472
+<fit.FitResult: best objective 10.72194413, 18 of 20 starts within 1e-3 of it, 20 converged>
+  k1 = 0.47004484
+  k2 = 0.18585473
+  AIC 25.4439, AICc 27.1582, BIC 26.0491 (2 parameters, 10 data points)
 \end{lstlisting}
+
+The AIC here counts 2 parameters, against 3 in the short form's printout: \code{result.problem} holds the
+measurement error the short form estimated, as a fixed value (section~\ref{sec:aic}).
 
 The first line says how many starts ended within $10^{-3}$ of the best objective (an absolute difference in
 the objective) and how many converged. When most starts reach the same best value, it is very likely the global
@@ -603,6 +616,9 @@ multistart fit do not agree, try a global method, and on a hard problem try more
         \code{njev} and \code{nit} count evaluations of the residuals or objective, of the Jacobian or
         gradient, and iterations.
   \item \code{n\_at\_best(tol=1e-3)}, the number of starts that ended within \code{tol} of the best value.
+  \item \code{log\_likelihood}, the log-likelihood of the data at the best start (the objective without the
+        priors, with its sign changed); \code{aic}, \code{aicc} and \code{bic}; and the counts they use,
+        \code{k} estimated parameters and \code{n\_data} measurements (section~\ref{sec:aic}).
   \item \code{global\_stage}, with a global method: the method, its best value, evaluations, generations and
         why it stopped.
   \item \code{to\_dataframe()}, one row per start, and \code{waterfall()}, the values in order, for a
@@ -821,9 +837,8 @@ problems are refused with an error. The Boehm problem of the previous sections e
 
 \paragraph{\code{theta} and the measurement error.} \code{theta} should be the optimum, normally \code{r.best}; at
 any other point the intervals mean nothing. The intervals scale with the measurement error in the problem's
-noise formulas. \code{fit\_timecourse} rescales them by the error it estimates, but \code{p.fisher} on a
-\code{Problem} uses the noise formulas as they are, so for a problem from \code{fit\_timecourse} with an
-estimated error, use \code{result.fisher} rather than \code{result.problem.fisher} (section~\ref{sec:shortresult}).
+noise formulas. For a problem from \code{fit\_timecourse}, those hold the error it estimated, so
+\code{result.problem.fisher(result.result.best)} gives the same intervals as \code{result.fisher}.
 
 \paragraph{When they mislead.} Wald intervals assume the model is close to linear in its parameters over the
 interval. For a nonlinear model they can be too narrow or too wide, and are symmetric on the parameter's scale
@@ -864,6 +879,65 @@ Bootstrap & minutes & the distribution of the estimates; check a parameter at a 
 \bottomrule
 \end{tabularx}
 \end{center}
+
+\section{Comparing models}
+\label{sec:aic}
+
+When several models could explain the same data, information criteria weigh how well each fits against how many
+parameters it needs. Every fit reports three:
+\[
+  \mathrm{AIC} = 2k - 2\ln L, \qquad
+  \mathrm{AICc} = \mathrm{AIC} + \frac{2k(k+1)}{n-k-1}, \qquad
+  \mathrm{BIC} = k \ln n - 2\ln L,
+\]
+where $L$ is the likelihood of the data at the best fit, $k$ the number of estimated parameters and $n$ the
+number of measurements. Lower is better. AICc corrects AIC for small data sets and is the one to use when $n$ is
+less than about 40 times $k$; BIC penalizes parameters more heavily as $n$ grows.
+
+Here the data of the first fit (section~\ref{sec:timecourse}) are fitted again with \code{S1} removed by a
+saturating Michaelis--Menten rate law instead of a first-order one:
+
+\begin{lstlisting}[language=Python]
+mm = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> ;    Vm*S1/(Km + S1)
+    X0 = 10; S1 = 0; k1 = 1; Vm = 5; Km = 10
+"""
+result_mm = fit.fit_timecourse(mm, data, ['k1', 'Vm', 'Km'])
+print(result_mm)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 3 parameters to 10 data points (10 of 10 starts reached the best fit)
+  k1 = 0.49023    (95% interval 0.3579 to 0.6716)
+  Vm = 42.872     (95% interval 0.1225 to 1.5e+04)
+  Km = 196.96     (95% interval 0.1954 to 1.985e+05)
+  measurement error estimated from the scatter of the data: 0.83
+  AIC 29.0846, AICc 37.0846, BIC 30.2949
+\end{lstlisting}
+
+The first-order model scored AIC 27.2 and AICc 31.2; the Michaelis--Menten model scores 29.1 and 37.1. The
+extra parameter does not pay for itself, and the intervals show why: with $K_m$ far above the concentrations of
+\code{S1}, the rate law is first order, $V_m S_1 / K_m$, and the data cannot separate $V_m$ from $K_m$. As a
+rough guide, a difference in AIC of less than 2 means little; more than 10 is strong support for the model with
+the lower value.
+
+\paragraph{Compare like with like.} Differences in AIC or BIC mean something only between models fitted to the
+same data, with the same observables, transformations and noise model. A fit with a \code{'log'}
+transformation has its likelihood on the log scale and cannot be compared with a fit on the linear scale.
+
+\paragraph{What is counted.} $k$ counts every estimated parameter, estimated noise parameters included, and
+$n$ the measurements that enter the objective (NaN values skipped). Priors are left out: $L$ is the likelihood
+of the data alone (\code{log\_likelihood}). When \code{fit\_timecourse} estimates the measurement error, it counts
+the error as one more parameter, at its maximum-likelihood value; so the first fit's printout counts $k = 3$,
+while a fit of \code{result.problem}, which holds the estimate as a fixed value, counts 2
+(section~\ref{sec:optimizers}). Compare short-form fits with short-form fits.
+
+\paragraph{lmfit.} lmfit reports AIC as $n \ln(\mathrm{SSR}/n) + 2k$, which leaves out a constant and does not
+count the estimated error. The differences between models are the same as here, so the two lead to the same
+choice; only the values differ. The values here include every constant, so they are comparable with those of
+\code{Problem.fit} on problems where the error is fixed or estimated as a noise parameter.
+
+In C, \code{fitGetInformationCriteria} returns the three values of a fit (chapter~\ref{ch:capi}).
 
 \section{Performance}
 
