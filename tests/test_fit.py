@@ -352,6 +352,9 @@ def test_fit_timecourse_priors():
     sim = r.problem.simulate(r.result.best)
     assert r.sigma == pytest.approx(np.sqrt(np.mean((sim - Y10) ** 2)), rel=1e-3)   # maximum likelihood
     assert r.fisher is None and r.profile is not None and r.k == 3
+    assert r.sigma_joint and 'measurement error estimated with the parameters: ' in repr(r)
+    assert 'scatter of the data' not in repr(r)
+    assert not plain.sigma_joint and 'measurement error estimated from the scatter of the data: ' in repr(plain)
     like, prior = r.problem.objective_parts(r.result.best)
     assert prior != 0 and r.aic == pytest.approx(2 * 3 + 2 * like, rel=1e-9)
     # sigma given: a normal prior keeps the fit least squares, with Fisher intervals including the prior

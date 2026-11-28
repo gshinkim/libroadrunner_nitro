@@ -737,7 +737,8 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
         ident.pop(sig_id, None)
         return TimecourseFit(values=values, intervals=intervals, identifiable=ident, sigma=sig, sigma_estimated=True,
                              n_data=result.n_data, level=level, problem=p, result=result, fisher=fi, sbml=sbml, times=times,
-                             data=cols, k=result.k, aic=result.aic, aicc=result.aicc, bic=result.bic, profile=prof)
+                             data=cols, k=result.k, aic=result.aic, aicc=result.aicc, bic=result.bic, profile=prof,
+                             sigma_joint=True)
 
     # With the error estimated (and no priors), fit with sigma = 1 (the same estimates for any common sigma), then
     # estimate it from the residuals.
@@ -811,6 +812,7 @@ class TimecourseFit:
     aicc: float = np.nan
     bic: float = np.nan
     profile: object = None
+    sigma_joint: bool = False  # the error was estimated with the parameters (priors), not from the residuals after
 
     def roadrunner(self):
         """A RoadRunner instance of the model with the fitted values set."""
@@ -859,6 +861,9 @@ class TimecourseFit:
                   else 'not identifiable from these data')
             lines.append(f'  {k:{w}s} = {v:<10.5g} ({ci})')
         if self.sigma_estimated:
-            lines.append(f'  measurement error estimated from the scatter of the data: {self.sigma:.4g}')
+            if self.sigma_joint:
+                lines.append(f'  measurement error estimated with the parameters: {self.sigma:.4g}')
+            else:
+                lines.append(f'  measurement error estimated from the scatter of the data: {self.sigma:.4g}')
         lines.append(f'  AIC {self.aic:.6g}, AICc {self.aicc:.6g}, BIC {self.bic:.6g}')
         return '\n'.join(lines)
