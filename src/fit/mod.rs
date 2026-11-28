@@ -363,6 +363,40 @@ mod tests {
     }
 
     #[test]
+    fn model_without_states() {
+        // curve fitting: the model is only an assignment rule over time (no state variables)
+        let ant = "model curve
+            y := (1 - a + a*cos(k*time)) * exp(-b*time)
+            a = 0.2; k = 3; b = 0.1
+        end";
+        let f = |t: f64| (1.0 - 0.5 + 0.5 * (4.0 * t).cos()) * (-0.3 * t).exp();
+        let times: Vec<f64> = (0..=40).map(|i| 0.25 * i as f64).collect();
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("a", Scale::Lin, 0.0, 1.0, 0.2, true), par("k", Scale::Lin, 0.0, 20.0, 3.0, true), par("b", Scale::Lin, 0.0, 5.0, 0.1, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("yo", "y", "0.01", Noise::Normal, Scale::Lin)],
+            measurements: times.iter().map(|&t| Measurement { condition: "c".into(), observable: "yo".into(), time: t, value: f(t), ..Default::default() }).collect(),
+        };
+        let mut p = Problem::new(def).unwrap();
+        assert_eq!(p.model.nx, 0);
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        // the simulation is the function itself, and the gradient matches finite differences
+        let y = p.simulate_measurements(&[0.5, 4.0, 0.3]).unwrap();
+        for (q, &t) in times.iter().enumerate() { assert!((y[q] - f(t)).abs() < 1e-12, "t {t}"); }
+        fd_check(&p, &[0.3, 3.5, 0.2], 1e-5);
+        // fit, profile, bootstrap, Fisher
+        let r = fit(&p, &FitOptions { n_starts: 20, seed: 1, ..Default::default() }, None).unwrap();
+        for (k, want) in [0.5, 4.0, 0.3].iter().enumerate() { assert!((r.best().x[k] - want).abs() < 1e-6, "{:?}", r.best().x); }
+        let pr = profile(&p, &r.best().x, &ProfileOptions::default(), None).unwrap();
+        assert!(pr.params.iter().all(|q| q.identifiable()));
+        let b = bootstrap(&p, &r.best().x, &BootstrapOptions { n: 50, ..Default::default() }, None).unwrap();
+        assert!(b.n_failed < 3);
+        let fi = fisher(&p, &r.best().x, 0.95).unwrap();
+        assert!(fi.identifiable.iter().all(|&v| v));
+    }
+
+    #[test]
     fn nominal_defaults_to_the_model() {
         // estimated rows without a nominal value: model symbols take the model's value (a species with only
         // substance units its amount); an extra parameter has none, and evaluating there names it

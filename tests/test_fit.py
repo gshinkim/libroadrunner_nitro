@@ -342,6 +342,21 @@ def test_aic_prefers_the_true_model():
     assert wins >= 7, wins
 
 
+def test_fit_timecourse_without_states():
+    # lmfit-style curve fitting: a model with no state variables, only an assignment rule over time
+    model = 'y := (1 - a + a*cos(k*time)) * exp(-b*time); a = 0.2; k = 3; b = 0.1'
+    t = np.linspace(0, 10, 41)
+    y = (1 - 0.5 + 0.5 * np.cos(4 * t)) * np.exp(-0.3 * t)
+    r = fit.fit_timecourse(model, {'time': t, 'y': y}, {'a': (0, 1, 0.2), 'k': (0, 20, 3), 'b': (0, 5, 0.1)},
+                           n_starts=20)
+    assert r.values == pytest.approx({'a': 0.5, 'k': 4.0, 'b': 0.3}, abs=1e-5)
+    p, best = r.problem, r.result.best
+    f, g = p.gradient(best)
+    assert np.all(np.isfinite(g))
+    assert all(p.profile(best).identifiable.values())
+    assert p.bootstrap(best, n=50).n_failed < 3
+
+
 def test_nominal_defaults_to_the_model():
     p = fit.Problem.from_antimony(MODEL)
     p.add_parameter('k1', 'log10', 1e-3, 1e3)

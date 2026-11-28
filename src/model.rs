@@ -2595,6 +2595,13 @@ impl Model {
         st.failed = false;
         let n = times.len() * st.nd * nx;
         if st.out.len() != n { st.out.resize(n, 0.0); }
+        if nx == 0 {
+            // no state: nothing to integrate for the sensitivities (outputs depend on parameters and time only)
+            let sv = w.sens.take();
+            let ok = self.simulate(w, times, rtol, atol, outs, out);
+            w.sens = sv;
+            return ok;
+        }
         let ok = self.simulate(w, times, rtol, atol, outs, out);
         ok && !w.sens.as_deref().is_some_and(|st| st.failed)
     }
@@ -2607,6 +2614,7 @@ impl Model {
     /// False if the reduced Jacobian is singular or a value is not finite.
     pub fn steady_state_sens(&self, w: &mut Work) -> bool {
         let (nx, np, ni) = (self.nx, self.pnames.len(), self.ni());
+        if nx == 0 { return w.sens.is_some(); } // no state: no state sensitivities
         let Some(mut st) = w.sens.take() else { return false };
         let ok = {
             let Work { rr, rf, v, ev, s, hist, jr, piv, .. } = &mut *w;
