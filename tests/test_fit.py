@@ -113,6 +113,28 @@ def test_preequilibration_and_steady_state():
     assert list(p.measurement_table()['preequilibrationConditionId']) == ['half'] * 4
 
 
+def test_profile():
+    p = problem(noise=0.05)
+    r = p.fit(n_starts=4, seed=0)
+    pr = p.profile(r.best)
+    assert pr.better is None and pr.threshold == pytest.approx(1.920729, abs=1e-5)
+    fi = p.fisher(r.best)
+    for k, i in enumerate(p.free_ids):
+        lo, hi = pr.intervals[i]
+        assert pr.identifiable[i] and lo < r.best[k] < hi
+        # nearly linear here: close to the Wald interval
+        assert abs(lo - fi.lower[k]) < 0.3 * fi.sd[k] and abs(hi - fi.upper[k]) < 0.3 * fi.sd[k]
+        q = pr.profiles[i]
+        assert np.all(np.diff(q['value']) > 0) and q['nllh'].min() >= pr.f_opt - 1e-6
+    sub = p.profile(r.best, params=['k2'], threads=1)
+    assert list(sub.profiles) == ['k2']
+    np.testing.assert_array_equal(sub.profiles['k2']['nllh'], pr.profiles['k2']['nllh'])
+    assert 'profile intervals' in repr(pr)
+    pytest.importorskip('pandas')
+    df = pr.to_dataframe()
+    assert list(df.index) == ['k1', 'k2', 'scale'] and df['identifiable'].all()
+
+
 @pytest.mark.parametrize('method', ['pso', 'de', 'shade'])
 def test_global_then_local(method):
     p = problem()

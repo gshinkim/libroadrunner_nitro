@@ -257,6 +257,46 @@ that reached the best value. \code{r.to\_dataframe()} gives a pandas table with 
 
 \section{Confidence intervals}
 
+There are two kinds of interval. Profile likelihood is the reference: it is valid for nonlinear models and shows
+which parameters the data determine. Fisher intervals are an instant approximation.
+
+\subsection{Profile likelihood}
+
+The profile of a parameter is the best objective reachable with that parameter held fixed. \code{p.profile}
+steps each parameter away from the optimum in both directions, re-fitting all the others at each step, until the
+objective has risen by the chi-square threshold (1.92 for 95\% intervals). The interval is where the profile
+crosses the threshold. A profile that stays below the threshold all the way to a bound means the data do not
+determine the parameter on that side: it is not identifiable, and an interval there would be misleading. Here, on
+the Boehm et al. (2014) problem from the PEtab collection:
+
+\begin{lstlisting}[language=Python]
+p = fit.Problem.from_petab('Boehm_JProteomeRes2014/problem.yaml')
+r = p.fit(n_starts=20)
+print(p.profile(r.best))            # all 9 parameters: 2.4 s on 10 cores
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.ProfileResult: 95% profile intervals>
+  Epo_degradation_BaF3: [0.0187406, 0.0395506]
+  k_exp_hetero: [open (bound reached below the threshold), 0.000902342]
+  k_exp_homo: [0.00295789, 0.0119428]
+  k_imp_hetero: [0.0125083, 0.0215365]
+  k_imp_homo: [1.45135, open (bound reached below the threshold)]
+  k_phos: [12954.9, 19473.2]
+  sd_pSTAT5A_rel: [2.63893, 6.01253]
+  sd_pSTAT5B_rel: [4.72761, 9.95475]
+  sd_rSTAT5A_rel: [2.2794, 4.74902]
+\end{lstlisting}
+
+The data bound \code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. The result has
+\code{intervals} and \code{intervals\_linear} (dictionaries of (lower, upper), \code{None} where open),
+\code{identifiable}, the points of each profile in \code{profiles[id]}, \code{to\_dataframe()}, and
+\code{plot()}, which draws each profile against the threshold (needs matplotlib). \code{params} limits the
+profiles to some parameters, and \code{level} sets the confidence level. Parameters and directions run in
+parallel, and the result does not depend on the number of threads. If a profile meets a point better than the
+starting fit, \code{better} holds it: the fit had not found the optimum.
+
+\subsection{Fisher intervals}
+
 \code{p.fisher(theta, level=0.95)} gives Wald intervals from the Fisher information, the Gauss-Newton
 approximation $J^\mathsf{T} J$ of the Hessian, at \code{theta}:
 

@@ -190,6 +190,39 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitFisherIntervals(FitProblemHandle p,
 /** Covariance (pseudo-inverse of J^T J) at theta: free parameters x free parameters, on the parameter scales. */
 C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitFisherCovariance(FitProblemHandle p, const double* theta, int n);
 
+/* ------------------------------------------------------------------ profile likelihood */
+
+typedef void* FitProfileHandle;  /*!< the profiles of a fitting problem, freed by fitFreeProfile */
+
+/** Profile likelihood of every free parameter from theta (an optimum, n values): each parameter held at values
+ *  stepped away from the optimum, the others re-fitted, until the objective rises by the chi-square threshold
+ *  for `level` (1.92 for 0.95). maxPoints: points per direction at most (0: 100). The callback, if given, is
+ *  called after each walk (finished, total, lowest objective seen); nonzero cancels. NULL on error. */
+C_DECL_SPEC FitProfileHandle rrcCallConv fitProfile(FitProblemHandle p, const double* theta, int n, double level, int maxPoints,
+                                                    FitProgressCallback callback, void* user);
+
+/** Number of profiles (the free parameters), -1 on error. */
+C_DECL_SPEC int rrcCallConv fitGetNumProfiles(FitProfileHandle h);
+
+/** The objective at the starting point, the threshold, and the lowest objective met on any profile if it is
+ *  below the start (the start was not the optimum), else NaN. Any pointer may be NULL. */
+C_DECL_SPEC bool rrcCallConv fitGetProfileInfo(FitProfileHandle h, double* fOpt, double* threshold, double* better);
+
+/** Profile i as a matrix, one row per point in ascending order of the parameter: value (on its scale),
+ *  objective, then every free parameter at that point. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetProfile(FitProfileHandle h, int i);
+
+/** Profile i: the free-parameter index it profiles, the interval ends on the parameter's scale (NaN: open on that
+ *  side), and why each side stopped (0 threshold crossed, 1 bound reached, 2 point budget used up, 3 re-fit
+ *  failed, 4 cancelled; see fitGetProfileEndMessage). Identifiable when both ends are 0. Pointers may be NULL. */
+C_DECL_SPEC bool rrcCallConv fitGetProfileInterval(FitProfileHandle h, int i, int* index, double* lower, double* upper,
+                                                   int* endLower, int* endUpper);
+
+/** Text for an end code of fitGetProfileInterval (static; do not free). */
+C_DECL_SPEC const char* rrcCallConv fitGetProfileEndMessage(int code);
+
+C_DECL_SPEC bool rrcCallConv fitFreeProfile(FitProfileHandle h);
+
 #if defined(__cplusplus)
 }   /* extern "C" */
 }   /* namespace rrc */

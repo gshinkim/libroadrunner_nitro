@@ -4,7 +4,7 @@ use crate::api::{inst, run, st};
 use crate::types::*;
 use libc::{c_char, c_int, c_void};
 use roadrunner_nitro::fit::trf::Status;
-use roadrunner_nitro::fit::{fisher, fit, petab, FitOptions, FitResult, Global, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+use roadrunner_nitro::fit::{fisher, fit, petab, profile, End, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 use std::ptr::null_mut;
 
 type R<T> = Result<T, String>;
@@ -12,6 +12,7 @@ type R<T> = Result<T, String>;
 pub type FitProblemHandle = *mut c_void;
 pub type FitOptionsHandle = *mut c_void;
 pub type FitResultHandle = *mut c_void;
+pub type FitProfileHandle = *mut c_void;
 pub type FitProgressCallback = Option<unsafe extern "C" fn(c_int, c_int, f64, *mut c_void) -> c_int>;
 
 /// A problem: its definition, compiled on first use and again after a change.
@@ -396,6 +397,87 @@ pub unsafe extern "C" fn fitFreeResult(r: FitResultHandle) -> bool {
 
 // ---------------------------------------------------------------- uncertainty
 
+fn end_code(e: End) -> c_int { match e { End::Threshold => 0, End::Bound => 1, End::MaxPoints => 2, End::Failed => 3, End::Cancelled => 4 } }
+
+unsafe fn prof<'a>(h: FitProfileHandle) -> R<&'a Profiles> { (h as *const Profiles).as_ref().ok_or_else(|| "NULL profile handle".to_string()) }
+
+#[no_mangle]
+pub unsafe extern "C" fn fitProfile(p: FitProblemHandle, theta_: *const f64, n: c_int, level: f64, maxPoints: c_int,
+                                    callback: FitProgressCallback, user: *mut c_void) -> FitProfileHandle {
+    run(null_mut(), || {
+        let q = prob(p)?.get()?;
+        let t = theta(q, theta_, n)?;
+        if maxPoints < 0 { return Err("maxPoints must be >= 0".into()); }
+        let mut o = ProfileOptions { level, ..Default::default() };
+        if maxPoints > 0 { o.max_points = maxPoints as usize; }
+        let cb = callback.map(|f| Cb { f, user });
+        let progress = |done: usize, total: usize, best: f64| -> bool {
+            let c = cb.as_ref().unwrap();
+            unsafe { (c.f)(done as c_int, total as c_int, best, c.user) != 0 }
+        };
+        let r = profile(q, &t, &o, cb.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync)))?;
+        Ok(boxed(r))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetNumProfiles(h: FitProfileHandle) -> c_int { run(-1, || Ok(prof(h)?.params.len() as c_int)) }
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetProfileInfo(h: FitProfileHandle, fOpt: *mut f64, threshold: *mut f64, better: *mut f64) -> bool {
+    run(false, || {
+        let r = prof(h)?;
+        if !fOpt.is_null() { *fOpt = r.f_opt; }
+        if !threshold.is_null() { *threshold = r.threshold; }
+        if !better.is_null() { *better = r.better.as_ref().map_or(f64::NAN, |b| b.0); }
+        Ok(true)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetProfile(h: FitProfileHandle, i: c_int) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let r = prof(h)?;
+        let pp = r.params.get(usize::try_from(i).map_err(|_| "negative index")?).ok_or("profile index out of range")?;
+        let n = r.ids.len();
+        let data: Vec<f64> = pp.points.iter().flat_map(|q| [q.value, q.nllh].into_iter().chain(q.x.iter().copied())).collect();
+        Ok(matrix(pp.points.len(), 2 + n, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetProfileInterval(h: FitProfileHandle, i: c_int, index: *mut c_int, lower: *mut f64, upper: *mut f64,
+                                               endLower: *mut c_int, endUpper: *mut c_int) -> bool {
+    run(false, || {
+        let r = prof(h)?;
+        let pp = r.params.get(usize::try_from(i).map_err(|_| "negative index")?).ok_or("profile index out of range")?;
+        if !index.is_null() { *index = pp.index as c_int; }
+        if !lower.is_null() { *lower = pp.lower.unwrap_or(f64::NAN); }
+        if !upper.is_null() { *upper = pp.upper.unwrap_or(f64::NAN); }
+        if !endLower.is_null() { *endLower = end_code(pp.end_lower); }
+        if !endUpper.is_null() { *endUpper = end_code(pp.end_upper); }
+        Ok(true)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fitGetProfileEndMessage(code: c_int) -> *const c_char {
+    let s: &'static std::ffi::CStr = match code {
+        0 => c"threshold crossed",
+        1 => c"bound reached below the threshold",
+        2 => c"point budget used up below the threshold",
+        3 => c"re-fit failed",
+        4 => c"cancelled",
+        _ => c"unknown end code",
+    };
+    s.as_ptr()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitFreeProfile(h: FitProfileHandle) -> bool {
+    run(false, || { if !h.is_null() { drop(Box::from_raw(h as *mut Profiles)); } Ok(true) })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fitFisherIntervals(p: FitProblemHandle, theta_: *const f64, n: c_int, level: f64) -> *mut RRDoubleMatrix {
     run(null_mut(), || {
@@ -553,6 +635,25 @@ mod tests {
             for k in 0..4 { assert!((xg[k] - truth[k]).abs() < 1e-4 * truth[k].abs().max(1.0), "{xg:?}"); }
             fitFreeResult(rg);
             fitFreeOptions(og);
+
+            // profiles from the best fit: every parameter identifiable, intervals around it
+            let ph = fitProfile(p, x.as_ptr(), 4, 0.95, 0, None, null_mut());
+            assert!(!ph.is_null(), "{}", err());
+            assert_eq!(fitGetNumProfiles(ph), 4);
+            let (mut fopt, mut thr, mut better) = (0.0, 0.0, 0.0);
+            assert!(fitGetProfileInfo(ph, &mut fopt, &mut thr, &mut better));
+            assert!((thr - 1.920729).abs() < 1e-5 && better.is_nan(), "{thr} {better}");
+            for i in 0..4 {
+                let (mut k, mut lo, mut hi, mut el, mut eu) = (0, 0.0, 0.0, 9, 9);
+                assert!(fitGetProfileInterval(ph, i, &mut k, &mut lo, &mut hi, &mut el, &mut eu));
+                assert_eq!((k, el, eu), (i, 0, 0));
+                assert!(lo < x[i as usize] && x[i as usize] < hi, "{i}: {lo} {hi}");
+                let (rows, cols, _) = mat_of(fitGetProfile(ph, i));
+                assert!(rows >= 3 && cols == 6);
+            }
+            assert!(fitGetProfile(ph, 4).is_null());
+            assert_eq!(CStr::from_ptr(fitGetProfileEndMessage(1)).to_str().unwrap(), "bound reached below the threshold");
+            assert!(fitFreeProfile(ph));
             assert!(fitFreeResult(r));
 
             // cancel after the first start

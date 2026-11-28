@@ -255,6 +255,17 @@ class Problem:
                         global_method, int(population), int(max_evals), bool(polish))
         return FitResult(problem=self, **d)
 
+    def profile(self, theta, level=0.95, params=None, max_points=100, threads=0, callback=None):
+        """Profile likelihood from theta, an optimum (usually fit(...).best): for each parameter (or those in
+        params, a list of ids), the objective with that parameter held at values stepped away from the optimum
+        and the others re-fitted, until it has risen by the chi-square threshold for `level` (1.92 for 95%).
+        Gives intervals valid for nonlinear models and shows which parameters the data determine: a profile that
+        stays flat to a bound is not identifiable on that side. Parameters and directions run in parallel; the
+        result does not depend on the number of threads. callback(finished, total, best) as for fit."""
+        d = self._p.profile(self._theta(theta), float(level), None if params is None else [str(i) for i in params],
+                            int(max_points), int(threads), callback)
+        return ProfileResult(scales=self.scales, **d)
+
     def fisher(self, theta, level=0.95):
         """Fisher-information (Wald) intervals at theta, from the Gauss-Newton Hessian J^T J of the residuals."""
         d = self._p.fisher(self._theta(theta), float(level))
@@ -362,6 +373,83 @@ class FisherResult:
             lo, hi = self.lower_linear[k], self.upper_linear[k]
             tag = '' if self.identifiable[k] else '  (not identifiable)'
             lines.append(f'  {i}: [{lo:.6g}, {hi:.6g}]{tag}')
+        return '\n'.join(lines)
+
+
+@dataclass(repr=False)
+class ProfileResult:
+    """Profile likelihood: per parameter (profiles[id]) its points (value on the parameter's scale, nllh, and
+    every parameter at each point), the interval ends (None: open on that side, the profile stays below the
+    threshold up to a bound) and why each side stopped. threshold is the rise of the objective that ends an
+    interval; better is None, or (objective, theta) of a point lower than the starting optimum."""
+    ids: list
+    level: float
+    threshold: float
+    f_opt: float
+    x_opt: np.ndarray
+    better: object
+    profiles: list
+    scales: list = field(default_factory=list)
+
+    def __post_init__(self):
+        self.profiles = {q['id']: q for q in self.profiles}
+
+    def _scale_of(self, pid):
+        return self.scales[self.ids.index(pid)]
+
+    @property
+    def intervals(self):
+        """{id: (lower, upper)} on the parameter scales (None: open)."""
+        return {i: (q['lower'], q['upper']) for i, q in self.profiles.items()}
+
+    @property
+    def intervals_linear(self):
+        """{id: (lower, upper)} on the linear scale (None: open)."""
+        u = lambda i, v: None if v is None else float(_unscale(self._scale_of(i), v))
+        return {i: (u(i, q['lower']), u(i, q['upper'])) for i, q in self.profiles.items()}
+
+    @property
+    def identifiable(self):
+        return {i: q['identifiable'] for i, q in self.profiles.items()}
+
+    def to_dataframe(self):
+        """One row per profiled parameter: estimate, interval (scale and linear), identifiable, why each side stopped."""
+        pd = _pandas()
+        rows = []
+        for i, q in self.profiles.items():
+            s = self._scale_of(i)
+            lo, hi = self.intervals_linear[i]
+            rows.append({'parameterId': i, 'scale': s, 'estimate': self.x_opt[q['index']], 'lower': q['lower'],
+                         'upper': q['upper'], 'estimate_linear': float(_unscale(s, self.x_opt[q['index']])),
+                         'lower_linear': lo, 'upper_linear': hi, 'identifiable': q['identifiable'],
+                         'lower_end': q['end_lower'], 'upper_end': q['end_upper'], 'points': len(q['value'])})
+        return pd.DataFrame(rows).set_index('parameterId')
+
+    def plot(self, ids=None, axes=None):
+        """Each profile: objective minus its optimum against the parameter (on its scale), with the threshold.
+        Needs matplotlib."""
+        import matplotlib.pyplot as plt
+        ids = list(self.profiles) if ids is None else list(ids)
+        if axes is None:
+            cols = min(3, len(ids))
+            rows = (len(ids) + cols - 1) // cols
+            _, axes = plt.subplots(rows, cols, figsize=(4 * cols, 3 * rows), squeeze=False)
+            axes = axes.ravel()
+        for ax, i in zip(axes, ids):
+            q = self.profiles[i]
+            ax.plot(q['value'], q['nllh'] - self.f_opt, '.-')
+            ax.axhline(self.threshold, color='gray', ls='--', lw=1)
+            ax.set_xlabel(f'{i} ({self._scale_of(i)})')
+            ax.set_ylabel('objective - optimum')
+        return axes
+
+    def __repr__(self):
+        lines = [f'<fit.ProfileResult: {self.level:.0%} profile intervals>']
+        for i, (lo, hi) in self.intervals_linear.items():
+            f = lambda v, side: f'{v:.6g}' if v is not None else f'open ({self.profiles[i][side]})'
+            lines.append(f'  {i}: [{f(lo, "end_lower")}, {f(hi, "end_upper")}]')
+        if self.better is not None:
+            lines.append(f'  note: a lower objective ({self.better[0]:.10g}) was found; theta was not the optimum')
         return '\n'.join(lines)
 
 

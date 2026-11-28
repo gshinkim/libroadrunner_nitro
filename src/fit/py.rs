@@ -2,6 +2,7 @@
 //! python/roadrunner_nitro/fit.py; this class takes and returns plain values and numpy arrays.
 use super::global::{Global, GlobalOptions};
 use super::optimize::{fisher, fit, FitOptions};
+use super::profile::{profile, ProfileOptions};
 use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 use super::trf::Status;
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1};
@@ -235,6 +236,66 @@ impl PyFitProblem {
             gd.set_item("message", g.status.message())?;
             d.set_item("global_stage", gd)?;
         }
+        Ok(d)
+    }
+
+    /// Profile likelihood from theta (an optimum): a dict of ids, level, threshold, f_opt, x_opt, better (None or
+    /// (f, x)) and profiles: one dict per profiled parameter (id, index, value, nllh, x, lower, upper, end_lower,
+    /// end_upper, identifiable). params: free-parameter ids to profile (None: all). callback(finished walks,
+    /// total, lowest objective seen) as for fit.
+    #[pyo3(signature = (theta_, level=0.95, params=None, max_points=100, threads=0, callback=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn profile<'py>(&mut self, py: Python<'py>, theta_: PyReadonlyArray1<f64>, level: f64, params: Option<Vec<String>>,
+                    max_points: usize, threads: usize, callback: Option<Py<PyAny>>) -> PyResult<Bound<'py, PyDict>> {
+        let p = self.get()?;
+        let t = theta(p, theta_)?;
+        let ids = p.free_ids();
+        let ks = match params {
+            None => vec![],
+            Some(v) => v.iter().map(|id| ids.iter().position(|x| x == id).ok_or_else(|| verr(format!("'{id}' is not a free parameter"))))
+                .collect::<PyResult<Vec<usize>>>()?,
+        };
+        if max_points == 0 { return Err(verr("max_points must be >= 1".into())); }
+        let o = ProfileOptions { level, params: ks, max_points, threads, ..Default::default() };
+        let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
+        let progress = |done: usize, total: usize, best: f64| -> bool {
+            let Some(cb) = &callback else { return false };
+            Python::attach(|py| match cb.call1(py, (done, total, best)).and_then(|r| r.is_truthy(py)) {
+                Ok(stop) => stop,
+                Err(e) => { cb_err.lock().unwrap().get_or_insert(e); true }
+            })
+        };
+        let r = py.detach(|| profile(p, &t, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
+            .map_err(rerr)?;
+        if let Some(e) = cb_err.into_inner().unwrap() { return Err(e); }
+        let n = r.ids.len();
+        let d = PyDict::new(py);
+        d.set_item("ids", r.ids.clone())?;
+        d.set_item("level", r.level)?;
+        d.set_item("threshold", r.threshold)?;
+        d.set_item("f_opt", r.f_opt)?;
+        d.set_item("x_opt", arr(py, r.x_opt.clone(), &[n])?)?;
+        match &r.better {
+            Some((f, x)) => d.set_item("better", (*f, arr(py, x.clone(), &[n])?))?,
+            None => d.set_item("better", py.None())?,
+        }
+        let mut profs = vec![];
+        for pp in &r.params {
+            let m = pp.points.len();
+            let q = PyDict::new(py);
+            q.set_item("id", pp.id.clone())?;
+            q.set_item("index", pp.index)?;
+            q.set_item("value", arr(py, pp.points.iter().map(|x| x.value).collect(), &[m])?)?;
+            q.set_item("nllh", arr(py, pp.points.iter().map(|x| x.nllh).collect(), &[m])?)?;
+            q.set_item("x", arr(py, pp.points.iter().flat_map(|x| x.x.clone()).collect(), &[m, n])?)?;
+            q.set_item("lower", pp.lower)?;
+            q.set_item("upper", pp.upper)?;
+            q.set_item("end_lower", pp.end_lower.message())?;
+            q.set_item("end_upper", pp.end_upper.message())?;
+            q.set_item("identifiable", pp.identifiable())?;
+            profs.push(q);
+        }
+        d.set_item("profiles", profs)?;
         Ok(d)
     }
 

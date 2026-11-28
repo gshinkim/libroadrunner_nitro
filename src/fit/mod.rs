@@ -5,17 +5,20 @@
 //! - `trf`: trust-region reflective least squares with bounds.
 //! - `optimize`: Latin hypercube multistart, global then local, and Fisher-information intervals.
 //! - `global`: particle swarm (SPSO-2011), differential evolution (DE/rand/1/bin) and SHADE.
+//! - `profile`: profile likelihood intervals and identifiability.
 pub mod global;
 pub mod lbfgsb;
 pub mod optimize;
 pub mod petab;
 pub mod problem;
+pub mod profile;
 #[cfg(feature = "python")]
 pub mod py;
 pub mod trf;
 
 pub use global::{Global, GlobalOptions, GlobalResult};
 pub use optimize::{fisher, fit, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
+pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
 pub use problem::{Eval, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 
 #[cfg(test)]
@@ -221,6 +224,80 @@ mod tests {
             assert_eq!(raw.best().nllh, gs.best);
             assert!(raw.starts.iter().all(|s| s.nit == 0 && s.x == s.x0));
         }
+    }
+
+    /// A(t) = A0 exp(-k t), A0 and k estimated, sigma 0.1: data with a deterministic perturbation.
+    fn exp_problem() -> ProblemDef {
+        let ant = "model ex
+            compartment C = 1
+            species A in C
+            J1: A -> ; k*A
+            A = 5; k = 0.3
+        end";
+        ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("A_init", Scale::Lin, 0.5, 50.0, 5.0, true), par("k", Scale::Log10, 1e-3, 10.0, 0.3, true)],
+            conditions: vec![("c".into(), vec![("A".into(), Value::Par("A_init".into()))])],
+            observables: vec![obs("y", "A", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES[1..].iter().enumerate().map(|(q, &t)| Measurement {
+                condition: "c".into(), observable: "y".into(), time: t,
+                value: 5.0 * (-0.3 * t).exp() + 0.05 * ((q as f64) * 2.3).sin(), ..Default::default() }).collect(),
+        }
+    }
+
+    #[test]
+    fn profile_matches_exact() {
+        // the profile of k is exact here: for each k the best A0 is linear least squares,
+        // A0*(k) = sum y e^{-k t} / sum e^{-2 k t}, so PL(k) = nllh(A0*(k), k) in closed form
+        let mut p = Problem::new(exp_problem()).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let def = exp_problem();
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let pr = profile(&p, &r.best().x, &ProfileOptions::default(), None).unwrap();
+        assert!(pr.better.is_none());
+        assert!((pr.threshold - 1.920729).abs() < 1e-5);
+        let exact = |k: f64| -> f64 {
+            let (mut num, mut den) = (0.0, 0.0);
+            for m in &def.measurements { let e = (-k * m.time).exp(); num += m.value * e; den += e * e; }
+            let a = num / den;
+            def.measurements.iter().map(|m| 0.5 * (2.0 * std::f64::consts::PI * 0.01f64).ln() + 0.5 * ((a * (-k * m.time).exp() - m.value) / 0.1).powi(2)).sum()
+        };
+        let pk = &pr.params[1];
+        assert!(pk.identifiable() && pk.points.len() >= 10, "{:?} {:?} {}", pk.end_lower, pk.end_upper, pk.points.len());
+        for q in &pk.points {
+            let e = exact(10f64.powf(q.value));
+            assert!((q.nllh - e).abs() < 1e-6 * (1.0 + e.abs()), "k = 10^{}: {} vs {e}", q.value, q.nllh);
+        }
+        // the interval ends are where the exact profile is f_opt + threshold
+        for v in [pk.lower.unwrap(), pk.upper.unwrap()] {
+            assert!((exact(10f64.powf(v)) - pr.f_opt - pr.threshold).abs() < 0.02, "end {v}");
+        }
+        // close to the Wald interval for this nearly linear problem
+        let fi = fisher(&p, &r.best().x, 0.95).unwrap();
+        assert!((pk.lower.unwrap() - fi.lower[1]).abs() < 0.2 * fi.sd[1] && (pk.upper.unwrap() - fi.upper[1]).abs() < 0.2 * fi.sd[1]);
+        // the same on one thread, to the last bit
+        let p1 = profile(&p, &r.best().x, &ProfileOptions { threads: 1, ..Default::default() }, None).unwrap();
+        assert_eq!(p1.params[1].points.iter().map(|q| q.nllh.to_bits()).collect::<Vec<_>>(), pk.points.iter().map(|q| q.nllh.to_bits()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn profile_flags_non_identifiable() {
+        // observable scale * A with A0 also estimated: only the product is determined, so the profiles of scale and
+        // A0 are flat and reach the bounds
+        let mut def = exp_problem();
+        def.params.push(par("scale", Scale::Log10, 0.1, 10.0, 1.0, true));
+        def.observables[0].formula = "scale * A".into();
+        let p = Problem::new(def).unwrap();
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let pr = profile(&p, &r.best().x, &ProfileOptions { params: vec![0, 2], ..Default::default() }, None).unwrap();
+        for pp in &pr.params {
+            assert!(!pp.identifiable(), "{}", pp.id);
+            assert!(pp.end_lower == End::Bound || pp.end_upper == End::Bound, "{}: {:?} {:?}", pp.id, pp.end_lower, pp.end_upper);
+        }
+        // started away from the optimum, a profile finds lower points and says so
+        let off = [r.best().x[0], r.best().x[1] + 0.05, r.best().x[2]];
+        let pr = profile(&p, &off, &ProfileOptions { params: vec![1], ..Default::default() }, None).unwrap();
+        assert!(pr.better.as_ref().is_some_and(|b| b.0 < pr.f_opt));
     }
 
     #[test]
