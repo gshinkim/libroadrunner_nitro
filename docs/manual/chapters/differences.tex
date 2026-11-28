@@ -57,6 +57,9 @@ an event triggered by \code{time == 20} & no warning & a warning at load: such a
 compiler options in \code{LoadSBMLOptions} & change how the model is compiled & have no effect: every model is
   compiled the same way \\
 delay equations, algebraic rules & refused & simulated \\
+assigning an attribute in Python (\code{r.k\_1 = 0.4}) & any name is accepted: a misspelled id creates a new
+  attribute and leaves the model unchanged & a name that is neither a model element nor a RoadRunner attribute
+  raises \code{AttributeError}, suggesting the nearest id (\code{did you mean 'k1'?}) \\
 \bottomrule
 \end{tabularx}
 \end{center}

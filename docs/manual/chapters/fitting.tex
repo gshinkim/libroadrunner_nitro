@@ -256,6 +256,91 @@ print(p.profile(result.result.best))
 When the measurement error was estimated, \code{result.problem} carries the estimate, so profiles, the bootstrap
 and Fisher intervals computed from it use the same error as the intervals \code{fit\_timecourse} printed.
 
+\section{Fitting a function}
+\label{sec:function}
+
+The model need not be a reaction network. Any function of one variable can be fitted by writing it as an
+assignment rule over \code{time}, which makes \code{fit\_timecourse} a curve fitter in the manner of lmfit or
+\code{scipy.optimize.curve\_fit}, with exact gradients, profile and bootstrap intervals, and model comparison
+available as for any other model. This lmfit script fits a damped cosine:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+from lmfit import Model, Parameters
+
+def damped_cos(t, a, k, b):
+    return (1 - a + a * np.cos(k * t)) * np.exp(-b * t)
+
+t = np.linspace(0, 10, 100)
+rng = np.random.default_rng(1)
+y = damped_cos(t, 0.5, 4.0, 0.3) + rng.normal(0, 0.02, t.size)
+
+params = Parameters()
+params.add("a", value=0.2, min=0.0, max=1.0)
+params.add("k", value=3.0, min=0.0)
+params.add("b", value=0.1, min=0.0)
+result = Model(damped_cos).fit(y, params, t=t)
+\end{lstlisting}
+
+With roadrunner\_nitro, the function becomes the model and the data column is named after it:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import fit
+
+model = """
+    y := (1 - a + a*cos(k*time)) * exp(-b*time)
+    a = 0.2; k = 3.0; b = 0.1
+"""
+result = fit.fit_timecourse(model, {'time': t, 'y': y},
+                            {'a': (0, 1, 0.2), 'k': (0, 20, 3.0), 'b': (0, 5, 0.1)})
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 3 parameters to 100 data points (5 of 10 starts reached the best fit)
+  a = 0.50193    (95% interval 0.4948 to 0.5091)
+  k = 3.997      (95% interval 3.987 to 4.007)
+  b = 0.30066    (95% interval 0.2945 to 0.3068)
+  measurement error estimated from the scatter of the data: 0.01729
+  AIC -522.749, AICc -522.328, BIC -512.329
+\end{lstlisting}
+
+The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02).
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{0.38\textwidth}Y}
+\toprule
+lmfit & roadrunner\_nitro \\
+\midrule
+\code{def f(t, a, k, b): return ...} & \code{y := ...} in the model, with \code{time} as the variable \\
+\code{params.add('a', value=0.2, min=0, max=1)} & \code{\{'a': (0, 1, 0.2)\}}: lower, upper, starting value \\
+\code{Model(f).fit(y, params, t=t)} & \code{fit\_timecourse(model, \{'time': t, 'y': y\}, params)} \\
+\code{result.params['a'].value}, \code{.stderr} & \code{result.values['a']}, \code{result.intervals['a']} \\
+\code{result.aic}, \code{result.bic} & \code{result.aic}, \code{result.bic} (same differences between models;
+  section~\ref{sec:aic}) \\
+\code{result.plot\_fit()} & \code{result.plot()} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Differences from lmfit.}
+
+\begin{itemize}
+  \item Every parameter needs both bounds: lmfit's \code{min=0} with no \code{max} becomes a range such as
+        \code{(0, 20)}. A range starting at 0 is searched on a linear scale.
+  \item The variable is \code{time} and must be 0 or more. For data on another range, such as $-5$ to 5,
+        shift it in the formula: \code{y := f(time - 5)} with the data's times shifted by 5.
+  \item The function is written in Antimony: \code{exp}, \code{ln}, \code{sin}, \code{cos}, \code{sqrt},
+        \code{\^{}} for powers, and \code{piecewise(value, condition, otherwise)} for a function defined in
+        pieces.
+  \item lmfit runs one local fit from the starting values; here ten starts are spread over the bounds. Functions
+        like this one, periodic in a parameter, have many local minima: only 5 of the 10 starts reached the best
+        fit. A global search finds it from every start: with \code{global\_method='de'} all 10 agree.
+\end{itemize}
+
+\paragraph{Several functions.} Several assignment rules can be fitted at once, one data column each, for
+example a function and its derivative measured together. They may share parameters. The measurement error is
+then estimated for all columns together unless given per column (section~\ref{sec:sigma}).
+
 \section{Fitting problems}
 \label{sec:problem}
 
