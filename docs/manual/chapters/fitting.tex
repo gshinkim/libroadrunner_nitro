@@ -369,7 +369,7 @@ A prior says what is known about a parameter before the data: a literature value
 plausible range. It is given with the parameter:
 
 \begin{lstlisting}[language=Python]
-# k1 is about 0.5, give or take 0.1
+# k1 is about 0.5, give or take 0.1 (normal on the linear value, whatever the search scale)
 p.add_parameter('k1', lower=1e-3, upper=1e3, nominal=1, prior=('normal', 0.5, 0.1))
 # ln k2 is normal with mean 0 and standard deviation 1
 p.add_parameter('k2', lower=1e-3, upper=1e3, nominal=1, prior=('logNormal', 0, 1))
@@ -396,13 +396,36 @@ Type & Distribution and its two parameters \\
 \end{tabularx}
 \end{center}
 
-Normal priors are added as extra residuals, $(v - \text{mean})/\text{sd}$, so a least-squares problem with
-normal or uniform priors stays a least-squares problem, fitted by trust-region least squares, and its Fisher
-intervals include what the priors say. Laplace and log priors make the problem one for L-BFGS-B. A uniform prior
-narrower than the bounds makes the points outside it impossible to evaluate; usually it is simpler to set the
-bounds. Profiles and the bootstrap use the whole objective, priors included; parametric bootstrap replicates
-resample the data, not the priors. \code{objective} reports the total; with PEtab problems the prior part is
-what separates it from likelihoods computed without priors, such as AMICI's reference values.
+Only estimated parameters have priors: a prior given to a parameter with \code{estimate=False} is ignored. A
+prior with a standard deviation or scale of zero or less, a uniform prior whose lower end is not below its upper
+end, or an unknown type is refused with an error.
+
+\paragraph{Which optimizer.} Normal priors are added as extra residuals, $(v - \text{mean})/\text{sd}$, where $v$
+is the linear value for \code{'normal'} and the value on the parameter's scale for \code{'parameterScaleNormal'}.
+So a least-squares problem with normal or uniform priors stays a least-squares problem, fitted by trust-region
+least squares, and its Fisher intervals include what the priors say. Laplace and log priors make the problem one
+for L-BFGS-B.
+
+\paragraph{Keep the bounds inside the prior.} Outside its support a prior's density is zero, and the objective
+cannot be evaluated there: it fails with ``parameter 'k1' is outside the support of its prior'', and the
+optimizers treat the point as rejected. This happens with a uniform prior narrower than the bounds, and with
+\code{'logNormal'} or \code{'logLaplace'} when the range includes zero or negative values. A uniform prior that
+covers the bounds adds only a constant to the objective and does not change the fit; one narrower than the bounds
+does the same as setting the bounds to its range, which is simpler.
+
+\paragraph{What the intervals then mean.} With priors the objective is the negative log posterior, and profiles
+and the bootstrap use it whole. Profile intervals then combine the data with the priors, so a parameter with a
+tight prior looks identifiable even when the data say nothing about it. To see what the data alone determine,
+profile the problem without the priors as well. The bootstrap fits every replicate with the priors in place, so
+each replicate's estimate is drawn towards the prior too; parametric replicates resample the data, not the
+priors.
+
+\paragraph{The objective value.} \code{objective} and \code{best\_value} include the priors. The prior part is not
+reported on its own yet, so an objective with priors is not directly comparable with a likelihood computed
+without them, such as the reference values published with the PEtab Benchmark Collection.
+
+\paragraph{The short form.} \code{fit\_timecourse} has no \code{prior} argument. To use priors there, build the
+problem with \code{fit.Problem} (section~\ref{sec:problem}).
 
 \subsection{PEtab problems}
 
@@ -417,7 +440,9 @@ Supported: the parameter, condition, observable and measurement tables; paramete
 transformations; normal and Laplace noise; observable and noise parameter placeholders
 (\code{observableParameters}, \code{noiseParameters}); pre-equilibration; steady-state measurements; condition
 values for parameters, initial values and compartment sizes; priors (\code{objectivePriorType},
-\code{objectivePriorParameters}, section~\ref{sec:priors}).
+\code{objectivePriorParameters}, section~\ref{sec:priors}). The initialization priors
+(\code{initializationPriorType}), which some tools use to draw starting points, are not read: starting points
+come from the bounds (section~\ref{sec:optimizers}).
 
 Not supported yet: PEtab version 2, more than one file per table, and models with events, delays or
 algebraic rules. Estimated parameters need both bounds. What is not supported is refused with an error naming
