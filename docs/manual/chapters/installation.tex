@@ -7,7 +7,8 @@ problem you meet on those systems.
 
 \section{From PyPI}
 
-With the 1.0.0 release, the Python package installs ready-built, with no compiler needed:
+The package is not on PyPI yet; the current version is a release candidate, 1.0.0rc2. With the 1.0.0 release,
+the Python package will install ready-built, with no compiler needed:
 
 \begin{lstlisting}[language=bash]
 pip install roadrunner-nitro
@@ -25,8 +26,8 @@ You need three tools. Open a terminal (macOS: the Terminal app; Windows: PowerSh
 \begin{enumerate}
   \item \textbf{git}: \code{git --version}. If it is missing: on macOS run \code{xcode-select --install}; on
         Windows install it from \url{https://git-scm.com}.
-  \item \textbf{Python 3.10 or newer} (only for the Python package): \code{python3 --version}. If it is missing:
-        \url{https://python.org}.
+  \item \textbf{Python 3.10 or newer} (only for the Python package): \code{python3 --version} on macOS and Linux,
+        \code{python --version} on Windows. If it is missing: \url{https://python.org}.
   \item \textbf{Rust}, which compiles the engine: \code{cargo --version}. If it is missing, install it from
         \url{https://rustup.rs}. On Windows, accept the offer to install the Visual Studio C++ Build Tools.
 \end{enumerate}
@@ -43,18 +44,35 @@ Run the commands below from inside this folder.
 \subsection{The Python package}
 
 Install into a fresh virtual environment, so nothing else on your computer changes. The first build takes one to
-three minutes.
+three minutes. On Windows, in PowerShell:
+
+\begin{lstlisting}[language=bash]
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install .
+python -c "import roadrunner_nitro; print('ok')"
+\end{lstlisting}
+
+If activating fails with ``running scripts is disabled on this system'', allow scripts for your own account once
+with \code{Set-ExecutionPolicy -Scope CurrentUser RemoteSigned} and activate again.
+
+On macOS and Linux:
 
 \begin{lstlisting}[language=bash]
 python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install --upgrade pip
 pip install .
 python -c "import roadrunner_nitro; print('ok')"
 \end{lstlisting}
 
-Activate the environment again (\code{source .venv/bin/activate}) in each new terminal. Fitting with pandas
-tables and plotting results need \code{pandas} and \code{matplotlib}, which are optional.
+Activate the environment again in each new terminal.
+
+\paragraph{Optional packages.} The package needs only numpy, which is installed with it. Plotting needs
+matplotlib: \code{pip install ".[plot]"} installs it with the package. Tables of fit results
+(\code{to\_dataframe}, \code{measurement\_table}) and reading data from CSV files need pandas, installed separately
+with \code{pip install pandas}.
 
 \subsection{The C library}
 
@@ -66,6 +84,8 @@ This makes one file in \code{target/release/}: \code{libroadrunner\_nitro\_c\_ap
 \code{libroadrunner\_nitro\_c\_api.so} on Linux and \code{roadrunner\_nitro\_c\_api.dll} (with its import
 library \code{roadrunner\_nitro\_c\_api.dll.lib}) on Windows. The headers are in \code{capi/include/}.
 
-The library is tuned for the processor of the computer that built it, because the
-file \code{.cargo/config.toml} in the repository asks for \code{target-cpu=native}. To make a library for other computers, remove that line (or the file) and build
-again; the result runs on any computer of the same type. The same applies to the Python package.
+\subsection{Building for other computers}
+
+Both the Python package and the C library are tuned for the processor of the computer that built them, because
+the file \code{.cargo/config.toml} in the repository asks for \code{target-cpu=native}. To build for other
+computers, remove that line (or the file) and build again; the result runs on any computer of the same type.

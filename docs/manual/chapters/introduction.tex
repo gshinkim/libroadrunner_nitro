@@ -1,21 +1,32 @@
 \chapter{Introduction}
 
 roadrunner\_nitro is an engine for simulating biochemical models written in SBML, the Systems Biology Markup
-Language. It does the same job as libroadrunner, gives the same answers, and is written in Rust. It needs neither
-libroadrunner nor libsbml: it reads SBML itself and compiles each model to native code when it loads.
+Language. It does the same job as libroadrunner and is written in Rust. It needs neither libroadrunner nor libsbml:
+it reads SBML itself and compiles each model to native code when it loads.
+
+It gives the same answers as libroadrunner on almost every model. Over the 1075 curated models of BioModels,
+time courses agree to a relative $10^{-5}$ on 959; where the two engines differ, the independent simulator
+COPASI more often sides with roadrunner\_nitro (chapter~\ref{ch:differences}; the models are listed in
+appendix~\ref{ch:biomodels}). On the SBML Test Suite it passes all 1754 scored cases, against 1576 for
+libroadrunner~2.11.
 
 \section{What it does}
 
 \begin{itemize}
   \item \textbf{Time courses}: deterministic simulation with stiff and non-stiff solvers, events, delays,
-        assignment and rate rules; stochastic simulation with Gillespie's method.
+        algebraic, assignment and rate rules; stochastic simulation with Gillespie's method; exact sensitivities
+        along a time course.
   \item \textbf{Steady states}: Newton's method on the system reduced by its conservation laws, with integration
         towards the steady state when Newton's method alone fails.
-  \item \textbf{Metabolic control analysis}: Jacobians, elasticities, flux and concentration control
-        coefficients.
+  \item \textbf{Metabolic control analysis}: exact Jacobians, elasticities, flux and concentration control
+        coefficients, computed from exact derivatives rather than finite differences.
   \item \textbf{Parameter estimation}: fitting models to data with exact gradients, local and global optimizers,
-        and confidence intervals; problems can be built in Python or C, or read from PEtab files.
+        priors, and confidence intervals from profile likelihood, the bootstrap and the Fisher information;
+        problems can be built in Python or C, or read from PEtab files.
 \end{itemize}
+
+\paragraph{Not supported:} flux-balance models; fast reactions, which SBML Level~3 Version~2 removed; and fitting
+models with events, delays or algebraic rules (simulating them works).
 
 \section{Two ways to use it}
 
@@ -50,6 +61,8 @@ Chapter~\ref{ch:installation} installs the Python package and the C library. Cha
 simulation, steady states and control analysis from Python. Chapter~\ref{ch:fitting} covers parameter
 estimation, from a single call that fits one experiment to PEtab problems with many experiments.
 Chapter~\ref{ch:capi} shows the C library, and chapter~\ref{ch:differences} the differences from libroadrunner.
+Appendix~\ref{ch:troubleshooting} lists common problems and their fixes, and appendix~\ref{ch:biomodels} the
+BioModels on which the engines differ.
 
-Outputs shown in this manual were produced by the code beside them. Complete programs are in the repository's
-\code{examples/python} and \code{capi/examples} folders.
+Printed outputs, shown in boxes, were produced by the code beside them. Complete, tested programs are in the
+repository's \code{examples/python} and \code{capi/examples} folders.

@@ -1,0 +1,105 @@
+\chapter{BioModels where the engines differ}
+\label{ch:biomodels}
+
+Chapter~\ref{ch:differences} summarizes a comparison of roadrunner\_nitro and libroadrunner on the 1075 curated
+models of BioModels. This appendix lists the models behind the summary. Each model was loaded, simulated from
+time 0 to 100 at 101 points (relative tolerance $10^{-8}$, absolute $10^{-12}$), and its Jacobian computed at
+the initial state, on both engines: roadrunner\_nitro at commit \code{8117cbe} (26 November 2026) and
+libroadrunner 2.11.0. Later fixes may have changed some of these results. The data and scripts are in the
+repository: \code{benchmarks/results/2026-11-26\_biomodels\_compare\_libroadrunner-2.11.0.json},
+\code{benchmarks/biomodels\_compare.py} and \code{docs/paper-notes.md}.
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Outcome & Models \\
+\midrule
+Time courses agree (relative $10^{-5}$) & 959 \\
+Time courses disagree (table below) & 58 \\
+Simulated by roadrunner\_nitro only & 45 \\
+Simulated by neither & 13 \\
+\midrule
+Total & 1075 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Time courses that disagree}
+
+For the 58 models whose time courses differ by more than a relative $10^{-5}$, COPASI 4.48 was run as an
+independent referee (relative tolerance $10^{-10}$, absolute $10^{-14}$, same times). The table gives each
+engine's largest deviation from COPASI over all species and times, each deviation divided by the largest
+value of its species in COPASI's time course. The smaller of the two is in bold.
+
+Of the 57 models with a COPASI result, both engines are within $10^{-3}$ of COPASI on 50, and
+roadrunner\_nitro is the closer on 41, libroadrunner on 16. Only roadrunner\_nitro is within $10^{-3}$
+on 1 (763), only libroadrunner on none.
+Neither is within $10^{-3}$ on 6 (206, 208, 435, 437, 876, 918); on 437 and 918
+the three time courses bear no resemblance to each other (marked ``differs entirely'' below). COPASI gave no
+result for 265.
+
+\begin{center}
+\small
+\begin{longtable}{lrrlrr}
+\toprule
+Model & roadrunner\_nitro & libroadrunner & Model & roadrunner\_nitro & libroadrunner \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+3 & {\boldmath $5.3\times10^{-6}$} & $8.5\times10^{-6}$ & 465 & $6.4\times10^{-7}$ & {\boldmath $2.5\times10^{-7}$} \\
+4 & {\boldmath $5.0\times10^{-6}$} & $7.3\times10^{-6}$ & 468 & $4.1\times10^{-6}$ & {\boldmath $4.1\times10^{-6}$} \\
+5 & {\boldmath $9.3\times10^{-6}$} & $1.4\times10^{-5}$ & 494 & {\boldmath $5.9\times10^{-6}$} & $2.1\times10^{-5}$ \\
+36 & $1.6\times10^{-6}$ & {\boldmath $5.1\times10^{-7}$} & 508 & $2.1\times10^{-4}$ & {\boldmath $1.5\times10^{-4}$} \\
+39 & {\boldmath $8.4\times10^{-5}$} & $1.3\times10^{-4}$ & 509 & $1.1\times10^{-4}$ & {\boldmath $1.0\times10^{-4}$} \\
+42 & {\boldmath $2.2\times10^{-6}$} & $6.0\times10^{-6}$ & 634 & {\boldmath $3.0\times10^{-5}$} & $8.0\times10^{-5}$ \\
+43 & {\boldmath $1.1\times10^{-5}$} & $6.8\times10^{-5}$ & 691 & {\boldmath $8.5\times10^{-5}$} & $1.3\times10^{-4}$ \\
+44 & {\boldmath $4.0\times10^{-4}$} & $5.7\times10^{-4}$ & 729 & {\boldmath $1.3\times10^{-6}$} & $2.4\times10^{-6}$ \\
+45 & {\boldmath $4.2\times10^{-5}$} & $5.9\times10^{-5}$ & 730 & $2.4\times10^{-5}$ & {\boldmath $1.9\times10^{-5}$} \\
+47 & {\boldmath $2.4\times10^{-7}$} & $5.3\times10^{-6}$ & 749 & $2.6\times10^{-6}$ & {\boldmath $1.9\times10^{-6}$} \\
+61 & {\boldmath $3.7\times10^{-5}$} & $5.0\times10^{-5}$ & 763 & {\boldmath $2.1\times10^{-4}$} & $2.6\times10^{-3}$ \\
+79 & {\boldmath $2.8\times10^{-7}$} & $2.6\times10^{-6}$ & 766 & {\boldmath $3.8\times10^{-6}$} & $2.1\times10^{-5}$ \\
+98 & $2.0\times10^{-4}$ & {\boldmath $4.7\times10^{-5}$} & 810 & {\boldmath $1.2\times10^{-5}$} & $1.5\times10^{-5}$ \\
+113 & $3.3\times10^{-4}$ & {\boldmath $3.1\times10^{-4}$} & 820 & {\boldmath $1.1\times10^{-5}$} & $8.3\times10^{-5}$ \\
+144 & {\boldmath $1.2\times10^{-6}$} & $1.8\times10^{-6}$ & 831 & $1.3\times10^{-5}$ & {\boldmath $3.1\times10^{-6}$} \\
+166 & {\boldmath $2.2\times10^{-4}$} & $2.7\times10^{-4}$ & 857 & $2.0\times10^{-5}$ & {\boldmath $2.0\times10^{-6}$} \\
+168 & $1.1\times10^{-5}$ & {\boldmath $7.7\times10^{-6}$} & 876 & {\boldmath $4.3\times10^{-3}$} & $1.5\times10^{-2}$ \\
+206 & {\boldmath $1.2\times10^{-3}$} & $1.6\times10^{-3}$ & 893 & {\boldmath $3.4\times10^{-4}$} & $4.2\times10^{-4}$ \\
+208 & {\boldmath $1.2\times10^{-3}$} & $7.5\times10^{-1}$ & 918 & differs entirely & differs entirely \\
+225 & {\boldmath $9.2\times10^{-8}$} & $4.4\times10^{-7}$ & 931 & {\boldmath $6.3\times10^{-7}$} & $5.2\times10^{-6}$ \\
+245 & {\boldmath $2.8\times10^{-7}$} & $5.4\times10^{-6}$ & 932 & {\boldmath $5.4\times10^{-6}$} & $3.2\times10^{-5}$ \\
+265 & -- & -- & 933 & {\boldmath $1.9\times10^{-6}$} & $4.0\times10^{-6}$ \\
+329 & $1.9\times10^{-5}$ & {\boldmath $1.3\times10^{-5}$} & 937 & {\boldmath $2.4\times10^{-6}$} & $1.2\times10^{-5}$ \\
+346 & $6.8\times10^{-6}$ & {\boldmath $3.7\times10^{-6}$} & 941 & {\boldmath $4.3\times10^{-7}$} & $1.5\times10^{-6}$ \\
+378 & {\boldmath $1.9\times10^{-4}$} & $3.3\times10^{-4}$ & 1020 & {\boldmath $1.2\times10^{-5}$} & $5.5\times10^{-5}$ \\
+408 & {\boldmath $7.5\times10^{-6}$} & $1.7\times10^{-5}$ & 1022 & {\boldmath $7.1\times10^{-7}$} & $1.8\times10^{-6}$ \\
+411 & {\boldmath $1.8\times10^{-6}$} & $4.2\times10^{-6}$ & 1033 & {\boldmath $5.3\times10^{-5}$} & $8.5\times10^{-5}$ \\
+435 & {\boldmath $5.5\times10^{0}$} & $5.5\times10^{0}$ & 1043 & {\boldmath $6.1\times10^{-7}$} & $1.6\times10^{-6}$ \\
+437 & differs entirely & differs entirely & 1060 & $2.3\times10^{-5}$ & {\boldmath $1.5\times10^{-5}$} \\
+\end{longtable}
+\end{center}
+
+\section{Models only roadrunner\_nitro simulates}
+
+libroadrunner crashed, timed out or refused these 45 models (for example, it refuses delay equations and
+algebraic rules); roadrunner\_nitro simulated all of them. BioModels numbers:
+
+\begin{quote}\small
+6, 24, 34, 137, 155, 196, 205, 235, 255, 293, 451, 469, 470, 471, 472, 473, 474, 496, 497, 556, 562, 566, 567, 574, 579, 592, 593, 595, 628, 659, 679, 1046, 1061, 1062, 1063, 1064, 1065, 1090, 1091, 1092, 1093, 1094, 1095, 1097, 1099.
+\end{quote}
+
+\section{Models neither engine simulates}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{0.3\textwidth}Y}
+\toprule
+Models & Reason \\
+\midrule
+424, 490, 512, 588 & fast reactions, removed from SBML Level~3 Version~2; refused by both \\
+1096, 1098 & flux-balance constraints (\code{LOWER\_BOUND}); refused by roadrunner\_nitro, libroadrunner crashed \\
+25, 154, 841 & delay equations: libroadrunner refuses delays, and roadrunner\_nitro failed to integrate them at
+  this tolerance \\
+338, 339, 527, 723 & integration failed on both engines at this tolerance \\
+\bottomrule
+\end{tabularx}
+\end{center}

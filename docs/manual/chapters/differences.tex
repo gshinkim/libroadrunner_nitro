@@ -2,10 +2,40 @@
 \label{ch:differences}
 
 roadrunner\_nitro follows libroadrunner's behaviour, including its defaults, except where libroadrunner's
-behaviour is wrong. Over the 1075 curated BioModels, it simulates every model libroadrunner simulates, and 45
-that libroadrunner cannot. Time courses agree to a relative $10^{-5}$ on 959 models; where they differ, COPASI as
-an independent referee puts both engines within $10^{-3}$ of its answer in most cases, with roadrunner\_nitro
-the closer more often. The deliberate differences are:
+behaviour is wrong.
+
+\section{How closely the results agree}
+
+\begin{itemize}
+  \item \textbf{BioModels.} Over the 1075 curated models of BioModels, roadrunner\_nitro simulates every model
+        libroadrunner simulates, and 45 that libroadrunner cannot; libroadrunner crashed or timed out on 37
+        models, roadrunner\_nitro on none. Time courses agree to a relative $10^{-5}$ on 959 models. Where they
+        differ, COPASI as an independent referee puts both engines within $10^{-3}$ of its answer in most cases,
+        with roadrunner\_nitro the closer more often. Appendix~\ref{ch:biomodels} lists the models.
+  \item \textbf{SBML Test Suite.} roadrunner\_nitro passes all 1754 scored semantic cases; libroadrunner 2.11
+        passes 1576, refusing algebraic rules (123 cases) and delay equations (50) and giving wrong results in
+        5.
+  \item \textbf{libroadrunner's own tests.} libroadrunner 2.11's Python test suite runs unchanged against
+        roadrunner\_nitro: 425 tests pass and none fail.
+\end{itemize}
+
+The details, and the scripts that reproduce them, are in \code{docs/paper-notes.md} and \code{benchmarks/} in
+the repository.
+
+\section{Exact derivatives}
+
+Jacobians, elasticities and control coefficients are computed from exact derivatives; libroadrunner uses finite
+differences. Values can therefore differ in the fourth or fifth significant digit: an elasticity of exactly 0.01,
+for example, is 0.009999 in libroadrunner. Where the two disagree on the BioModels, roadrunner\_nitro's Jacobians
+match an independent high-accuracy reference.
+
+\section{The integrator}
+
+The default integrator is called \code{'cvode'}, as in libroadrunner, but it is not SUNDIALS CVODE: it is the
+engine's own BDF and Rodas4 integrator (chapter~\ref{ch:simulation}). Time courses agree with libroadrunner's to
+within the integration tolerances, not to the last digit.
+
+\section{Deliberate differences}
 
 \begin{center}
 \begin{tabularx}{\textwidth}{L{0.36\textwidth}YY}
@@ -22,10 +52,18 @@ Function & libroadrunner & roadrunner\_nitro \\
 \code{steadyState} & gives up when Newton's method fails from the current state & also finds steady states
   Newton's method alone misses \\
 euler, rk4, rk45 integrators & ignore events after the start time & apply every event \\
+an event triggered by \code{time == 20} & no warning & a warning at load: such a trigger is true only at one
+  instant (write \code{time >= 20}) \\
+compiler options in \code{LoadSBMLOptions} & change how the model is compiled & have no effect: every model is
+  compiled the same way \\
+delay equations, algebraic rules & refused & simulated \\
 \bottomrule
 \end{tabularx}
 \end{center}
 
-In Python, the package is imported as \code{roadrunner\_nitro} rather than \code{roadrunner}, and it adds
-\code{simulateBatch} (many time courses in parallel) and the \code{fit} module, which libroadrunner does not
-have.
+\section{Additions}
+
+In Python, the package is imported as \code{roadrunner\_nitro} rather than \code{roadrunner}. It adds
+\code{simulateBatch} (many time courses in parallel, chapter~\ref{ch:simulation}) and the \code{fit} module
+(chapter~\ref{ch:fitting}), and the C library adds \code{rrc\_fit.h} (chapter~\ref{ch:capi}); libroadrunner
+has none of these.
