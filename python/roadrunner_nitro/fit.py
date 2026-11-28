@@ -55,9 +55,10 @@ def _auto_scale(lower, upper):
 
 
 def _plus_minus(v, lo, hi):
-    """'+/- d' for an interval symmetric about v (to 0.1%), else '+up/-down' (2 significant digits)."""
+    """'+/- d' for an interval symmetric about v (to 0.1%, or the same to the 2 significant digits shown), else
+    '+up/-down'."""
     up, down = hi - v, v - lo
-    if abs(up - down) <= 1e-3 * max(abs(up), abs(down)):
+    if abs(up - down) <= 1e-3 * max(abs(up), abs(down)) or f'{up:.2g}' == f'{down:.2g}':
         return f'+/- {0.5 * (up + down):.2g}'
     return f'+{up:.2g}/-{down:.2g}'
 
