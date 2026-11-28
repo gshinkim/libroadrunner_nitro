@@ -175,6 +175,46 @@ fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 2.0, 'S2': 0.01
 A \code{sigma} dictionary must name every column. Give the error whenever you know it: estimated from few
 points it can come out too low, and the intervals are then too narrow.
 
+\subsection{Priors}
+\label{sec:shortpriors}
+
+A prior adds what is known about a parameter before the data, such as a value from the literature with its
+uncertainty. Here $k_1$ is known to be about 0.5, give or take 0.05:
+
+\begin{lstlisting}[language=Python]
+result = fit.fit_timecourse(model, data, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.05)})
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 10 data points (10 of 10 starts reached the best fit)
+  k1 = 0.4745     (95% interval 0.4366 to 0.5191)
+  k2 = 0.18797    (95% interval 0.1692 to 0.2102)
+  measurement error estimated from the scatter of the data: 0.7005
+  AIC 27.2583, AICc 31.2583, BIC 28.1661
+\end{lstlisting}
+
+The prior pulls $k_1$ from 0.4700 (section~\ref{sec:timecourse}) a little towards 0.5: the data already
+determine $k_1$ well, so a prior this wide moves it only slightly. The measurement error, 0.70 against 0.78
+without the prior, is now the maximum-likelihood value, as explained below.
+
+The priors are a dictionary for some or all of the estimated parameters, with the types of
+section~\ref{sec:priors} (\code{'normal'}, \code{'logNormal'}, \code{'uniform'} and the others); a prior for a
+parameter that is not estimated is an error. Three things change when priors are given:
+
+\begin{itemize}
+  \item \textbf{The measurement error.} Without \code{sigma}, the error is estimated together with the
+        parameters, at its maximum-likelihood value, rather than from the scatter after the fit: how much the
+        data weigh against the priors depends on it. \code{result.problem} then has one more estimated
+        parameter, the error, named \code{sigma}.
+  \item \textbf{The intervals.} With the error estimated, or with priors other than normal or uniform, the
+        intervals are profile likelihood intervals (section~\ref{sec:intervals}), held in \code{result.profile};
+        \code{result.fisher} is then \code{None}. With \code{sigma} given and normal or uniform priors they are
+        Fisher intervals, as without priors.
+  \item \textbf{What the intervals mean.} They combine the data with the priors, so a parameter with a tight
+        prior looks well determined even when the data say little about it. Fit without the prior as well to
+        see what the data alone determine.
+\end{itemize}
+
 \subsection{Several measured quantities}
 
 Every column of the data other than time is fitted, so two species measured in the same experiment are fitted
@@ -232,16 +272,18 @@ refined. \code{level} (default 0.95) is the confidence level of the intervals.
 The result holds:
 
 \begin{itemize}
-  \item \code{values} and \code{intervals}: dictionaries by parameter id; \code{identifiable}: whether the data
-        determine each parameter.
+  \item \code{values} and \code{intervals}: dictionaries by parameter id (an interval end is \code{None} where a
+        profile interval is open); \code{identifiable}: whether the data determine each parameter.
   \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
   \item \code{roadrunner()}: a \code{RoadRunner} of the model with the fitted values set.
   \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time).
   \item \code{plot()}: the data as points and the fit as lines.
   \item \code{aic}, \code{aicc} and \code{bic}, and \code{k}, the number of parameters they count
         (section~\ref{sec:aic}).
-  \item \code{problem}, \code{result} and \code{fisher}: the \code{Problem}, \code{FitResult} and
-        \code{FisherResult} behind the fit (sections~\ref{sec:problem} to~\ref{sec:intervals}).
+  \item \code{problem} and \code{result}: the \code{Problem} and \code{FitResult} behind the fit
+        (sections~\ref{sec:problem} to~\ref{sec:optimizers}).
+  \item \code{fisher} or \code{profile}: the \code{FisherResult} or \code{ProfileResult} the intervals come from;
+        the other is \code{None} (section~\ref{sec:shortpriors}).
 \end{itemize}
 
 \code{result.problem} takes you from the short form to everything else in this chapter. For example, profile
@@ -520,8 +562,8 @@ priors' part; the first is what compares with a likelihood computed without prio
 values published with the PEtab Benchmark Collection. A fit's \code{log\_likelihood} and information criteria
 (section~\ref{sec:aic}) leave the priors out.
 
-\paragraph{The short form.} \code{fit\_timecourse} has no \code{prior} argument. To use priors there, build the
-problem with \code{fit.Problem} (section~\ref{sec:problem}).
+\paragraph{The short form.} \code{fit\_timecourse} takes priors too, as a dictionary:
+\code{priors=\{'k1': ('normal', 0.5, 0.1)\}} (section~\ref{sec:shortpriors}).
 
 \subsection{PEtab problems}
 
@@ -922,7 +964,7 @@ problems are refused with an error. The Boehm problem of the previous sections e
 
 \paragraph{\code{theta} and the measurement error.} \code{theta} should be the optimum, normally \code{r.best}; at
 any other point the intervals mean nothing. The intervals scale with the measurement error in the problem's
-noise formulas. For a problem from \code{fit\_timecourse}, those hold the error it estimated, so
+noise formulas. For a problem from \code{fit\_timecourse} without priors, those hold the error it estimated, so
 \code{result.problem.fisher(result.result.best)} gives the same intervals as \code{result.fisher}.
 
 \paragraph{When they mislead.} Wald intervals assume the model is close to linear in its parameters over the
