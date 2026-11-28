@@ -54,6 +54,14 @@ def _auto_scale(lower, upper):
     return 'log10' if lo > 0 and np.isfinite(hi) and hi / lo >= 100 else 'lin'
 
 
+def _plus_minus(v, lo, hi):
+    """'+/- d' for an interval symmetric about v (to 0.1%), else '+up/-down' (2 significant digits)."""
+    up, down = hi - v, v - lo
+    if abs(up - down) <= 1e-3 * max(abs(up), abs(down)):
+        return f'+/- {0.5 * (up + down):.2g}'
+    return f'+{up:.2g}/-{down:.2g}'
+
+
 def _information(log_likelihood, k, n):
     """(AIC, AICc, BIC) for a log-likelihood with k estimated parameters and n data points; NaN where undefined."""
     if not np.isfinite(log_likelihood):
@@ -812,7 +820,21 @@ class TimecourseFit:
     aicc: float = np.nan
     bic: float = np.nan
     profile: object = None
-    sigma_joint: bool = False  # the error was estimated with the parameters (priors), not from the residuals after
+    sigma_joint: bool = False
+
+    @property
+    def stderr(self):
+        """{id: one standard error} on the linear scale (lmfit's +/-), from the Fisher information (for a
+        parameter searched on a log scale, by the chain rule at the fit); NaN where the intervals come from
+        profiles. The printout's +/- is instead the half-width of the confidence interval at `level`."""
+        if self.fisher is None:
+            return {i: np.nan for i in self.values}
+        out = {}
+        for i, s, x, sd in zip(self.fisher.ids, self.fisher.scales, self.fisher.x, self.fisher.sd):
+            d = {'lin': 1.0, 'log': np.exp(x), 'log10': 10 ** x * np.log(10)}[s]
+            if i in self.values:
+                out[i] = float(sd * d)
+        return out  # the error was estimated with the parameters (priors), not from the residuals after
 
     def roadrunner(self):
         """A RoadRunner instance of the model with the fitted values set."""
@@ -857,9 +879,11 @@ class TimecourseFit:
         w = max(len(k) for k in self.values)
         for k, v in self.values.items():
             lo, hi = self.intervals[k]
-            ci = (f'{self.level:.0%} interval {lo:.4g} to {hi:.4g}' if self.identifiable[k]
-                  else 'not identifiable from these data')
-            lines.append(f'  {k:{w}s} = {v:<10.5g} ({ci})')
+            if self.identifiable[k]:
+                ci = f'{self.level:.0%} interval {lo:.4g} to {hi:.4g}'
+                lines.append(f'  {k:{w}s} = {v:<10.5g} {_plus_minus(v, lo, hi):<16s} ({ci})')
+            else:
+                lines.append(f'  {k:{w}s} = {v:<10.5g} (not identifiable from these data)')
         if self.sigma_estimated:
             if self.sigma_joint:
                 lines.append(f'  measurement error estimated with the parameters: {self.sigma:.4g}')

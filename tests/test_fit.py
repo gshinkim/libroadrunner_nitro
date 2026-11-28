@@ -369,6 +369,24 @@ def test_fit_timecourse_priors():
         fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], priors={'k3': ('normal', 1, 1)})
 
 
+def test_fit_timecourse_plus_minus():
+    # log10-scale parameters (the default): asymmetric intervals print as +up/-down
+    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    line = next(l for l in repr(r).splitlines() if l.strip().startswith('k1 ='))
+    lo, hi = r.intervals['k1']
+    v = r.values['k1']
+    assert f'+{hi - v:.2g}/-{v - lo:.2g}' in line and '+/-' not in line
+    # standard errors on the linear scale: the chain rule of the Fisher sd on log10
+    assert r.stderr['k1'] == pytest.approx(v * np.log(10) * r.fisher.sd[0], rel=1e-12)
+    # linear-scale parameters: symmetric intervals print as +/- the half-width
+    g = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, {'k1': (0, 5, 1), 'k2': (0, 5, 1)})
+    line = next(l for l in repr(g).splitlines() if l.strip().startswith('k1 ='))
+    lo, hi = g.intervals['k1']
+    assert f'+/- {0.5 * (hi - lo):.2g}' in line
+    assert g.stderr['k1'] == pytest.approx(g.fisher.sd[0], rel=1e-12)
+    assert g.stderr['k1'] == pytest.approx(0.5 * (hi - lo) / 1.959964, rel=1e-5)
+
+
 def test_fit_timecourse_without_states():
     # lmfit-style curve fitting: a model with no state variables, only an assignment rule over time
     model = 'y := (1 - a + a*cos(k*time)) * exp(-b*time); a = 0.2; k = 3; b = 0.1'
