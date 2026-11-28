@@ -1150,6 +1150,16 @@ impl Model {
         false
     }
 
+    /// Whether x is a steady state at time t to the given tolerances (parameters loaded in w): every rate of the
+    /// full system |dx_i/dt| <= atol * scale_i + rtol * |x_i|. Accepts an integrated state where Newton cannot
+    /// confirm one (a singular Jacobian), as AMICI's steady-state check does.
+    pub fn rates_converged(&self, w: &mut Work, x: &[f64], t: f64, rtol: f64, atol: f64) -> bool {
+        let Work { rr, v, dy, atol_scale: asc, hist, .. } = w;
+        self.rates_at(hist, rr, v, x, t);
+        self.rhs(v, dy);
+        dy.iter().zip(x).zip(asc.iter()).all(|((&f, &xi), &a)| f.is_finite() && f.abs() <= atol * a + rtol * xi.abs())
+    }
+
     // ------------------------------------------------------------ Rodas4 integrator
 
     /// Integrate w.s from t0 to t1 (full system). `h` carries the step size between calls (0 = pick).

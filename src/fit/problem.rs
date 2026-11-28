@@ -255,6 +255,10 @@ struct CondScratch {
     /// per measurement of the condition: [y, sigma, dy/dtheta (nf), dsigma/dtheta (nf)]
     pred: Vec<f64>,
     err: Option<String>,
+    /// steady states: the state and sensitivities they start from (nx + nf x nx), and the states (and, through
+    /// st, the sensitivities) at the times of the integration fallback (empty until it runs)
+    ss0: Vec<f64>,
+    xss: Vec<f64>,
 }
 
 /// Everything one evaluation writes; evaluations take one from the problem's pool and give it back.
@@ -787,6 +791,7 @@ impl Problem {
                 oregs: self.obs.regs(), dleaf: Vec::with_capacity(nl), dextra: Vec::with_capacity(self.extras.len()),
                 st: None,
                 pred: vec![0.0; c.meas.len() * (2 + 2 * nf)], err: None,
+                ss0: if c.pre.is_some() || c.nfin < nt { vec![0.0; nx * (1 + nf)] } else { vec![] }, xss: vec![],
             }
         }).collect();
         Scratch { pv: vec![0.0; self.params.len()], dpv: vec![0.0; self.params.len()], conds }
@@ -840,7 +845,7 @@ impl Problem {
         let m = self.model_of(c.model);
         let (nx, np, nf) = (m.nx, m.pnames.len(), self.free.len());
         let nk = self.dir_ks.len();
-        let CondScratch { w, regs, vals, dpre, pvals, pdpre, x, oregs, dleaf, dextra, st, pred, .. } = cs;
+        let CondScratch { w, regs, vals, dpre, pvals, pdpre, x, oregs, dleaf, dextra, st, pred, ss0, xss, .. } = cs;
         let tc = &self.tconds[c.sim];
         self.pre_values(tc, regs, vals, dpre, dleaf, pv, dpv, grad);
         if grad { st.get_or_insert_with(|| Box::new(m.sens_state(self.sens_setup(c.model), nf))); }
@@ -851,14 +856,66 @@ impl Problem {
                 for (q, &k) in self.dir_ks.iter().enumerate() { sv.c[f * nk + q] = d[k * nf + f]; }
             }
         };
-        // the steady state from w.s (parameters loaded), with its sensitivities from those in st if `grad`
-        let steady = |w: &mut Work, st: &mut Option<Box<SensState>>| -> bool {
-            if !m.steady_state(w) { return false; }
-            if !grad { return true; }
-            w.sens = st.take();
-            let ok = m.steady_state_sens(w);
-            *st = w.sens.take();
-            ok
+        // the steady state from w.s (parameters loaded), with its sensitivities from those in st if `grad`: Newton
+        // (with integration towards it) and the implicit function theorem first. Where Newton cannot confirm it
+        // (a singular Jacobian, e.g. species at zero with no flux through them), the state and its sensitivities
+        // are integrated with the problem's own integrator until neither changes over a decade of time and the
+        // rates are zero to the tolerances (AMICI's integrate-if-Newton-fails). Objective and gradient then take
+        // the same path, the sensitivities staying those of the integrated state.
+        let steady = |w: &mut Work, st: &mut Option<Box<SensState>>, s0: &mut [f64], xss: &mut Vec<f64>| -> bool {
+            s0[..nx].copy_from_slice(&w.s);
+            if grad { if let Some(sv) = st.as_deref() { s0[nx..].copy_from_slice(&sv.s); } }
+            if m.steady_state(w) {
+                if !grad { return true; }
+                w.sens = st.take();
+                let ok = m.steady_state_sens(w);
+                *st = w.sens.take();
+                if ok { return true; }
+            }
+            const TSS: [f64; 10] = [0.0, 1.0, 10.0, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8];
+            let nt = TSS.len();
+            w.s.copy_from_slice(&s0[..nx]);
+            xss.resize(nt * nx, 0.0);
+            let ok = if grad {
+                let sv = st.as_deref_mut().unwrap();
+                sv.s.copy_from_slice(&s0[nx..]);
+                w.sens = st.take();
+                let ok = m.simulate_sens(w, &TSS, self.rtol, self.atol, &self.state_outs, xss);
+                *st = w.sens.take();
+                ok
+            } else {
+                m.simulate(w, &TSS, self.rtol, self.atol, &self.state_outs, xss)
+            };
+            if !ok { return false; }
+            let n = nf * nx;
+            let (rtol, atol) = (self.rtol, self.atol);
+            let same = |a: &[f64], b: &[f64], asc: &[f64]| {
+                a.iter().zip(b).enumerate().all(|(i, (&p, &q))| (q - p).abs() <= atol * asc[i % nx] + rtol * q.abs())
+            };
+            for k in 1..nt {
+                let (a, b) = (&xss[(k - 1) * nx..k * nx], &xss[k * nx..(k + 1) * nx]);
+                if !same(a, b, &w.atol_scale) { continue; }
+                // sensitivities: per direction in the max norm (componentwise, near-zero entries would be held to
+                // the round-off of large Jacobian entries times the others)
+                if grad {
+                    let o = &st.as_deref().unwrap().out;
+                    let (sa, sb) = (&o[(k - 1) * n..k * n], &o[k * n..(k + 1) * n]);
+                    let settled = sa.chunks(nx).zip(sb.chunks(nx)).all(|(a, b)| {
+                        let d = a.iter().zip(b).map(|(p, q)| (q - p).abs()).fold(0.0f64, f64::max);
+                        d <= atol + rtol * b.iter().map(|q| q.abs()).fold(0.0f64, f64::max)
+                    });
+                    if !settled { continue; }
+                }
+                if !m.rates_converged(w, b, TSS[k], rtol, atol) { continue; }
+                w.s.copy_from_slice(b);
+                if grad {
+                    let sv = st.as_deref_mut().unwrap();
+                    let SensState { s, out, .. } = sv;
+                    s.copy_from_slice(&out[k * n..(k + 1) * n]);
+                }
+                return true;
+            }
+            false
         };
         // pre-equilibration: the steady state of the pre-equilibration condition, from which the simulation starts
         // (states the simulation condition sets excepted)
@@ -866,7 +923,7 @@ impl Problem {
             self.pre_values(&self.tconds[p], regs, pvals, pdpre, dleaf, pv, dpv, grad);
             m.load(w, &self.base_keys, pvals);
             if let Some(sv) = st.as_deref_mut() { if grad { seed(sv, pdpre); } }
-            if !steady(w, st) { return Err(format!("no steady state in pre-equilibration for condition '{}'", c.id)); }
+            if !steady(w, st, ss0, xss) { return Err(format!("no steady state in pre-equilibration for condition '{}'", c.id)); }
             for i in 0..nx {
                 if tc.fixed_init[i] { continue; }
                 vals[np + i] = w.s[i];
@@ -894,7 +951,7 @@ impl Problem {
             if let Some(sv) = st.as_deref_mut() {
                 if grad { let n = nf * nx; sv.s.copy_from_slice(&sv.out[last * n..c.nfin * n]); }
             }
-            if !steady(w, st) { return Err(format!("no steady state in condition '{}'", c.id)); }
+            if !steady(w, st, ss0, xss) { return Err(format!("no steady state in condition '{}'", c.id)); }
             x[c.nfin * nx..].copy_from_slice(&w.s);
             if let Some(sv) = st.as_deref_mut() {
                 if grad {

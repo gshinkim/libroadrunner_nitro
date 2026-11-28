@@ -1,0 +1,34 @@
+{
+ "meta": {
+  "roadrunner_nitro": "roadrunner_nitro.core",
+  "python": "3.12.10",
+  "date": "2026-11-28"
+ },
+ "problems": [
+  {
+   "problem": "Isensee_JCB2018",
+   "loaded": true,
+   "load_s": 0.010529199615120888,
+   "n_free": 46,
+   "n_meas": 687,
+   "least_squares": false,
+   "nllh_nominal": 3953.8289673364693,
+   "sim_match": "simulations.tsv does not match the measurement table",
+   "amici_nllh": 3949.375966548649,
+   "nllh_diff": 4.453000787820201,
+   "gradient": {
+    "max_rel_err": 0.00015062068903681498,
+    "directional": true,
+    "grad_norm": 3.2353297080229284
+   },
+   "gradient_off_optimum": {
+    "max_rel_err": 3.826600645064229e-09,
+    "directional": true,
+    "grad_norm": 49952754.529347524
+   },
+   "t_objective_s": 0.015773000195622444,
+   "t_gradient_s": 0.5762111004441977,
+   "wall_s": 7.914608798921108
+  }
+ ]
+}
