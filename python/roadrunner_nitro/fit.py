@@ -625,7 +625,7 @@ def _symbol(column):
     return c[1:-1] if c.startswith('[') and c.endswith(']') else c
 
 
-def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, global_method=None):
+def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, global_method=None, priors=None):
     """Fit model parameters to one time course: the short form of Problem for the common case.
 
         r = fit.fit_timecourse(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
@@ -652,6 +652,14 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
     level:  confidence level of the intervals.
     global_method: None (multistart), or 'pso' (particle swarm), 'de' (differential evolution) or 'shade'
             (adaptive differential evolution) to search the whole range first, then refine its best points.
+    priors: {id: (type, a, b)} for some of the parameters, with Problem.add_parameter's prior types, e.g.
+            {'k1': ('normal', 0.5, 0.1)}. With priors and sigma=None, the error is estimated together with the
+            parameters (a noise parameter, its maximum-likelihood value) rather than from SSR / (n - k)
+            afterwards, since the balance between data and priors depends on it; such a fit uses L-BFGS-B.
+
+    The intervals are Fisher intervals for least-squares fits, and profile likelihood intervals otherwise (the
+    error estimated with priors, or priors other than normal or uniform); result.fisher or result.profile holds
+    the one used.
     """
     from .roadrunner import RoadRunner
     sbml = _model_sbml(model)
@@ -679,31 +687,67 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
     estimate = sigma is None or (isinstance(sigma, dict) and any(sigma.get(n, sigma.get(_symbol(n))) is None for n in cols))
     if estimate and isinstance(sigma, dict):
         raise ValueError('sigma: give every column an error, or none (to estimate one common error)')
+    priors = dict(priors or {})
+    if any(i not in params for i in priors):
+        raise ValueError(f'priors: {[i for i in priors if i not in params]} are not among the estimated parameters')
+    # with priors and an unknown error, the error is a parameter estimated with the others
+    joint = estimate and bool(priors)
+    sig_id = 'sigma'
+    while sig_id in params or sig_id in rr.model.getGlobalParameterIds() or sig_id in rr.model.getFloatingSpeciesIds():
+        sig_id += '_'
+    span = max((float(np.nanmax(np.abs(v))) for v in cols.values() if np.any(~np.isnan(v))), default=1.0) or 1.0
 
     def build(s_est):
-        """The problem, with the given errors, or s_est for every column when the error is estimated."""
+        """The problem, with the given errors; when the error is estimated, s_est for every column, or (joint) one
+        estimated noise parameter."""
         q = Problem(sbml)
         for pid, lo, hi, init in rows:
-            q.add_parameter(pid, None, lo, hi, init)
+            q.add_parameter(pid, None, lo, hi, init, prior=priors.get(pid))
+        if joint:
+            q.add_parameter(sig_id, 'log10', 1e-8 * span, 10 * span, 0.1 * span)
         q.add_condition('data')
         for name, values in cols.items():
             sym = _symbol(name)
             s = s_est if estimate else (sigma.get(name, sigma.get(sym)) if isinstance(sigma, dict) else sigma)
-            q.add_observable(name, sym, repr(float(s)))
+            q.add_observable(name, sym, sig_id if joint else repr(float(s)))
             ok = ~np.isnan(values)
             q.add_measurements('data', name, times[ok], values[ok])
         return q
 
-    # With the error estimated, fit with sigma = 1 (the same estimates for any common sigma), then estimate it
-    # from the residuals.
+    ids = [r[0] for r in rows]
+
+    def intervals_of(q, theta):
+        """Fisher intervals when q is a least-squares problem, else profile intervals of the model parameters."""
+        if q.least_squares:
+            f = q.fisher(theta, level)
+            return f, None, {i: (float(lo), float(hi)) for i, lo, hi in zip(f.ids, f.lower_linear, f.upper_linear)}, \
+                dict(zip(f.ids, f.identifiable))
+        pr = q.profile(theta, level=level, params=ids)
+        return None, pr, pr.intervals_linear, pr.identifiable
+
+    if joint:
+        p = build(None)
+        start = np.clip(p.to_scale([r[3] for r in rows] + [0.1 * span]), *p.bounds)
+        result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method)
+        best = result.best
+        values = p.to_linear(best)
+        sig = values.pop(sig_id)
+        fi, prof, intervals, ident = intervals_of(p, best)
+        intervals.pop(sig_id, None)
+        ident.pop(sig_id, None)
+        return TimecourseFit(values=values, intervals=intervals, identifiable=ident, sigma=sig, sigma_estimated=True,
+                             n_data=result.n_data, level=level, problem=p, result=result, fisher=fi, sbml=sbml, times=times,
+                             data=cols, k=result.k, aic=result.aic, aicc=result.aicc, bic=result.bic, profile=prof)
+
+    # With the error estimated (and no priors), fit with sigma = 1 (the same estimates for any common sigma), then
+    # estimate it from the residuals.
     p = build(1.0)
     start = np.clip(p.to_scale([r[3] for r in rows]), *p.bounds)
     result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method)
     best = result.best
-    res = p.residuals(best)
-    n, k = len(res), len(best)
-    ssr = float(np.sum(res ** 2))
-    if estimate:
+    n, k = result.n_data, len(best)
+    if estimate:  # (no priors here: a least-squares problem with sigma = 1)
+        ssr = float(np.sum(p.residuals(best) ** 2))
         s_hat = np.sqrt(ssr / (n - k)) if n > k else np.nan
         if np.isfinite(s_hat) and s_hat > 0:
             # the returned problem carries the estimated error, so its objective, Fisher intervals, profiles and
@@ -725,12 +769,11 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
         sig, ssr_out = sigma, None
         k_ic, log_l = k, result.log_likelihood
     aic, aicc, bic = _information(log_l, k_ic, n)
-    fi = p.fisher(best, level)
+    fi, prof, intervals, ident = intervals_of(p, best)
     values = p.to_linear(best)
-    intervals = {i: (float(lo), float(hi)) for i, lo, hi in zip(fi.ids, fi.lower_linear, fi.upper_linear)}
-    return TimecourseFit(values=values, intervals=intervals, identifiable=dict(zip(fi.ids, fi.identifiable)),
+    return TimecourseFit(values=values, intervals=intervals, identifiable=ident,
                          sigma=sig, sigma_estimated=estimate, n_data=n, level=level, problem=p, result=result, fisher=fi,
-                         sbml=sbml, times=times, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic)
+                         sbml=sbml, times=times, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic, profile=prof)
 
 
 @dataclass(repr=False)
@@ -744,9 +787,11 @@ class TimecourseFit:
     as lmfit's, and our values are comparable with Problem.fit results where the error is fixed or estimated as
     a noise parameter. k is the count used.
 
-    values: {id: fitted value}; intervals: {id: (lower, upper)} at `level`; identifiable: {id: bool};
-    sigma: the measurement error used (estimated from the residuals when sigma_estimated); problem, result,
-    fisher: the full Problem, FitResult and FisherResult behind it.
+    values: {id: fitted value}; intervals: {id: (lower, upper)} at `level` (None where a profile interval is
+    open); identifiable: {id: bool}; sigma: the measurement error used (estimated when sigma_estimated); problem,
+    result: the full Problem and FitResult behind it; fisher or profile: the FisherResult (least-squares fits) or
+    ProfileResult (fits with the error estimated alongside priors, or with non-normal priors) the intervals come
+    from, the other None.
     """
     values: dict
     intervals: dict
@@ -765,6 +810,7 @@ class TimecourseFit:
     aic: float = np.nan
     aicc: float = np.nan
     bic: float = np.nan
+    profile: object = None
 
     def roadrunner(self):
         """A RoadRunner instance of the model with the fitted values set."""

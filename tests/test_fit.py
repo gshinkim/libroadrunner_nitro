@@ -342,6 +342,30 @@ def test_aic_prefers_the_true_model():
     assert wins >= 7, wins
 
 
+def test_fit_timecourse_priors():
+    data = {'time': T10, 'S1': Y10}
+    plain = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'])
+    # sigma estimated: a strong prior on k1 pulls it; sigma is estimated with the parameters (its ML value)
+    r = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], priors={'k1': ('normal', 0.6, 0.01)})
+    assert abs(r.values['k1'] - 0.6) < abs(plain.values['k1'] - 0.6) and abs(r.values['k1'] - 0.6) < 0.03
+    assert r.sigma_estimated and set(r.values) == {'k1', 'k2'} and 'sigma' not in r.intervals
+    sim = r.problem.simulate(r.result.best)
+    assert r.sigma == pytest.approx(np.sqrt(np.mean((sim - Y10) ** 2)), rel=1e-3)   # maximum likelihood
+    assert r.fisher is None and r.profile is not None and r.k == 3
+    like, prior = r.problem.objective_parts(r.result.best)
+    assert prior != 0 and r.aic == pytest.approx(2 * 3 + 2 * like, rel=1e-9)
+    # sigma given: a normal prior keeps the fit least squares, with Fisher intervals including the prior
+    g = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], sigma=0.8, priors={'k1': ('normal', 0.6, 0.01)})
+    assert g.fisher is not None and g.profile is None and abs(g.values['k1'] - 0.6) < 0.03
+    lo, hi = g.intervals['k1']
+    assert hi - lo < 0.05    # the prior narrows it (sd 0.01)
+    # a Laplace prior: not least squares, profile intervals
+    h = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], sigma=0.8, priors={'k2': ('laplace', 0.2, 0.05)})
+    assert h.fisher is None and h.profile is not None
+    with pytest.raises(ValueError):
+        fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], priors={'k3': ('normal', 1, 1)})
+
+
 def test_fit_timecourse_without_states():
     # lmfit-style curve fitting: a model with no state variables, only an assignment rule over time
     model = 'y := (1 - a + a*cos(k*time)) * exp(-b*time); a = 0.2; k = 3; b = 0.1'
