@@ -5,7 +5,8 @@ Many programs use libroadrunner through its C library: C and C++ programs, MATLA
 others. \code{libroadrunner\_nitro\_c\_api} is a drop-in replacement. It has all 350 functions of libroadrunner's
 C API (\code{rrc\_api.h}, \code{rrc\_types.h}, \code{rrc\_utilities.h}) with the same names, arguments and memory
 rules, and it needs neither Python, libroadrunner nor libsbml. Parameter estimation is in a header of its own,
-\code{rrc\_fit.h}.
+\code{rrc\_fit.h}. Like the rest of roadrunner\_nitro, the C library has not yet been tested on macOS or Linux
+(chapter~\ref{ch:installation}).
 
 \section{Simulation}
 
@@ -76,13 +77,16 @@ libroadrunner. The program then runs on this engine unchanged.
 never clash with libroadrunner's names. Its conventions follow \code{rrc\_api.h}:
 
 \begin{itemize}
-  \item Three opaque handles: \code{FitProblemHandle}, \code{FitOptionsHandle} and \code{FitResultHandle}, each
-        freed by its \code{fitFree*} function.
+  \item Five opaque handles: \code{FitProblemHandle}, \code{FitOptionsHandle}, \code{FitResultHandle},
+        \code{FitProfileHandle} and \code{FitBootstrapHandle}, each freed by its \code{fitFree*} function.
   \item Vectors, matrices and strings returned are the caller's, freed with \code{freeVector},
         \code{freeMatrix}, \code{freeStringArray} or \code{freeText}. Matrices are row-major.
   \item Errors return \code{false}, \code{NULL} or $-1$; the message is in \code{getLastError()}.
-  \item Parameter vectors hold the estimated parameters on their scales, in the order of
-        \code{fitGetFreeParameterIds}.
+  \item Parameter vectors, bounds and interval ends hold the estimated parameters on their scales, in the order
+        of \code{fitGetFreeParameterIds}. There is no function to convert them: use
+        \code{fitGetFreeParameterScales} and take $10^x$ for \code{log10}, $e^x$ for \code{log}.
+  \item A problem is compiled on first use and again after it changes. A handle may be used from one thread at
+        a time; the library itself runs its work on all cores (option \code{threads}).
 \end{itemize}
 
 \begin{center}
@@ -112,7 +116,8 @@ Bootstrap & \code{fitBootstrap}, \code{fitGetBootstrapReplicates}, \code{fitGetB
 \end{tabularx}
 \end{center}
 
-The core of a fit:
+The core of a fit, with \code{times}, \code{a} and \code{b} arrays of 8 measurement times and values. Check every
+call: on \code{false} or \code{NULL}, \code{getLastError()} says why.
 
 \begin{lstlisting}[language=C]
 FitProblemHandle p = fitCreateProblem(rr);     /* rr: the model loaded */
@@ -133,9 +138,86 @@ FitResultHandle r = fitRun(p, o, NULL, NULL);  /* NULL: no progress callback */
 double best;
 RRVectorPtr x = fitGetBest(r, &best);
 RRDoubleMatrixPtr ci = fitFisherIntervals(p, x->Data, x->Count, 0.95);
+
+/* ... use x and ci ... then free everything */
+freeVector(x);
+freeMatrix(ci);
+fitFreeResult(r);
+fitFreeOptions(o);
+fitFreeProblem(p);
 \end{lstlisting}
 
 The options set by \code{fitSetOption} are \code{n\_starts}, \code{seed}, \code{threads}, \code{ftol},
 \code{xtol}, \code{gtol}, \code{max\_nfev}, and for a global method \code{population}, \code{max\_evals} and
-\code{polish}. The complete program \code{capi/examples/fit.c} builds a problem, evaluates the gradient, fits,
-prints intervals, and exits with an error if it does not recover the parameters the data were made from.
+\code{polish}, with the defaults of section~\ref{sec:optimizers}. The complete program
+\code{capi/examples/fit.c} builds a problem, evaluates the gradient, fits, prints intervals, and exits with an
+error if it does not recover the parameters the data were made from.
+
+\subsection{Progress and cancelling}
+
+\code{fitRun}, \code{fitProfile} and \code{fitBootstrap} take a callback and a pointer of your own:
+
+\begin{lstlisting}[language=C]
+int progress(int finished, int total, double best, void *user) {
+    printf("%d of %d, best %g\n", finished, total, best);
+    return 0;                                  /* nonzero cancels */
+}
+FitResultHandle r = fitRun(p, o, progress, NULL);
+\end{lstlisting}
+
+It is called after each start, profile walk or replicate, from the library's worker threads but one call at a
+time. Returning nonzero cancels: nothing new starts, and running work stops after its current iteration and
+keeps its best point.
+
+\subsection{Profiles and the bootstrap}
+
+\begin{lstlisting}[language=C]
+FitProfileHandle h = fitProfile(p, x->Data, x->Count, 0.95, 0, NULL, NULL);   /* 0: 100 points */
+for (int i = 0; i < fitGetNumProfiles(h); i++) {
+    int k, endLo, endHi;
+    double lo, hi;
+    fitGetProfileInterval(h, i, &k, &lo, &hi, &endLo, &endHi);   /* NaN: open */
+    printf("parameter %d: [%g, %g] %s\n", k, lo, hi, fitGetProfileEndMessage(endHi));
+}
+fitFreeProfile(h);
+
+FitBootstrapHandle b = fitBootstrap(p, x->Data, x->Count, "parametric", 1000, 0, 0.95, NULL, NULL);
+int failed;
+RRDoubleMatrixPtr bi = fitGetBootstrapIntervals(b, &failed);
+freeMatrix(bi);
+fitFreeBootstrap(b);
+\end{lstlisting}
+
+\subsection{Matrix layouts}
+
+Results come back as row-major matrices, all values on the parameters' scales:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{0.32\textwidth}Y}
+\toprule
+Function & One row per \ldots, columns \\
+\midrule
+\code{fitGetStarts} & start, best first: start index, objective (\code{inf} if it failed), status, function
+  evaluations, Jacobian evaluations, iterations, then the parameters \\
+\code{fitGetStartPoints} & start, in the same order: the starting point \\
+\code{fitFisherIntervals} & parameter: value, standard deviation, lower, upper, identifiable (1 or 0) \\
+\code{fitGetProfile(h, i)} & point of profile $i$, in ascending order: the profiled parameter's value, the
+  objective, then every parameter \\
+\code{fitGetBootstrapReplicates} & replicate: objective on its data, status, then the parameters \\
+\code{fitGetBootstrapIntervals} & parameter: the fit, the median, lower, upper, at a bound (1 or 0) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Status codes (\code{fitGetStatusMessage} gives the text): 0 failed at the start point, 1 evaluation budget used
+up, 2 gradient small, 3 objective change small, 4 step small, 5 objective change and step small, 6 cancelled;
+2 to 5 mean converged. Profile end codes (\code{fitGetProfileEndMessage}): 0 threshold crossed, 1 bound
+reached, 2 point budget used up, 3 re-fit failed, 4 cancelled; a parameter is identifiable when both ends are 0.
+
+\subsection{Using your own optimizer}
+
+\code{fitObjective}, \code{fitGradient}, \code{fitResiduals} and \code{fitResidualJacobian} give the objective,
+its exact gradient, and for least-squares problems the residuals and their Jacobian, at any parameter vector. So
+an optimizer of your own, such as MATLAB's \code{lsqnonlin} or \code{fmincon}, can drive the fit while the
+simulations and derivatives run in the library. \code{fitObjective} returns \code{false} where the model cannot
+be simulated; treat that point as rejected.
