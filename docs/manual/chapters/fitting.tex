@@ -1,21 +1,25 @@
 \chapter{Fitting models to data}
 \label{ch:fitting}
 
-The module \code{roadrunner\_nitro.fit} estimates model parameters from measured data. It has two levels:
+The module \code{roadrunner\_nitro.fit} estimates model parameters from measured data. It has three levels:
 
 \begin{itemize}
-  \item \code{fit.fit\_timecourse(model, data, params)}: a single experiment (one simulation from the model's
-        initial state), with any number of measured species or other quantities, fitted in a single call that
-        returns confidence intervals and a plot (section~\ref{sec:timecourse}).
+  \item \code{fit.ModelFitter}: the same fit as \code{fit\_model}, set up one step at a time (the model, each
+        parameter, each set of measurements, then the fit), with every step checked as it is made. The easiest
+        to read and to teach with (section~\ref{sec:modelfitter}).
+  \item \code{fit.fit\_model(model, data, params)}: one table of data, fitted in a single call that returns
+        confidence intervals and a plot (section~\ref{sec:timecourse}). The table is a time course, with any
+        number of measured species or other quantities, or measurements against another variable such as a
+        substrate concentration or a dose (\code{x=}, section~\ref{sec:xvar}).
   \item \code{fit.Problem}: several experiments, observables that are formulas of the model, measurement error
         models, pre-equilibration, PEtab files and every option of the optimizers (section~\ref{sec:problem}).
 \end{itemize}
 
-The short form builds a \code{Problem} and returns it as \code{result.problem}, so everything in the rest of
-the chapter (profiles, the bootstrap, other optimizers) can be applied to a fit made with the short form
-(section~\ref{sec:shortresult}).
+Each level is built on the next: \code{ModelFitter} calls \code{fit\_model}, which builds a \code{Problem} and
+returns it as \code{result.problem}, so everything in the rest of the chapter (profiles, the bootstrap, other
+optimizers) can be applied to a fit made either way (section~\ref{sec:shortresult}).
 
-\section{The short form: one experiment}
+\section{The short form: \code{fit\_model}}
 \label{sec:timecourse}
 
 \subsection{A first fit}
@@ -34,7 +38,7 @@ model = """
 data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
         'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
 
-result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+result = fit.fit_model(model, data, ['k1', 'k2'])
 print(result)
 result.plot()                  # the data and the fitted curve (needs matplotlib)
 \end{lstlisting}
@@ -71,10 +75,102 @@ The complete program is \code{examples/python/fit\_simple.py}.
 Models with events, delays or algebraic rules cannot be fitted yet; they are refused with an error
 (section~\ref{sec:problem}).
 
+\subsection{One step at a time: \code{ModelFitter}}
+\label{sec:modelfitter}
+
+The same fit can be set up one piece at a time, each with its own call. Nothing needs to be packed into a
+dictionary, and each call checks its input at once. This form is often easier to read and to teach:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import fit
+
+f = fit.ModelFitter()
+f.add_model(model)                       # the model, as for fit_model
+f.add_parameter('k1', 0.001, 1000)       # name, lower bound, upper bound
+f.add_parameter('k2', 0.001, 1000)
+# what was measured, then x (the times) and y (S1 at those times)
+f.add_measurements('S1',
+                   [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
+                   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6])
+result = f.fit()
+print(result)
+\end{lstlisting}
+
+\code{f.fit()} calls \code{fit\_model} with the pieces collected, so the result is the same \code{ModelFit}
+as in the previous section, with the same printout, plot, intervals and \code{result.problem}. Everything later in
+this section about the result applies to it unchanged.
+
+\paragraph{The steps.}
+
+\begin{itemize}
+  \item \code{add\_model(model)}: the model, as Antimony text, SBML text, a model file or a \code{RoadRunner}.
+        It comes first: the other steps check names against it.
+  \item \code{add\_parameter(name, lower, upper)}: a parameter to estimate and its range. A fourth number is
+        the starting value. Without a range, \code{add\_parameter('k1')}, the parameter is searched from 1/1000
+        to 1000 times its value in the model, as with a list in \code{fit\_model}.
+  \item \code{add\_measurements(name, x, y)}: measurements of one quantity, a species (\code{S1}, or \code{[S1]}
+        for its concentration), a parameter or an assignment-rule variable. \code{x} and \code{y} are two lists
+        of the same length: when each value was measured, and the value. Each quantity has its own x values, so
+        quantities measured at different times need no padding. A missing value can be left out of both lists.
+  \item \code{load\_data(table)}: all measurements of a table at once. The first column is x, each other column a
+        measured quantity named in its header. The table is the name of a CSV file, a pandas table, a
+        \code{simulate()} result, or a numpy array with its column names given, \code{load\_data(a, names=['time',
+        'S1'])}. Empty cells are missing values.
+  \item \code{set\_error(sd)}: the measurement error, for every quantity, or for one with
+        \code{set\_error(sd, 'S1')}. Without it, the error is estimated as in section~\ref{sec:sigma}.
+  \item \code{add\_prior(name, type, a, b)}: a prior on a parameter already added, for example
+        \code{add\_prior('k1', 'normal', 0.5, 0.05)} (section~\ref{sec:shortpriors}).
+  \item \code{set\_variable(name)}: measurements against a model symbol instead of time, as \code{x=} in
+        \code{fit\_model} (section~\ref{sec:xvar}).
+  \item \code{fit()}: the fit. It takes the options of \code{fit\_model}: \code{n\_starts}, \code{seed},
+        \code{global\_method} and \code{level}.
+\end{itemize}
+
+\paragraph{From a file.} With the data in \code{experiment.csv},
+
+\begin{lstlisting}[style=out]
+time,S1,S2
+0,0.0,0.0
+3,9.8,3.9
+6,14.1,12.9
+9,15.6,
+12,16.0,27.9
+\end{lstlisting}
+
+\noindent the measurements of both species are read in one step, the empty cell skipped:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 1; k2 = 1; k3 = 1
+"""
+f = fit.ModelFitter()
+f.add_model(model)
+f.add_parameter('k1', 0.001, 10)
+f.add_parameter('k2', 0.001, 10)
+f.add_parameter('k3', 0.001, 10)
+f.load_data('experiment.csv')
+result = f.fit()
+\end{lstlisting}
+
+\paragraph{Mistakes are reported where they are made.} A name that is not in the model, x and y lists of
+different lengths, a prior for a parameter not added, or a column header that is not a model symbol is an error
+at that line, naming the problem:
+
+\begin{lstlisting}[language=Python]
+f.add_parameter('k_1', 0.001, 1000)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+ValueError: add_parameter: 'k_1' is not a parameter, species or compartment of the model
+\end{lstlisting}
+
 \subsection{The data}
 \label{sec:data}
 
-The data is a table with a time column and one column per measured quantity:
+The data is a table with a time column and one column per measured quantity (or, with \code{x=}, a column for
+another variable in place of time: section~\ref{sec:xvar}):
 
 \begin{itemize}
   \item The time column is called \code{time}, \code{t} or \code{[time]}, in any case.
@@ -110,7 +206,7 @@ time,S1
 \begin{lstlisting}[language=Python]
 import pandas as pd
 data = pd.read_csv('experiment.csv')       # or pd.read_excel('experiment.xlsx')
-result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+result = fit.fit_model(model, data, ['k1', 'k2'])
 \end{lstlisting}
 
 An empty cell in the file becomes NaN and is skipped.
@@ -135,7 +231,7 @@ r['k1'], r['k2'] = 0.5, 0.2                  # the values the fit should find
 data = r.simulate(0, 30, 11, ['time', '[S1]'])   # [S1]: the concentration
 rng = np.random.default_rng(1)
 data[:, 1] += rng.normal(0, 0.5, len(data))  # measurement noise, sd 0.5
-result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+result = fit.fit_model(model, data, ['k1', 'k2'])
 \end{lstlisting}
 
 The model text still holds $k_1 = k_2 = 1$, so the fit starts from there.
@@ -148,8 +244,8 @@ A plain numpy array without column names, or the name of a file, is not accepted
 The parameters to estimate are given as a list of ids or as a dictionary of ranges:
 
 \begin{lstlisting}[language=Python]
-fit.fit_timecourse(model, data, ['k1', 'k2'])                  # default ranges
-fit.fit_timecourse(model, data, {'k1': (0.01, 10),             # a range
+fit.fit_model(model, data, ['k1', 'k2'])                  # default ranges
+fit.fit_model(model, data, {'k1': (0.01, 10),             # a range
                                  'k2': (0.01, 10, 0.5)})       # a range and a starting value
 \end{lstlisting}
 
@@ -168,8 +264,8 @@ it, one error is estimated from the scatter of the data around the fit, as \code
 and lmfit do. To give it:
 
 \begin{lstlisting}[language=Python]
-fit.fit_timecourse(model, data, ['k1', 'k2'], sigma=0.5)                       # every column
-fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 2.0, 'S2': 0.01})  # per column
+fit.fit_model(model, data, ['k1', 'k2'], sigma=0.5)                       # every column
+fit.fit_model(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 2.0, 'S2': 0.01})  # per column
 \end{lstlisting}
 
 A \code{sigma} dictionary must name every column. Give the error whenever you know it: estimated from few
@@ -182,7 +278,7 @@ A prior adds what is known about a parameter before the data, such as a value fr
 uncertainty. Here $k_1$ is known to be about 0.5, give or take 0.05:
 
 \begin{lstlisting}[language=Python]
-result = fit.fit_timecourse(model, data, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.05)})
+result = fit.fit_model(model, data, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.05)})
 print(result)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
@@ -231,7 +327,7 @@ nan = float('nan')
 data = {'time': [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30],
         'S1':   [0.04, 9.85, 14.1, 15.58, 16.05, 16.59, 16.98, 16.92, 16.44, 16.28, 16.48],
         'S2':   [0.01, 3.91, 12.91, nan, 27.87, 33.38, 37.62, 40.99, 43.53, 44.93, 46.68]}
-result = fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'])
+result = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
 print(result)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
@@ -255,9 +351,11 @@ The complete program is \code{examples/python/fit\_two\_species.py}.
 
 \subsection{Several experiments}
 
-The short form fits one experiment: one simulation from time 0 and the model's initial state. Data from several
-experiments, such as different initial concentrations, doses or knockouts, are fitted together with
-\code{fit.Problem} (section~\ref{sec:problem}).
+A time course is one experiment: one simulation from time 0 and the model's initial state. Experiments that
+differ only in the value of one symbol, such as a dose, are fitted with \code{x=} when each gives one point,
+read at steady state (section~\ref{sec:xvar}). Data from several time-course experiments, such as different
+initial concentrations, doses or knockouts, are fitted together with \code{fit.Problem}
+(section~\ref{sec:problem}).
 
 \subsection{Options}
 
@@ -276,8 +374,10 @@ The result holds:
         profile interval is open); \code{identifiable}: whether the data determine each parameter.
   \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
   \item \code{roadrunner()}: a \code{RoadRunner} of the model with the fitted values set.
-  \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time).
-  \item \code{plot()}: the data as points and the fit as lines.
+  \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time);
+        with \code{x=}, the fitted model at \code{points} values of x across the data.
+  \item \code{plot()}: the data as points and the fit as lines, against time or x.
+  \item \code{x} and \code{x\_values}: the independent variable and its values in the data.
   \item \code{aic}, \code{aicc} and \code{bic}, and \code{k}, the number of parameters they count
         (section~\ref{sec:aic}).
   \item \code{problem} and \code{result}: the \code{Problem} and \code{FitResult} behind the fit
@@ -290,19 +390,20 @@ The result holds:
 likelihood intervals (section~\ref{sec:intervals}) for the first fit:
 
 \begin{lstlisting}[language=Python]
-result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+result = fit.fit_model(model, data, ['k1', 'k2'])
 p = result.problem
 print(p.profile(result.result.best))
 \end{lstlisting}
 
 When the measurement error was estimated, \code{result.problem} carries the estimate, so profiles, the bootstrap
-and Fisher intervals computed from it use the same error as the intervals \code{fit\_timecourse} printed.
+and Fisher intervals computed from it use the same error as the intervals \code{fit\_model} printed.
 
 \section{Fitting a function}
 \label{sec:function}
 
 The model need not be a reaction network. Any function of one variable can be fitted by writing it as an
-assignment rule over \code{time}, which makes \code{fit\_timecourse} a curve fitter in the manner of lmfit or
+assignment rule, over \code{time} or over a parameter named with \code{x=} (section~\ref{sec:xvar}), which
+makes \code{fit\_model} a curve fitter in the manner of lmfit or
 \code{scipy.optimize.curve\_fit}, with exact gradients, profile and bootstrap intervals, and model comparison
 available as for any other model. This lmfit script fits a damped cosine:
 
@@ -343,7 +444,7 @@ model = """
     y := (1 - a + a*cos(k*time)) * exp(-b*time)
     a = 0.2; k = 3.0; b = 0.1
 """
-result = fit.fit_timecourse(model, {'time': t, 'y': y},
+result = fit.fit_model(model, {'time': t, 'y': y},
                             {'a': (0, 1, 0.2), 'k': (0, 20, 3.0), 'b': (0, 5, 0.1)})
 print(result)
 \end{lstlisting}
@@ -370,7 +471,7 @@ lmfit & roadrunner\_nitro \\
 \midrule
 \code{def f(t, a, k, b): return ...} & \code{y := ...} in the model, with \code{time} as the variable \\
 \code{params.add('a', value=0.2, min=0, max=1)} & \code{\{'a': (0, 1, 0.2)\}}: lower, upper, starting value \\
-\code{Model(f).fit(y, params, t=t)} & \code{fit\_timecourse(model, \{'time': t, 'y': y\}, params)} \\
+\code{Model(f).fit(y, params, t=t)} & \code{fit\_model(model, \{'time': t, 'y': y\}, params)} \\
 \code{result.params['a'].value}, \code{.stderr} & \code{result.values['a']}, \code{result.intervals['a']} \\
 \code{result.aic}, \code{result.bic} & \code{result.aic}, \code{result.bic} (same differences between models;
   section~\ref{sec:aic}) \\
@@ -384,8 +485,9 @@ lmfit & roadrunner\_nitro \\
 \begin{itemize}
   \item Every parameter needs both bounds: lmfit's \code{min=0} with no \code{max} becomes a range such as
         \code{(0, 20)}. A range starting at 0 is searched on a linear scale.
-  \item The variable is \code{time} and must be 0 or more. For data on another range, such as $-5$ to 5,
-        shift it in the formula: \code{y := f(time - 5)} with the data's times shifted by 5.
+  \item Over \code{time}, the variable must be 0 or more. For a variable on another range, such as $-5$ to 5,
+        write the function over a parameter instead and name it with \code{x=} (section~\ref{sec:xvar}):
+        \code{y := f(x)} with \code{x='x'}.
   \item The function is written in Antimony: \code{exp}, \code{ln}, \code{sin}, \code{cos}, \code{sqrt},
         \code{\^{}} for powers, and \code{piecewise(value, condition, otherwise)} for a function defined in
         pieces.
@@ -397,6 +499,71 @@ lmfit & roadrunner\_nitro \\
 \paragraph{Several functions.} Several assignment rules can be fitted at once, one data column each, for
 example a function and its derivative measured together. They may share parameters. The measurement error is
 then estimated for all columns together unless given per column (section~\ref{sec:sigma}).
+
+\section{Fitting against another variable}
+\label{sec:xvar}
+
+Not every measurement is a time course. A reaction rate measured at several substrate concentrations, or a
+response measured at several doses, is data against another variable. \code{x=} names it: a parameter, species
+or compartment of the model that is not estimated. The data then have a column for it instead of time, and each
+value in it is an experiment with that symbol set to the value.
+
+\paragraph{A formula.} When the model has no state variables, only formulas, each measured quantity is
+computed from the formula directly. Michaelis-Menten rates measured at eight substrate concentrations:
+
+\begin{lstlisting}[language=Python]
+S = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20]
+v = [0.344, 0.596, 1.01, 1.294, 1.627, 1.832, 1.889, 1.969]
+model = 'v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1'
+result = fit.fit_model(model, {'S': S, 'v': v}, ['Vmax', 'Km'], x='S')
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
+  Vmax = 2.0034     +0.033/-0.032    (95% interval 1.971 to 2.036)
+  Km   = 0.49603    +0.037/-0.034    (95% interval 0.4616 to 0.533)
+  measurement error estimated from the scatter of the data: 0.02477
+  AIC -32.7707, AICc -26.7707, BIC -32.5324
+\end{lstlisting}
+
+The data were made with $V_{max} = 2$ and $K_m = 0.5$ plus noise of standard deviation 0.03. \code{S} is a
+parameter of this model, given a value only so the model is complete. Unlike \code{time}, x can take any value,
+negative ones included.
+
+\paragraph{A steady state.} When the model has state variables (reactions or rate rules), each measured
+quantity is read at the steady state the model reaches with x set: a dose-response curve. Here a ligand
+\code{L} drives the production of \code{P}, which is degraded:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: -> P; Vm*L/(K + L)
+    J2: P -> ; kd*P
+    Vm = 1; K = 1; kd = 0.5; L = 0; P = 0
+"""
+L = [0.03, 0.1, 0.3, 1, 3, 10, 30, 100]
+P = [0.15, 0.41, 1.05, 2.72, 4.73, 6.65, 7.45, 7.9]
+result = fit.fit_model(model, {'L': L, 'P': P}, ['Vm', 'K'], x='L')
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
+  Vm = 3.998      +/- 0.037        (95% interval 3.961 to 4.035)
+  K  = 2.0085     +0.087/-0.083    (95% interval 1.925 to 2.095)
+  measurement error estimated from the scatter of the data: 0.05053
+  AIC -21.3604, AICc -15.3604, BIC -21.122
+\end{lstlisting}
+
+The steady state is $P = (V_m/k_d)\,L/(K + L)$, and the data were made with $V_m = 4$, $K = 2$, $k_d = 0.5$
+and noise of standard deviation 0.1. Only the ratio $V_m/k_d$ shows in a steady state, so $k_d$ is held at its
+model value; estimating both would leave them not identifiable. The steady state of each dose is found from the
+model's initial state, as in pre-equilibration (section~\ref{sec:preeq}), and its gradient is exact. A model
+whose rates depend on time has no steady state to read, and is refused.
+
+\paragraph{Everything else} is as for time courses: several measured quantities as more columns, missing values
+as NaN, \code{sigma}, priors, the options, and the result. \code{result.simulate()} evaluates the fitted model
+at 201 values of x from the smallest to the largest in the data, and \code{result.plot()} draws it against x.
+When the response at a fixed time after each dose is wanted rather than at steady state, build the problem with
+\code{fit.Problem}, one condition per dose (section~\ref{sec:problem}).
 
 \section{Fitting problems}
 \label{sec:problem}
@@ -418,7 +585,7 @@ Measurements & the data: condition, observable, time, value \\
 \end{center}
 
 The model can use most of SBML, but not yet events, delays or algebraic rules: a model with any of them is
-refused when the problem is built. This applies to every fit, including \code{fit\_timecourse}.
+refused when the problem is built. This applies to every fit, including \code{fit\_model}.
 
 \subsection{Building a problem}
 
@@ -490,6 +657,7 @@ t = p.measurement_table(r.best)       # columns include time, measurement, simul
 \code{to\_scale(values)} does the reverse, from such a dictionary or a list in \code{free\_ids} order.
 
 \subsection{Pre-equilibration and steady states}
+\label{sec:preeq}
 
 Many experiments start from a system at rest: cells are kept unstimulated until they settle, then treated. A
 \emph{pre-equilibration condition} says so:
@@ -577,7 +745,7 @@ priors' part; the first is what compares with a likelihood computed without prio
 values published with the PEtab Benchmark Collection. A fit's \code{log\_likelihood} and information criteria
 (section~\ref{sec:aic}) leave the priors out.
 
-\paragraph{The short form.} \code{fit\_timecourse} takes priors too, as a dictionary:
+\paragraph{The short form.} \code{fit\_model} takes priors too, as a dictionary:
 \code{priors=\{'k1': ('normal', 0.5, 0.1)\}} (section~\ref{sec:shortpriors}).
 
 \subsection{PEtab problems}
@@ -657,7 +825,7 @@ and a local optimizer runs from each, in parallel. The local optimizer is chosen
 Here on the problem of the first fit in section~\ref{sec:timecourse}:
 
 \begin{lstlisting}[language=Python]
-p = result.problem                 # from fit.fit_timecourse(model, data, ['k1', 'k2'])
+p = result.problem                 # from fit.fit_model(model, data, ['k1', 'k2'])
 r = p.fit(n_starts=20)
 print(r)
 \end{lstlisting}
@@ -958,10 +1126,10 @@ good near an optimum that fits the data well. The interval of each parameter is 
 standard deviations (for 95\%).
 
 The intervals come at no extra cost, from one evaluation of the residuals and their Jacobian, so
-\code{fit\_timecourse} reports them with every fit. Its \code{fisher} attribute is the Fisher result:
+\code{fit\_model} reports them with every fit. Its \code{fisher} attribute is the Fisher result:
 
 \begin{lstlisting}[language=Python]
-result = fit.fit_timecourse(model, data, ['k1', 'k2'])   # the first fit of section 4.1
+result = fit.fit_model(model, data, ['k1', 'k2'])   # the first fit of section 4.1
 print(result.fisher)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
@@ -979,7 +1147,7 @@ problems are refused with an error. The Boehm problem of the previous sections e
 
 \paragraph{\code{theta} and the measurement error.} \code{theta} should be the optimum, normally \code{r.best}; at
 any other point the intervals mean nothing. The intervals scale with the measurement error in the problem's
-noise formulas. For a problem from \code{fit\_timecourse} without priors, those hold the error it estimated, so
+noise formulas. For a problem from \code{fit\_model} without priors, those hold the error it estimated, so
 \code{result.problem.fisher(result.result.best)} gives the same intervals as \code{result.fisher}.
 
 \paragraph{When they mislead.} Wald intervals assume the model is close to linear in its parameters over the
@@ -1045,7 +1213,7 @@ mm = """
     J2: S1 -> ;    Vm*S1/(Km + S1)
     X0 = 10; S1 = 0; k1 = 1; Vm = 5; Km = 10
 """
-result_mm = fit.fit_timecourse(mm, data, ['k1', 'Vm', 'Km'])
+result_mm = fit.fit_model(mm, data, ['k1', 'Vm', 'Km'])
 print(result_mm)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
@@ -1069,7 +1237,7 @@ transformation has its likelihood on the log scale and cannot be compared with a
 
 \paragraph{What is counted.} $k$ counts every estimated parameter, estimated noise parameters included, and
 $n$ the measurements that enter the objective (NaN values skipped). Priors are left out: $L$ is the likelihood
-of the data alone (\code{log\_likelihood}). When \code{fit\_timecourse} estimates the measurement error, it counts
+of the data alone (\code{log\_likelihood}). When \code{fit\_model} estimates the measurement error, it counts
 the error as one more parameter, at its maximum-likelihood value; so the first fit's printout counts $k = 3$,
 while a fit of \code{result.problem}, which holds the estimate as a fixed value, counts 2
 (section~\ref{sec:optimizers}). Compare short-form fits with short-form fits.
