@@ -34,7 +34,7 @@ import numpy as np
 
 from . import core
 
-__all__ = ['fit_timecourse', 'TimecourseFit', 'Problem', 'FitResult', 'FisherResult']
+__all__ = ['fit_model', 'ModelFit', 'Problem', 'FitResult', 'FisherResult']
 
 
 def _unscale(scale, x):
@@ -601,9 +601,10 @@ def _model_sbml(model):
     return s if s.lstrip().startswith('<') else core.antimony_to_sbml(s)
 
 
-def _data_columns(data):
-    """(times, {column name: values}) from a dict, a pandas DataFrame, a roadrunner simulation result (NamedArray)
-    or a numpy structured array; the time column is called 'time'."""
+def _data_columns(data, x='time'):
+    """(x values, {column name: values}) from a dict, a pandas DataFrame, a roadrunner simulation result
+    (NamedArray) or a numpy structured array. x: the independent variable's column, 'time' (also 'Time', 't',
+    '[time]') or the name of a model symbol ('S' or '[S]')."""
     if hasattr(data, 'colnames') and np.ndim(data) == 2 and len(data.colnames) == np.shape(data)[1]:
         a = np.asarray(data, dtype=float)
         cols = {n: a[:, i] for i, n in enumerate(data.colnames)}
@@ -615,16 +616,22 @@ def _data_columns(data):
         cols = {n: np.asarray(data[n], dtype=float) for n in data.dtype.names}
     else:
         raise TypeError('data: a dict {"time": [...], "S1": [...]}, a pandas DataFrame, or a simulation result')
-    tkey = next((k for k in cols if k.lower() in ('time', '[time]', 't')), None)
-    if tkey is None:
-        raise ValueError(f'data: no time column (columns: {", ".join(cols)})')
-    times = cols.pop(tkey)
+    if x == 'time':
+        key = next((k for k in cols if k.lower() in ('time', '[time]', 't')), None)
+    else:
+        key = next((k for k in cols if _symbol(k) == _symbol(x)), None)
+    if key is None:
+        what = 'time' if x == 'time' else repr(x)
+        raise ValueError(f'data: no {what} column (columns: {", ".join(cols)})')
+    xs = cols.pop(key)
     if not cols:
-        raise ValueError('data: no measured columns besides time')
+        raise ValueError(f'data: no measured columns besides {x!r}')
     for k, v in cols.items():
-        if len(v) != len(times):
-            raise ValueError(f'data: column {k!r} has {len(v)} values, time has {len(times)}')
-    return times, cols
+        if len(v) != len(xs):
+            raise ValueError(f'data: column {k!r} has {len(v)} values, {x!r} has {len(xs)}')
+    if np.any(np.isnan(xs)):
+        raise ValueError(f'data: the {x!r} column has missing values')
+    return xs, cols
 
 
 def _symbol(column):
@@ -633,18 +640,25 @@ def _symbol(column):
     return c[1:-1] if c.startswith('[') and c.endswith(']') else c
 
 
-def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, global_method=None, priors=None):
-    """Fit model parameters to one time course: the short form of Problem for the common case.
+def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, global_method=None, priors=None,
+              x='time'):
+    """Fit a model's parameters to data: the short form of Problem for the common case.
 
-        r = fit.fit_timecourse(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
+        r = fit.fit_model(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
         print(r)            # values with confidence intervals
         r.plot()            # data and fitted curves
 
+        r = fit.fit_model('v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1', {'S': s, 'v': v}, ['Vmax', 'Km'], x='S')
+
     model:  Antimony text, SBML text, a model file, or a RoadRunner instance.
-    data:   a dict, pandas DataFrame or roadrunner simulation result with a 'time' column and one column per
-            measured quantity, named by its model symbol (a species, '[S1]' for its concentration, a parameter, an
-            assignment-rule variable). Missing values (NaN) are skipped. The simulation starts at time 0 from the
-            model's initial state.
+    data:   a dict, pandas DataFrame or roadrunner simulation result with a column for the independent variable
+            (x) and one column per measured quantity, named by its model symbol (a species, '[S1]' for its
+            concentration, a parameter, an assignment-rule variable). Missing values (NaN) are skipped.
+    x:      the independent variable. 'time' (the default): the data are a time course, simulated from time 0 and
+            the model's initial state. Otherwise a model parameter, species or compartment that is not estimated:
+            each value in the data is an experiment with that symbol set to it, and the measured quantities are
+            read at the steady state for a model with state variables (reactions or rate rules; a dose-response
+            curve) or directly from the formulas for a model without (y := f(x)).
     params: the parameters to estimate: a list of ids, searched from 1/1000 to 1000 times their value in the
             model (a log scale), or a dict {id: (lower, upper)} or {id: (lower, upper, initial)}. The model's
             values are also used as the first starting point.
@@ -671,7 +685,7 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
     """
     from .roadrunner import RoadRunner
     sbml = _model_sbml(model)
-    times, cols = _data_columns(data)
+    times, cols = _data_columns(data, x)
     if isinstance(params, str):
         params = [params]
     if not isinstance(params, dict):
@@ -695,6 +709,20 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
     estimate = sigma is None or (isinstance(sigma, dict) and any(sigma.get(n, sigma.get(_symbol(n))) is None for n in cols))
     if estimate and isinstance(sigma, dict):
         raise ValueError('sigma: give every column an error, or none (to estimate one common error)')
+    x_sym = None if x == 'time' else _symbol(x)
+    if x_sym is not None:
+        known = set(rr.model.getGlobalParameterIds()) | set(rr.model.getFloatingSpeciesIds()) | \
+            set(rr.model.getBoundarySpeciesIds()) | set(rr.model.getCompartmentIds())
+        if x_sym not in known:
+            raise ValueError(f'x: {x!r} is not a parameter, species or compartment of the model')
+        if x_sym in params:
+            raise ValueError(f'x: {x!r} is the independent variable, so it cannot also be estimated')
+    # a model with state variables is read at steady state when x is not time, else at time 0
+    stateful = bool(rr.model.getFloatingSpeciesIds()) or bool(rr.getRateRuleIds())
+    x_conds = {}  # x value -> condition id
+    if x_sym is not None:
+        for v in times:
+            x_conds.setdefault(float(v), f'x{len(x_conds)}')
     priors = dict(priors or {})
     if any(i not in params for i in priors):
         raise ValueError(f'priors: {[i for i in priors if i not in params]} are not among the estimated parameters')
@@ -713,13 +741,22 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
             q.add_parameter(pid, None, lo, hi, init, prior=priors.get(pid))
         if joint:
             q.add_parameter(sig_id, 'log10', 1e-8 * span, 10 * span, 0.1 * span)
-        q.add_condition('data')
+        if x_sym is None:
+            q.add_condition('data')
+        else:
+            for v, cid in x_conds.items():
+                q.add_condition(cid, {x_sym: v})
+        t_read = np.inf if stateful else 0.0
         for name, values in cols.items():
             sym = _symbol(name)
             s = s_est if estimate else (sigma.get(name, sigma.get(sym)) if isinstance(sigma, dict) else sigma)
             q.add_observable(name, sym, sig_id if joint else repr(float(s)))
             ok = ~np.isnan(values)
-            q.add_measurements('data', name, times[ok], values[ok])
+            if x_sym is None:
+                q.add_measurements('data', name, times[ok], values[ok])
+            else:
+                for v, m in zip(times[ok], values[ok]):
+                    q.add_measurements(x_conds[float(v)], name, [t_read], [m])
         return q
 
     ids = [r[0] for r in rows]
@@ -743,8 +780,8 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
         fi, prof, intervals, ident = intervals_of(p, best)
         intervals.pop(sig_id, None)
         ident.pop(sig_id, None)
-        return TimecourseFit(values=values, intervals=intervals, identifiable=ident, sigma=sig, sigma_estimated=True,
-                             n_data=result.n_data, level=level, problem=p, result=result, fisher=fi, sbml=sbml, times=times,
+        return ModelFit(values=values, intervals=intervals, identifiable=ident, sigma=sig, sigma_estimated=True,
+                             n_data=result.n_data, level=level, problem=p, result=result, fisher=fi, sbml=sbml, x_values=times, x=x,
                              data=cols, k=result.k, aic=result.aic, aicc=result.aicc, bic=result.bic, profile=prof,
                              sigma_joint=True)
 
@@ -780,14 +817,14 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
     aic, aicc, bic = _information(log_l, k_ic, n)
     fi, prof, intervals, ident = intervals_of(p, best)
     values = p.to_linear(best)
-    return TimecourseFit(values=values, intervals=intervals, identifiable=ident,
+    return ModelFit(values=values, intervals=intervals, identifiable=ident,
                          sigma=sig, sigma_estimated=estimate, n_data=n, level=level, problem=p, result=result, fisher=fi,
-                         sbml=sbml, times=times, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic, profile=prof)
+                         sbml=sbml, x_values=times, x=x, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic, profile=prof)
 
 
 @dataclass(repr=False)
-class TimecourseFit:
-    """The result of fit_timecourse.
+class ModelFit:
+    """The result of fit_model.
 
     aic, aicc, bic: information criteria with the full likelihood (constants included). When the measurement
     error was estimated, it counts as one more parameter (k = parameters + 1) at its maximum-likelihood value
@@ -813,7 +850,7 @@ class TimecourseFit:
     result: FitResult
     fisher: FisherResult
     sbml: str
-    times: np.ndarray
+    x_values: np.ndarray
     data: dict
     k: int = 0
     aic: float = np.nan
@@ -821,6 +858,12 @@ class TimecourseFit:
     bic: float = np.nan
     profile: object = None
     sigma_joint: bool = False
+    x: str = 'time'
+
+    @property
+    def times(self):
+        """The data's times (x = 'time')."""
+        return self.x_values
 
     @property
     def stderr(self):
@@ -850,13 +893,31 @@ class TimecourseFit:
         return rr
 
     def simulate(self, end=None, points=201):
-        """The fitted model simulated from 0 to `end` (default: the last data time): columns time and every
-        measured quantity."""
-        end = float(np.max(self.times)) if end is None else end
+        """The fitted model: with x = 'time', simulated from 0 to `end` (default: the last data time); otherwise
+        evaluated at `points` values of x from the smallest to the largest in the data (or to `end`). Columns: x
+        and every measured quantity."""
         rr = self.roadrunner()
         floating = set(rr.model.getFloatingSpeciesIds())
-        sels = ['time'] + [f'[{s}]' if s in floating else s for s in (_symbol(c) for c in self.data)]
-        return rr.simulate(0, end, points, sels)
+        sels = [f'[{s}]' if s in floating else s for s in (_symbol(c) for c in self.data)]
+        if self.x == 'time':
+            end = float(np.max(self.x_values)) if end is None else end
+            return rr.simulate(0, end, points, ['time'] + sels)
+        from .named_array import NamedArray
+        xs = np.linspace(float(np.min(self.x_values)), float(np.max(self.x_values)) if end is None else end, points)
+        sym = _symbol(self.x)
+        stateful = bool(floating) or bool(rr.getRateRuleIds())
+        rows = []
+        for v in xs:
+            rr.reset()
+            if sym in floating:
+                rr.setValue(f'init([{sym}])', v)
+                rr.reset()
+            else:
+                rr[sym] = v
+            if stateful:
+                rr.steadyState()
+            rows.append([v] + [rr.getValue(c) for c in sels])
+        return NamedArray(np.array(rows), colnames=[self.x] + sels)
 
     def plot(self, ax=None):
         """Data (points) and the fitted model (lines), one colour per measured quantity. Needs matplotlib."""
@@ -866,9 +927,9 @@ class TimecourseFit:
         sim = np.asarray(self.simulate())
         for q, (name, vals) in enumerate(self.data.items()):
             c = f'C{q % 10}'
-            ax.plot(self.times, vals, 'o', color=c, label=f'{name} data')
+            ax.plot(self.x_values, vals, 'o', color=c, label=f'{name} data')
             ax.plot(sim[:, 0], sim[:, q + 1], '-', color=c, label=f'{name} fit')
-        ax.set_xlabel('time')
+        ax.set_xlabel(self.x)
         ax.legend()
         return ax
 

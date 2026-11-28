@@ -15,7 +15,7 @@ model = """
 data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
         'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
 
-result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+result = fit.fit_model(model, data, ['k1', 'k2'])
 print(result)
 
 # Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)

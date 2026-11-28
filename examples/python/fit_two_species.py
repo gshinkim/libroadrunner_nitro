@@ -20,7 +20,7 @@ data = {'time': [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30],
         'S1':   [0.04, 9.85, 14.1, 15.58, 16.05, 16.59, 16.98, 16.92, 16.44, 16.28, 16.48],
         'S2':   [0.01, 3.91, 12.91, nan, 27.87, 33.38, 37.62, 40.99, 43.53, 44.93, 46.68]}   # nan: not measured
 
-result = fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'])
+result = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
 print(result)
 
 # Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
@@ -34,7 +34,7 @@ print(result)
 # values). If you know the error, give it, especially when the species differ in size or were measured
 # differently:
 #
-#   result = fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 0.3, 'S2': 0.3})
+#   result = fit.fit_model(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 0.3, 'S2': 0.3})
 #
 # which gives the same values with intervals k1 0.4843 to 0.5015, k2 0.2895 to 0.3013, k3 0.09445 to 0.1002.
 

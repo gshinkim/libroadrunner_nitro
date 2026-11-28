@@ -279,7 +279,7 @@ def test_petab(tmp_path):
         fit.Problem.from_petab(tmp_path / 'problem.yaml')
 
 
-# ---------------------------------------------------------------- the short form: fit_timecourse
+# ---------------------------------------------------------------- the short form: fit_model
 
 SIMPLE = 'J1: $X0 -> S1; k1*X0; J2: S1 -> ; k2*S1; X0 = 10; S1 = 0; k1 = 1; k2 = 1'
 T10 = np.array([0, 2, 4, 6, 8, 10, 15, 20, 25, 30.])
@@ -315,7 +315,7 @@ def test_information_criteria():
 
 def test_information_criteria_timecourse():
     # sigma estimated: one more parameter, at its maximum-likelihood value
-    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
     ssr = float(np.sum((r.problem.simulate(r.result.best) - Y10) ** 2))
     n, k = 10, 2
     want = n * np.log(ssr / n) + n * (1 + np.log(2 * np.pi)) + 2 * (k + 1)
@@ -323,7 +323,7 @@ def test_information_criteria_timecourse():
     assert r.bic == pytest.approx(want - 2 * (k + 1) + (k + 1) * np.log(n), rel=1e-10)
     assert 'AIC' in repr(r)
     # sigma given: the problem's own likelihood, k parameters
-    g = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=0.8)
+    g = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=0.8)
     assert g.k == k and g.aic == pytest.approx(2 * k + 2 * g.result.best_value, rel=1e-12)
 
 
@@ -335,18 +335,18 @@ def test_aic_prefers_the_true_model():
     for seed in range(10):
         y = s1(T10, 10.0, 0.5, 0.2) + 0.5 * np.random.default_rng(seed).standard_normal(T10.size)
         y[0] = abs(y[0])
-        a2 = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': y}, ['k1', 'k2'], sigma=0.5).aic
-        a3 = fit.fit_timecourse(three, {'time': T10, 'S1': y}, {'k1': (1e-3, 1e3), 'k2': (1e-3, 1e3), 'k3': (1e-6, 1.0)},
+        a2 = fit.fit_model(SIMPLE, {'time': T10, 'S1': y}, ['k1', 'k2'], sigma=0.5).aic
+        a3 = fit.fit_model(three, {'time': T10, 'S1': y}, {'k1': (1e-3, 1e3), 'k2': (1e-3, 1e3), 'k3': (1e-6, 1.0)},
                                 sigma=0.5).aic
         wins += a2 < a3
     assert wins >= 7, wins
 
 
-def test_fit_timecourse_priors():
+def test_fit_model_priors():
     data = {'time': T10, 'S1': Y10}
-    plain = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'])
+    plain = fit.fit_model(SIMPLE, data, ['k1', 'k2'])
     # sigma estimated: a strong prior on k1 pulls it; sigma is estimated with the parameters (its ML value)
-    r = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], priors={'k1': ('normal', 0.6, 0.01)})
+    r = fit.fit_model(SIMPLE, data, ['k1', 'k2'], priors={'k1': ('normal', 0.6, 0.01)})
     assert abs(r.values['k1'] - 0.6) < abs(plain.values['k1'] - 0.6) and abs(r.values['k1'] - 0.6) < 0.03
     assert r.sigma_estimated and set(r.values) == {'k1', 'k2'} and 'sigma' not in r.intervals
     sim = r.problem.simulate(r.result.best)
@@ -358,20 +358,20 @@ def test_fit_timecourse_priors():
     like, prior = r.problem.objective_parts(r.result.best)
     assert prior != 0 and r.aic == pytest.approx(2 * 3 + 2 * like, rel=1e-9)
     # sigma given: a normal prior keeps the fit least squares, with Fisher intervals including the prior
-    g = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], sigma=0.8, priors={'k1': ('normal', 0.6, 0.01)})
+    g = fit.fit_model(SIMPLE, data, ['k1', 'k2'], sigma=0.8, priors={'k1': ('normal', 0.6, 0.01)})
     assert g.fisher is not None and g.profile is None and abs(g.values['k1'] - 0.6) < 0.03
     lo, hi = g.intervals['k1']
     assert hi - lo < 0.05    # the prior narrows it (sd 0.01)
     # a Laplace prior: not least squares, profile intervals
-    h = fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], sigma=0.8, priors={'k2': ('laplace', 0.2, 0.05)})
+    h = fit.fit_model(SIMPLE, data, ['k1', 'k2'], sigma=0.8, priors={'k2': ('laplace', 0.2, 0.05)})
     assert h.fisher is None and h.profile is not None
     with pytest.raises(ValueError):
-        fit.fit_timecourse(SIMPLE, data, ['k1', 'k2'], priors={'k3': ('normal', 1, 1)})
+        fit.fit_model(SIMPLE, data, ['k1', 'k2'], priors={'k3': ('normal', 1, 1)})
 
 
-def test_fit_timecourse_plus_minus():
+def test_fit_model_plus_minus():
     # log10-scale parameters (the default): asymmetric intervals print as +up/-down
-    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
     line = next(l for l in repr(r).splitlines() if l.strip().startswith('k1 ='))
     lo, hi = r.intervals['k1']
     v = r.values['k1']
@@ -379,7 +379,7 @@ def test_fit_timecourse_plus_minus():
     # standard errors on the linear scale: the chain rule of the Fisher sd on log10
     assert r.stderr['k1'] == pytest.approx(v * np.log(10) * r.fisher.sd[0], rel=1e-12)
     # linear-scale parameters: symmetric intervals print as +/- the half-width
-    g = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, {'k1': (0, 5, 1), 'k2': (0, 5, 1)})
+    g = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, {'k1': (0, 5, 1), 'k2': (0, 5, 1)})
     line = next(l for l in repr(g).splitlines() if l.strip().startswith('k1 ='))
     lo, hi = g.intervals['k1']
     assert f'+/- {0.5 * (hi - lo):.2g}' in line
@@ -387,12 +387,39 @@ def test_fit_timecourse_plus_minus():
     assert g.stderr['k1'] == pytest.approx(0.5 * (hi - lo) / 1.959964, rel=1e-5)
 
 
-def test_fit_timecourse_without_states():
+def test_fit_model_x_formula():
+    # y = f(x) with no state variables: Michaelis-Menten rate against substrate, read from the formula
+    s = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10])
+    v = 2.0 * s / (0.5 + s)
+    r = fit.fit_model('v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1', {'S': s, 'v': v}, ['Vmax', 'Km'], x='S')
+    assert r.values == pytest.approx({'Vmax': 2.0, 'Km': 0.5}, rel=1e-6)
+    assert r.x == 'S' and list(r.x_values) == list(s) and r.n_data == 7
+    sim = np.asarray(r.simulate(points=11))
+    assert sim.shape == (11, 2)
+    np.testing.assert_allclose(sim[:, 1], 2.0 * sim[:, 0] / (0.5 + sim[:, 0]), rtol=1e-6)
+
+
+def test_fit_model_x_steady_state():
+    # dose-response: a model with state variables is read at steady state for each value of x
+    model = 'J1: -> P; Vm*L/(K + L); J2: P -> ; kd*P; Vm = 1; K = 1; kd = 1; L = 1; P = 0'
+    dose = np.array([0.05, 0.1, 0.3, 1, 3, 10, 30])
+    p_ss = 4.0 * dose / (2.0 + dose)
+    r = fit.fit_model(model, {'L': dose, 'P': p_ss}, {'Vm': (0.01, 100), 'K': (0.01, 100)}, x='L')
+    assert r.values == pytest.approx({'Vm': 4.0, 'K': 2.0}, rel=1e-5)
+    sim = np.asarray(r.simulate(points=5))
+    np.testing.assert_allclose(sim[:, 1], 4.0 * sim[:, 0] / (2.0 + sim[:, 0]), rtol=1e-6)
+    with pytest.raises(ValueError, match='not a parameter'):
+        fit.fit_model(model, {'Q': dose, 'P': p_ss}, ['Vm'], x='Q')
+    with pytest.raises(ValueError, match='cannot also be estimated'):
+        fit.fit_model(model, {'L': dose, 'P': p_ss}, ['Vm', 'L'], x='L')
+
+
+def test_fit_model_without_states():
     # lmfit-style curve fitting: a model with no state variables, only an assignment rule over time
     model = 'y := (1 - a + a*cos(k*time)) * exp(-b*time); a = 0.2; k = 3; b = 0.1'
     t = np.linspace(0, 10, 41)
     y = (1 - 0.5 + 0.5 * np.cos(4 * t)) * np.exp(-0.3 * t)
-    r = fit.fit_timecourse(model, {'time': t, 'y': y}, {'a': (0, 1, 0.2), 'k': (0, 20, 3), 'b': (0, 5, 0.1)},
+    r = fit.fit_model(model, {'time': t, 'y': y}, {'a': (0, 1, 0.2), 'k': (0, 20, 3), 'b': (0, 5, 0.1)},
                            n_starts=20)
     assert r.values == pytest.approx({'a': 0.5, 'k': 4.0, 'b': 0.3}, abs=1e-5)
     p, best = r.problem, r.result.best
@@ -443,10 +470,10 @@ def test_priors():
         fit.Problem.from_antimony(MODEL).add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('gauss', 0, 1))
 
 
-def test_fit_timecourse_problem_carries_the_estimated_error():
+def test_fit_model_problem_carries_the_estimated_error():
     # sigma estimated: the returned problem uses s_hat, so its Fisher intervals are the printed ones, and its
     # objective is that of a problem built with sigma = s_hat
-    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
     best = r.result.best
     fi = r.problem.fisher(best, r.level)
     for k, i in enumerate(fi.ids):
@@ -468,16 +495,16 @@ def test_fit_timecourse_problem_carries_the_estimated_error():
         lo, hi = pr.intervals[i]
         assert abs(lo - fi.lower[k]) < 0.3 * fi.sd[k] and abs(hi - fi.upper[k]) < 0.3 * fi.sd[k], i
     # sigma given: the problem keeps it, and nothing is rescaled
-    g = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=0.5)
+    g = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=0.5)
     assert g.sigma == 0.5 and not g.sigma_estimated
     fg = g.problem.fisher(g.result.best, g.level)
     np.testing.assert_allclose(fg.sd, g.fisher.sd, rtol=1e-12)
     assert g.result.best_value == pytest.approx(g.problem.objective(g.result.best), rel=1e-12)
 
 
-def test_fit_timecourse_matches_curve_fit():
+def test_fit_model_matches_curve_fit():
     so = pytest.importorskip('scipy.optimize')
-    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
     f = lambda t, k1, k2: 10 * k1 / k2 * (1 - np.exp(-k2 * t))
     popt, pcov = so.curve_fit(f, T10, Y10, p0=[1, 1])
     k = np.array([r.values['k1'], r.values['k2']])
@@ -492,28 +519,28 @@ def test_fit_timecourse_matches_curve_fit():
     np.testing.assert_allclose(sim[:, 1], f(sim[:, 0], *k), rtol=1e-5, atol=1e-6)
     # a global method first, then its 3 best points refined: the same fit
     for m in ['pso', 'de', 'shade']:
-        rg = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], n_starts=3, global_method=m)
+        rg = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], n_starts=3, global_method=m)
         np.testing.assert_allclose([rg.values['k1'], rg.values['k2']], popt, rtol=1e-5)
         assert rg.result.global_stage['method'] == m and len(rg.result.value) <= 3
 
 
-def test_fit_timecourse_from_a_simulation_result():
+def test_fit_model_from_a_simulation_result():
     # data straight from roadrunner: '[S1]', '[S2]' columns, two species measured
     model = 'J1: $X0 -> S1; k1*X0; J2: S1 -> S2; k2*S1; J3: S2 -> ; k3*S2; X0 = 10; k1 = 0.5; k2 = 0.3; k3 = 0.1'
     r0 = rn.RoadRunner(rn.core.antimony_to_sbml(model))
     data = r0.simulate(0, 20, 11, ['time', '[S1]', '[S2]'])
-    r = fit.fit_timecourse(model.replace('k1 = 0.5', 'k1 = 1').replace('k2 = 0.3', 'k2 = 1'), data, ['k1', 'k2'], sigma=0.1)
+    r = fit.fit_model(model.replace('k1 = 0.5', 'k1 = 1').replace('k2 = 0.3', 'k2 = 1'), data, ['k1', 'k2'], sigma=0.1)
     assert r.values == pytest.approx({'k1': 0.5, 'k2': 0.3}, rel=1e-5)
     assert not r.sigma_estimated and r.sigma == 0.1
     # bounds given; a parameter that is 0 in the model needs them
-    r = fit.fit_timecourse(model, data, {'k1': (0.01, 10), 'k3': (0.001, 1)})
+    r = fit.fit_model(model, data, {'k1': (0.01, 10), 'k3': (0.001, 1)})
     assert r.values == pytest.approx({'k1': 0.5, 'k3': 0.1}, rel=1e-5)
     with pytest.raises(ValueError, match='give one'):
-        fit.fit_timecourse(model.replace('k3 = 0.1', 'k3 = 0'), data, ['k3'])
+        fit.fit_model(model.replace('k3 = 0.1', 'k3 = 0'), data, ['k3'])
     with pytest.raises(ValueError, match='not in the model'):
-        fit.fit_timecourse(model, data, ['nope'])
+        fit.fit_model(model, data, ['nope'])
     with pytest.raises(ValueError, match='no time column'):
-        fit.fit_timecourse(model, {'S1': [1, 2]}, ['k1'])
+        fit.fit_model(model, {'S1': [1, 2]}, ['k1'])
 
 
 def test_add_parameter_picks_the_scale():

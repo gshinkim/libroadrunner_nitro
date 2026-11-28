@@ -127,7 +127,7 @@ from roadrunner_nitro import fit
 
 data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
         'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
-r = fit.fit_timecourse(sbml, data, ['k1', 'k2'])    # the model above (Antimony, SBML, a file or a RoadRunner)
+r = fit.fit_model(sbml, data, ['k1', 'k2'])    # the model above (Antimony, SBML, a file or a RoadRunner)
 print(r)                                            # k1, k2 with 95% intervals
 r.plot()                                            # the data and the fitted curve (needs matplotlib)
 ```
