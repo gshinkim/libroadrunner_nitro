@@ -322,6 +322,16 @@ params.add("a", value=0.2, min=0.0, max=1.0)
 params.add("k", value=3.0, min=0.0)
 params.add("b", value=0.1, min=0.0)
 result = Model(damped_cos).fit(y, params, t=t)
+
+for name, p in result.params.items():
+    print(f'{name} = {p.value:.5g} +/- {p.stderr:.2g}')
+print(f'AIC {result.aic:.6g}, BIC {result.bic:.6g}')
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+a = 0.50193 +/- 0.0036
+k = 3.997 +/- 0.0053
+b = 0.30066 +/- 0.0031
+AIC -808.537, BIC -800.722
 \end{lstlisting}
 
 With roadrunner\_nitro, the function becomes the model and the data column is named after it:
@@ -346,7 +356,12 @@ Fit of 3 parameters to 100 data points (5 of 10 starts reached the best fit)
   AIC -522.749, AICc -522.328, BIC -512.329
 \end{lstlisting}
 
-The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02).
+The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02), and
+the estimates are lmfit's. lmfit gives standard errors where roadrunner\_nitro gives 95\% intervals. The AIC
+differs from lmfit's by $n(1 + \ln 2\pi) + 2 = 285.8$ and the BIC by $n(1 + \ln 2\pi) + \ln n = 288.4$, for
+$n = 100$: lmfit leaves out a constant and does not count the estimated error (section~\ref{sec:aic}). Both
+offsets are the same for every model fitted to the same data, so differences between models are the same in
+both.
 
 \begin{center}
 \begin{tabularx}{\textwidth}{L{0.38\textwidth}Y}
