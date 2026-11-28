@@ -756,6 +756,10 @@ impl Problem {
     }
 
     pub fn n_free(&self) -> usize { self.free.len() }
+    /// Measurements in the objective.
+    pub fn n_data(&self) -> usize { self.measurements.len() }
+    /// Some estimated parameter has a prior.
+    pub fn has_priors(&self) -> bool { !self.priors.is_empty() }
     pub fn free_ids(&self) -> Vec<String> { self.free.iter().map(|&j| self.params[j].id.clone()).collect() }
     /// Bounds of the free parameters on their scales.
     pub fn bounds(&self) -> (Vec<f64>, Vec<f64>) {

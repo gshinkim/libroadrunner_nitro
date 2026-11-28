@@ -84,6 +84,35 @@ pub struct FitResult {
     pub ids: Vec<String>,
     /// the global stage, if one ran
     pub global: Option<GlobalSummary>,
+    /// measurements in the objective and estimated parameters, for the information criteria
+    pub n_data: usize,
+    pub k: usize,
+    /// log-likelihood of the data at the best start (the objective without the priors; NaN if it failed)
+    pub log_likelihood: f64,
+}
+
+/// Akaike (AIC), corrected Akaike (AICc; NaN when n <= k + 1) and Bayesian (BIC) information criteria of a
+/// log-likelihood with k estimated parameters and n data points: AIC = 2k - 2 ln L, AICc = AIC +
+/// 2k(k + 1) / (n - k - 1), BIC = k ln n - 2 ln L. Lower is better; only differences between models fitted to
+/// the same data mean anything.
+pub fn information_criteria(log_likelihood: f64, k: usize, n: usize) -> (f64, f64, f64) {
+    let (kf, nf) = (k as f64, n as f64);
+    let aic = 2.0 * kf - 2.0 * log_likelihood;
+    let aicc = if n > k + 1 { aic + 2.0 * kf * (kf + 1.0) / (nf - kf - 1.0) } else { f64::NAN };
+    (aic, aicc, kf * nf.ln() - 2.0 * log_likelihood)
+}
+
+impl FitResult {
+    /// (AIC, AICc, BIC) at the best start; NaN if it failed.
+    pub fn information_criteria(&self) -> (f64, f64, f64) { information_criteria(self.log_likelihood, self.k, self.n_data) }
+}
+
+/// Log-likelihood at the best start: its objective without the priors' part (one evaluation if there are priors).
+fn best_log_likelihood(p: &Problem, starts: &[StartResult]) -> f64 {
+    let Some(b) = starts.first() else { return f64::NAN };
+    if !b.nllh.is_finite() { return f64::NAN; }
+    if !p.has_priors() { return -b.nllh; }
+    p.evaluate(&b.x, false, false).map_or(f64::NAN, |e| -(e.nllh - e.prior))
 }
 
 /// The global stage of a fit: its best value, objective evaluations, generations and why it stopped.
@@ -186,9 +215,10 @@ pub fn fit(p: &Problem, o: &FitOptions, progress: Option<Progress>) -> Result<Fi
             let s = distinct(&gr.members, &lb, &ub, o.n_starts.max(1), 1e-3);
             if s.is_empty() { return Err(format!("{}: no point of the search could be evaluated", g.name())); }
             if !o.polish || stop.load(Ordering::Relaxed) {
-                let starts = s.into_iter().enumerate().map(|(i, (x, nllh))|
+                let starts: Vec<StartResult> = s.into_iter().enumerate().map(|(i, (x, nllh))|
                     StartResult { start: i, x0: x.clone(), x, nllh, nfev: 0, njev: 0, nit: 0, status: gr.status }).collect();
-                return Ok(FitResult { starts, ids: p.free_ids(), global });
+                let log_likelihood = best_log_likelihood(p, &starts);
+                return Ok(FitResult { starts, ids: p.free_ids(), global, n_data: p.n_data(), k: p.n_free(), log_likelihood });
             }
             s.into_iter().map(|m| m.0).collect()
         }
@@ -225,7 +255,8 @@ pub fn fit(p: &Problem, o: &FitOptions, progress: Option<Progress>) -> Result<Fi
     };
     let mut res = in_pool(o.threads, run)?;
     res.sort_by(|a, b| a.nllh.total_cmp(&b.nllh).then(a.start.cmp(&b.start)));
-    Ok(FitResult { starts: res, ids: p.free_ids(), global })
+    let log_likelihood = best_log_likelihood(p, &res);
+    Ok(FitResult { starts: res, ids: p.free_ids(), global, n_data: p.n_data(), k: p.n_free(), log_likelihood })
 }
 
 /// Fisher-information (Wald) intervals at theta: from the Gauss-Newton Hessian J^T J of the residuals.

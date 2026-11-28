@@ -237,6 +237,13 @@ impl PyFitProblem {
         d.set_item("nfev", r.starts.iter().map(|s| s.nfev).collect::<Vec<_>>())?;
         d.set_item("njev", r.starts.iter().map(|s| s.njev).collect::<Vec<_>>())?;
         d.set_item("nit", r.starts.iter().map(|s| s.nit).collect::<Vec<_>>())?;
+        let (aic, aicc, bic) = r.information_criteria();
+        d.set_item("n_data", r.n_data)?;
+        d.set_item("k", r.k)?;
+        d.set_item("log_likelihood", r.log_likelihood)?;
+        d.set_item("aic", aic)?;
+        d.set_item("aicc", aicc)?;
+        d.set_item("bic", bic)?;
         if let Some(g) = &r.global {
             let gd = PyDict::new(py);
             gd.set_item("method", g.method.name())?;
@@ -345,6 +352,15 @@ impl PyFitProblem {
         d.set_item("median", arr(py, r.median.clone(), &[nf])?)?;
         d.set_item("n_failed", r.n_failed)?;
         Ok(d)
+    }
+
+    /// (likelihood part, prior part) of the objective at theta: the negative log-likelihood of the data and the
+    /// priors' negative log densities; their sum is the objective.
+    fn objective_parts(&mut self, theta_: PyReadonlyArray1<f64>) -> PyResult<(f64, f64)> {
+        let p = self.get()?;
+        let t = theta(p, theta_)?;
+        let e = p.evaluate(&t, false, false).map_err(rerr)?;
+        Ok((e.nllh - e.prior, e.prior))
     }
 
     /// Fisher-information (Wald) intervals at theta: a dict of x, sd, lower, upper, identifiable, cov, corr.

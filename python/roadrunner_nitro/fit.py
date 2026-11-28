@@ -54,6 +54,15 @@ def _auto_scale(lower, upper):
     return 'log10' if lo > 0 and np.isfinite(hi) and hi / lo >= 100 else 'lin'
 
 
+def _information(log_likelihood, k, n):
+    """(AIC, AICc, BIC) for a log-likelihood with k estimated parameters and n data points; NaN where undefined."""
+    if not np.isfinite(log_likelihood):
+        return np.nan, np.nan, np.nan
+    aic = 2 * k - 2 * log_likelihood
+    aicc = aic + 2 * k * (k + 1) / (n - k - 1) if n > k + 1 else np.nan
+    return float(aic), float(aicc), float(k * np.log(n) - 2 * log_likelihood)
+
+
 def _pandas():
     try:
         import pandas
@@ -229,6 +238,11 @@ class Problem:
         """Negative log-likelihood at theta."""
         return self._p.objective(self._theta(theta))
 
+    def objective_parts(self, theta):
+        """(likelihood part, prior part) of the objective at theta: the negative log-likelihood of the data, and
+        the priors' negative log densities (0 without priors). Their sum is objective(theta)."""
+        return self._p.objective_parts(self._theta(theta))
+
     def gradient(self, theta):
         """(negative log-likelihood, exact gradient) at theta."""
         return self._p.gradient(self._theta(theta))
@@ -303,6 +317,12 @@ class FitResult:
     start (inf: the start failed); status / message / converged per start; nfev, njev, nit: residual and
     Jacobian evaluations and iterations; start: each row's index in the original sample. global_stage: with a
     global method, a dict of method, best (its best objective), nfev, generations and message.
+
+    Information criteria of the best start (NaN if it failed): aic = 2k - 2 ln L, aicc = aic + 2k(k+1)/(n-k-1)
+    (NaN when n <= k + 1), bic = k ln n - 2 ln L, with log_likelihood = ln L the log-likelihood of the data (the
+    objective without the priors, constants included), k the estimated parameters (estimated noise parameters
+    included) and n_data the measurements. Lower is better; only differences between models fitted to the same
+    data mean anything.
     """
     problem: Problem
     ids: list
@@ -317,6 +337,12 @@ class FitResult:
     njev: list
     nit: list
     global_stage: dict = None
+    n_data: int = 0
+    k: int = 0
+    log_likelihood: float = np.nan
+    aic: float = np.nan
+    aicc: float = np.nan
+    bic: float = np.nan
 
     @property
     def best(self):
@@ -354,6 +380,8 @@ class FitResult:
                  f'within 1e-3 of it, {sum(self.converged)} converged>']
         for i, v in self.best_linear.items():
             lines.append(f'  {i} = {v:.8g}')
+        lines.append(f'  AIC {self.aic:.6g}, AICc {self.aicc:.6g}, BIC {self.bic:.6g} '
+                     f'({self.k} parameters, {self.n_data} data points)')
         return '\n'.join(lines)
 
 
@@ -685,20 +713,36 @@ def fit_timecourse(model, data, params, sigma=None, n_starts=10, seed=0, level=0
             result.value = np.asarray(result.value) + n * np.log(s_hat) + (1 / s_hat ** 2 - 1) * 0.5 * (
                 2 * (np.asarray(result.value) - 0.5 * n * np.log(2 * np.pi)))
             result.problem = p
+            # the fit's criteria are now those of the problem with sigma = s_hat taken as known
+            result.log_likelihood = -float(result.value[0])
+            result.aic, result.aicc, result.bic = _information(result.log_likelihood, k, n)
         sig, ssr_out = float(s_hat), ssr * s_hat ** 2
+        # information criteria: sigma counts as an estimated parameter, at its maximum-likelihood value
+        # sqrt(SSR / n): -2 ln L = n ln(SSR / n) + n (1 + ln 2 pi)
+        k_ic = k + 1
+        log_l = -0.5 * (n * np.log(ssr / n) + n * (1 + np.log(2 * np.pi))) if ssr > 0 else np.nan
     else:
         sig, ssr_out = sigma, None
+        k_ic, log_l = k, result.log_likelihood
+    aic, aicc, bic = _information(log_l, k_ic, n)
     fi = p.fisher(best, level)
     values = p.to_linear(best)
     intervals = {i: (float(lo), float(hi)) for i, lo, hi in zip(fi.ids, fi.lower_linear, fi.upper_linear)}
     return TimecourseFit(values=values, intervals=intervals, identifiable=dict(zip(fi.ids, fi.identifiable)),
                          sigma=sig, sigma_estimated=estimate, n_data=n, level=level, problem=p, result=result, fisher=fi,
-                         sbml=sbml, times=times, data=cols)
+                         sbml=sbml, times=times, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic)
 
 
 @dataclass(repr=False)
 class TimecourseFit:
     """The result of fit_timecourse.
+
+    aic, aicc, bic: information criteria with the full likelihood (constants included). When the measurement
+    error was estimated, it counts as one more parameter (k = parameters + 1) at its maximum-likelihood value
+    sqrt(SSR / n), so -2 ln L = n ln(SSR / n) + n (1 + ln 2 pi). lmfit reports n ln(SSR / n) + 2k instead,
+    without the constant and without counting the error: differences in AIC and BIC between models are the same
+    as lmfit's, and our values are comparable with Problem.fit results where the error is fixed or estimated as
+    a noise parameter. k is the count used.
 
     values: {id: fitted value}; intervals: {id: (lower, upper)} at `level`; identifiable: {id: bool};
     sigma: the measurement error used (estimated from the residuals when sigma_estimated); problem, result,
@@ -717,6 +761,10 @@ class TimecourseFit:
     sbml: str
     times: np.ndarray
     data: dict
+    k: int = 0
+    aic: float = np.nan
+    aicc: float = np.nan
+    bic: float = np.nan
 
     def roadrunner(self):
         """A RoadRunner instance of the model with the fitted values set."""
@@ -766,4 +814,5 @@ class TimecourseFit:
             lines.append(f'  {k:{w}s} = {v:<10.5g} ({ci})')
         if self.sigma_estimated:
             lines.append(f'  measurement error estimated from the scatter of the data: {self.sigma:.4g}')
+        lines.append(f'  AIC {self.aic:.6g}, AICc {self.aicc:.6g}, BIC {self.bic:.6g}')
         return '\n'.join(lines)

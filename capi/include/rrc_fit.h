@@ -186,6 +186,12 @@ C_DECL_SPEC const char* rrcCallConv fitGetStatusMessage(int status);
 
 C_DECL_SPEC bool rrcCallConv fitFreeResult(FitResultHandle r);
 
+/** Information criteria of the best start, from the log-likelihood L of the data there (the objective without the
+ *  priors), k estimated parameters and n measurements: AIC = 2k - 2 ln L, AICc = AIC + 2k(k+1)/(n-k-1) (NaN when
+ *  n <= k + 1), BIC = k ln n - 2 ln L. NaN if the best start failed. Any pointer may be NULL. Lower is better; only
+ *  differences between models fitted to the same data mean anything. */
+C_DECL_SPEC bool rrcCallConv fitGetInformationCriteria(FitResultHandle r, double* aic, double* aicc, double* bic);
+
 /* ------------------------------------------------------------------ uncertainty */
 
 /** Fisher-information (Wald) intervals at theta for confidence level (e.g. 0.95), from the Gauss-Newton Hessian

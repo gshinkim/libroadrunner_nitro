@@ -404,6 +404,17 @@ pub extern "C" fn fitGetStatusMessage(status: c_int) -> *const c_char {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn fitGetInformationCriteria(r: FitResultHandle, aic: *mut f64, aicc: *mut f64, bic: *mut f64) -> bool {
+    run(false, || {
+        let (a, ac, b) = res(r)?.r.information_criteria();
+        if !aic.is_null() { *aic = a; }
+        if !aicc.is_null() { *aicc = ac; }
+        if !bic.is_null() { *bic = b; }
+        Ok(true)
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn fitFreeResult(r: FitResultHandle) -> bool {
     run(false, || { if !r.is_null() { drop(Box::from_raw(r as *mut Res)); } Ok(true) })
 }
@@ -677,6 +688,11 @@ mod tests {
             assert_eq!(starts[1].to_bits(), best.to_bits());
             assert!((2..=5).contains(&(starts[2] as c_int)), "status {}", starts[2]);
             assert_eq!(CStr::from_ptr(fitGetStatusMessage(6)).to_str().unwrap(), "cancelled");
+            let (mut aic, mut aicc, mut bic) = (0.0, 0.0, 0.0);
+            assert!(fitGetInformationCriteria(r, &mut aic, &mut aicc, &mut bic));
+            assert!((aic - (8.0 + 2.0 * best)).abs() < 1e-9 * aic.abs().max(1.0), "{aic} {best}");
+            assert!((bic - (4.0 * 28f64.ln() + 2.0 * best)).abs() < 1e-9 * bic.abs().max(1.0));
+            assert!((aicc - (aic + 40.0 / 23.0)).abs() < 1e-9 * aic.abs().max(1.0));
             let (fr, fc, fi) = mat_of(fitFisherIntervals(p, x.as_ptr(), 4, 0.95));
             assert_eq!((fr, fc), (4, 5));
             for k in 0..4 { assert!(fi[k * 5 + 2] < x[k] && x[k] < fi[k * 5 + 3] && fi[k * 5 + 4] == 1.0); }

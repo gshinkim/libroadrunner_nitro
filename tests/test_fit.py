@@ -286,6 +286,62 @@ T10 = np.array([0, 2, 4, 6, 8, 10, 15, 20, 25, 30.])
 Y10 = np.array([0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6])
 
 
+def test_information_criteria():
+    # least squares with known sigma: -2 ln L = 2 * objective (no priors)
+    p = problem(noise=0.05)
+    r = p.fit(n_starts=4, seed=0)
+    k, n = 3, 32
+    assert (r.k, r.n_data) == (k, n)
+    assert r.aic == pytest.approx(2 * k + 2 * r.best_value, rel=1e-12)
+    assert r.bic == pytest.approx(k * np.log(n) + 2 * r.best_value, rel=1e-12)
+    assert r.aicc == pytest.approx(r.aic + 2 * k * (k + 1) / (n - k - 1), rel=1e-12)
+    assert 'AIC' in repr(r)
+    # with a normal prior: the criteria use the likelihood alone (the prior part left out, its residual not in n)
+    q = problem(noise=0.05)
+    q2 = fit.Problem.from_antimony(MODEL)
+    q2.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('normal', 0.8, 0.1))
+    q2.add_parameter('k2', 'log10', 1e-3, 1e3, 1.0)
+    q2.add_parameter('scale', 'log', 0.1, 10, 1.0)
+    q2.add_condition('full').add_condition('half', {'X0': 5})
+    q2.add_observable('S1_obs', 'S1', '0.1').add_observable('S1_scaled', 'scale*S1', '0.05', transformation='log10')
+    for (c, o, t, v) in q._p.measurements:
+        q2.add_measurements(c, o, [t], [v])
+    rq = q2.fit(n_starts=4, seed=0)
+    like, prior = q2.objective_parts(rq.best)
+    assert prior != 0 and like + prior == pytest.approx(rq.best_value, rel=1e-12)
+    assert rq.n_data == n and rq.aic == pytest.approx(2 * k + 2 * like, rel=1e-12)
+    assert rq.aic == pytest.approx(2 * k + 2 * q.objective(rq.best), rel=1e-12)   # the same problem without the prior
+
+
+def test_information_criteria_timecourse():
+    # sigma estimated: one more parameter, at its maximum-likelihood value
+    r = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    ssr = float(np.sum((r.problem.simulate(r.result.best) - Y10) ** 2))
+    n, k = 10, 2
+    want = n * np.log(ssr / n) + n * (1 + np.log(2 * np.pi)) + 2 * (k + 1)
+    assert r.k == k + 1 and r.aic == pytest.approx(want, rel=1e-10)
+    assert r.bic == pytest.approx(want - 2 * (k + 1) + (k + 1) * np.log(n), rel=1e-10)
+    assert 'AIC' in repr(r)
+    # sigma given: the problem's own likelihood, k parameters
+    g = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=0.8)
+    assert g.k == k and g.aic == pytest.approx(2 * k + 2 * g.result.best_value, rel=1e-12)
+
+
+def test_aic_prefers_the_true_model():
+    # data from the 2-parameter model; a 3-parameter model with saturable decay (k3 -> 0 gives the true model)
+    # fits at least as well but should lose on AIC in most data sets
+    three = 'J1: $X0 -> S1; k1*X0; J2: S1 -> ; k2*S1/(1 + k3*S1); X0 = 10; S1 = 0; k1 = 1; k2 = 1; k3 = 0.01'
+    wins = 0
+    for seed in range(10):
+        y = s1(T10, 10.0, 0.5, 0.2) + 0.5 * np.random.default_rng(seed).standard_normal(T10.size)
+        y[0] = abs(y[0])
+        a2 = fit.fit_timecourse(SIMPLE, {'time': T10, 'S1': y}, ['k1', 'k2'], sigma=0.5).aic
+        a3 = fit.fit_timecourse(three, {'time': T10, 'S1': y}, {'k1': (1e-3, 1e3), 'k2': (1e-3, 1e3), 'k3': (1e-6, 1.0)},
+                                sigma=0.5).aic
+        wins += a2 < a3
+    assert wins >= 7, wins
+
+
 def test_nominal_defaults_to_the_model():
     p = fit.Problem.from_antimony(MODEL)
     p.add_parameter('k1', 'log10', 1e-3, 1e3)
