@@ -11,12 +11,17 @@ The module \code{roadrunner\_nitro.fit} estimates model parameters from measured
         models, pre-equilibration, PEtab files and every option of the optimizers (section~\ref{sec:problem}).
 \end{itemize}
 
-The short form builds a \code{Problem} internally, so you can move from one to the other without starting over.
+The short form builds a \code{Problem} and returns it as \code{result.problem}, so everything in the rest of
+the chapter (profiles, the bootstrap, other optimizers) can be applied to a fit made with the short form
+(section~\ref{sec:shortresult}).
 
-\section{The short form: one time course}
+\section{The short form: one experiment}
 \label{sec:timecourse}
 
-We measured \code{S1} at ten times and want the two rate constants:
+\subsection{A first fit}
+
+A species \code{S1} is made from a source \code{X0}, held fixed at 10, at the rate $k_1 X_0$, and broken down at
+the rate $k_2 S_1$. We measured \code{S1} at ten times and want $k_1$ and $k_2$:
 
 \begin{lstlisting}[language=Python]
 from roadrunner_nitro import fit
@@ -40,22 +45,51 @@ Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
   measurement error estimated from the scatter of the data: 0.7813
 \end{lstlisting}
 
+The data were made with $k_1 = 0.5$ and $k_2 = 0.2$ plus noise, and the fit comes out close to those values.
+The values $k_1 = k_2 = 1$ in the model are only where the search starts. The output reads as follows.
+
+\begin{description}[style=nextline]
+  \item[9 of 10 starts reached the best fit] The fit is run from ten starting points spread over the
+        parameters' ranges, and the best result is kept. When most starts end at the same best value, that
+        value is very likely the best fit there is. When only one or two do, run more starts (\code{n\_starts})
+        or a global search (\code{global\_method}, section~\ref{sec:optimizers}).
+  \item[95\% interval] The range of values consistent with the data, at 95\% confidence. It is computed from
+        the curvature of the fit (Fisher intervals, section~\ref{sec:intervals}), which is fast and usually
+        good. Rate constants are fitted on a log scale, so the interval is not symmetric about the value. A
+        parameter the data do not determine is reported as ``not identifiable from these data'' instead of
+        with an interval.
+  \item[measurement error] The intervals depend on how noisy the data are. Unless you give the error, it is
+        estimated from how far the data lie from the fitted curve (section~\ref{sec:sigma}).
+\end{description}
+
+The complete program is \code{examples/python/fit\_simple.py}.
+
 \paragraph{The model} can be Antimony text, SBML text, the name of a model file, or a \code{RoadRunner} object.
 
-\paragraph{The data} is a table with a time column and one column per measured quantity. The time column is
-called \code{time}, \code{t} or \code{[time]}, in any case. Each measured column is named by its model symbol: a
-species (\code{S1} or \code{[S1]}, its concentration), a parameter, or an assignment-rule variable. Every column
-has as many values as the time column; a missing value is NaN and is skipped, so quantities measured at
-different times can share one table. The simulation starts at time 0 from the model's initial state.
+\subsection{The data}
+\label{sec:data}
 
-The table can be given in four forms. A \emph{dictionary} of lists or arrays, as above:
+The data is a table with a time column and one column per measured quantity:
+
+\begin{itemize}
+  \item The time column is called \code{time}, \code{t} or \code{[time]}, in any case.
+  \item Each measured column is named by its model symbol: a species (\code{S1} or \code{[S1]}, its
+        concentration), a parameter, or an assignment-rule variable.
+  \item Every column has as many values as the time column. A missing value is NaN and is skipped, so
+        quantities measured at different times can share one table.
+  \item The simulation starts at time 0 from the model's initial state.
+\end{itemize}
+
+The table can be given in four forms.
+
+\paragraph{A dictionary} of lists or arrays, as above:
 
 \begin{lstlisting}[language=Python]
 data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
         'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
 \end{lstlisting}
 
-A \emph{pandas table}, which is also the way to read a spreadsheet or a CSV file. Suppose
+\paragraph{A pandas table,} which is also the way to read a spreadsheet or a CSV file. Suppose
 \code{experiment.csv} holds:
 
 \begin{lstlisting}[style=out]
@@ -74,15 +108,16 @@ result = fit.fit_timecourse(model, data, ['k1', 'k2'])
 
 An empty cell in the file becomes NaN and is skipped.
 
-A \emph{numpy structured array}, with named fields, for reading a CSV file without pandas:
+\paragraph{A numpy structured array,} with named fields, for reading a CSV file without pandas:
 
 \begin{lstlisting}[language=Python]
 import numpy as np
 data = np.genfromtxt('experiment.csv', delimiter=',', names=True)
 \end{lstlisting}
 
-A \emph{\code{simulate()} result}, whose columns are named by the time-course selections. This is the quick way
-to test a fit: simulate the model at known parameter values, add noise, and check that the fit recovers them.
+\paragraph{A \code{simulate()} result,} whose columns are named by the time-course selections. This is the
+quick way to test a fit: simulate the model at known parameter values, add noise, and check that the fit
+recovers them.
 
 \begin{lstlisting}[language=Python]
 import numpy as np
@@ -96,19 +131,47 @@ data[:, 1] += rng.normal(0, 0.5, len(data))  # measurement noise, sd 0.5
 result = fit.fit_timecourse(model, data, ['k1', 'k2'])
 \end{lstlisting}
 
-The model text still holds $k_1 = k_2 = 1$, so the fit starts from there. A plain numpy array without column
-names, or the name of a file, is not accepted: read the file with pandas or \code{genfromtxt} first.
+The model text still holds $k_1 = k_2 = 1$, so the fit starts from there.
 
-\paragraph{The parameters} are a list of ids, each searched from 1/1000 to 1000 times its value in the model on
-a logarithmic scale, or a dictionary giving ranges, \code{\{'k1': (0.01, 10)\}}, optionally with a starting
-value, \code{\{'k1': (0.01, 10, 0.5)\}}. The model's values are the first starting point.
+A plain numpy array without column names, or the name of a file, is not accepted: read the file with pandas or
+\code{genfromtxt} first.
 
-\paragraph{The measurement error} is estimated from the scatter of the data around the fit, as
-\code{scipy.optimize.curve\_fit} and lmfit do, unless you give it: \code{sigma=0.5} for every column, or a
-dictionary per column. The confidence intervals use it.
+\subsection{Parameters and their ranges}
 
-\paragraph{Several measured quantities.} Every column of the data other than \code{'time'} is fitted, so two
-species measured in the same experiment are fitted together by adding a column:
+The parameters to estimate are given as a list of ids or as a dictionary of ranges:
+
+\begin{lstlisting}[language=Python]
+fit.fit_timecourse(model, data, ['k1', 'k2'])                  # default ranges
+fit.fit_timecourse(model, data, {'k1': (0.01, 10),             # a range
+                                 'k2': (0.01, 10, 0.5)})       # a range and a starting value
+\end{lstlisting}
+
+With a list, each parameter is searched from 1/1000 to 1000 times its value in the model. The search runs on a
+logarithmic scale: rate constants can be wrong by orders of magnitude, and on a log scale the search spends as
+much effort between 0.001 and 0.01 as between 100 and 1000. A parameter that is zero or negative in the model
+has no such default range, so give it one (chapter~\ref{ch:troubleshooting}). With a dictionary, a range
+spanning a factor of 100 or more is also searched on a log scale, a narrower one linearly. In both cases the
+model's values, or the starting values given, are the first starting point.
+
+\subsection{The measurement error}
+\label{sec:sigma}
+
+The confidence intervals depend on the size of the measurement error (its standard deviation). Unless you give
+it, one error is estimated from the scatter of the data around the fit, as \code{scipy.optimize.curve\_fit}
+and lmfit do. To give it:
+
+\begin{lstlisting}[language=Python]
+fit.fit_timecourse(model, data, ['k1', 'k2'], sigma=0.5)                       # every column
+fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 2.0, 'S2': 0.01})  # per column
+\end{lstlisting}
+
+A \code{sigma} dictionary must name every column. Give the error whenever you know it: estimated from few
+points it can come out too low, and the intervals are then too narrow.
+
+\subsection{Several measured quantities}
+
+Every column of the data other than time is fitted, so two species measured in the same experiment are fitted
+together by adding a column:
 
 \begin{lstlisting}[language=Python]
 model = """
@@ -133,31 +196,57 @@ Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
 \end{lstlisting}
 
 The data were made with $k_1 = 0.5$, $k_2 = 0.3$, $k_3 = 0.1$ and noise of standard deviation 0.3. The
-\code{nan} marks a value that was not measured; \code{S2} at time 9 is skipped. \code{result.plot()} draws both
+\code{nan} marks a value that was not measured: \code{S2} at time 9 is skipped. \code{result.plot()} draws both
 species.
 
 Without \code{sigma}, one measurement error is estimated for all columns together. That is right when the
 columns have similar sizes and similar noise. When they do not, for example \code{S1} near 100 and \code{S2}
-near 0.1, the larger column would dominate the fit: give each column its own error,
-\code{sigma=\{'S1': 2.0, 'S2': 0.01\}}. A \code{sigma} dictionary must name every column. Give the error too
-when you know it: estimated from few points, it can come out low, as here (0.24 against the true 0.3), and the
-intervals are then too narrow. The complete program is \code{examples/python/fit\_two\_species.py}.
+near 0.1, the larger column dominates the fit, so give each column its own error. Here the estimate came out at
+0.24 against the true 0.3, so these intervals are a little too narrow; with \code{sigma=0.3} they are wider.
+The complete program is \code{examples/python/fit\_two\_species.py}.
 
-\paragraph{Several experiments.} The short form fits one experiment: one simulation from time 0 and the
-model's initial state. Data from several experiments, such as different initial concentrations, doses or
-knockouts, are fitted together with \code{fit.Problem} (section~\ref{sec:problem}).
+\subsection{Several experiments}
 
-\paragraph{Options.} \code{n\_starts} (default 10) is the number of starting points of the multistart fit, and
-\code{seed} the random seed that places them. \code{global\_method} searches the whole range first with
-\code{'pso'}, \code{'de'} or \code{'shade'} (section~\ref{sec:optimizers}); \code{n\_starts} is then the number of
-the search's best points refined. \code{level} (default 0.95) is the confidence level of the intervals.
+The short form fits one experiment: one simulation from time 0 and the model's initial state. Data from several
+experiments, such as different initial concentrations, doses or knockouts, are fitted together with
+\code{fit.Problem} (section~\ref{sec:problem}).
 
-\paragraph{The result} has \code{values} and \code{intervals} (dictionaries by id), \code{identifiable},
-\code{sigma} (and \code{sigma\_estimated}, true when it was estimated), and the full \code{problem},
-\code{result} and \code{fisher} objects behind them (sections~\ref{sec:problem} to~\ref{sec:intervals}).
-\code{roadrunner()} gives a \code{RoadRunner} of the model with the fitted values set, \code{simulate(end, points)}
-the fitted model from time 0 to \code{end} (default: the last data time), and \code{plot()} the data as points and
-the fit as lines.
+\subsection{Options}
+
+\code{n\_starts} (default 10) is the number of starting points of the multistart fit, and \code{seed} the random
+seed that places them. \code{global\_method} searches the whole range first with \code{'pso'}, \code{'de'} or
+\code{'shade'} (section~\ref{sec:optimizers}); \code{n\_starts} is then the number of the search's best points
+refined. \code{level} (default 0.95) is the confidence level of the intervals.
+
+\subsection{The result}
+\label{sec:shortresult}
+
+The result holds:
+
+\begin{itemize}
+  \item \code{values} and \code{intervals}: dictionaries by parameter id; \code{identifiable}: whether the data
+        determine each parameter.
+  \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
+  \item \code{roadrunner()}: a \code{RoadRunner} of the model with the fitted values set.
+  \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time).
+  \item \code{plot()}: the data as points and the fit as lines.
+  \item \code{problem}, \code{result} and \code{fisher}: the \code{Problem}, \code{FitResult} and
+        \code{FisherResult} behind the fit (sections~\ref{sec:problem} to~\ref{sec:intervals}).
+\end{itemize}
+
+\code{result.problem} takes you from the short form to everything else in this chapter. For example, profile
+likelihood intervals (section~\ref{sec:intervals}) for the first fit:
+
+\begin{lstlisting}[language=Python]
+result = fit.fit_timecourse(model, data, ['k1', 'k2'], sigma=0.8)
+p = result.problem
+print(p.profile(result.result.best))
+\end{lstlisting}
+
+Give \code{sigma} when you do this. When the error is estimated, the problem itself is built with an error of 1,
+and the estimate is applied only to the intervals \code{fit\_timecourse} reports; a profile or bootstrap of that
+problem would use the error 1. If you do not know the error, fit once without \code{sigma}, then again with
+\code{sigma=result.sigma}.
 
 \section{Fitting problems}
 \label{sec:problem}
