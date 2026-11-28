@@ -139,6 +139,11 @@ struct Cond {
 }
 
 
+/// Replacement data for an evaluation (bootstrap): a value and a weight per measurement, in measurement order.
+/// A weight counts the measurement that many times (nonparametric resampling: how often it was drawn).
+#[derive(Clone, Debug)]
+pub struct Data { pub values: Vec<f64>, pub weights: Vec<f64> }
+
 /// What `evaluate` returns. `grad`, `res`, `jac` are empty unless asked for; `jac` is row-major
 /// (measurements x free parameters).
 #[derive(Clone, Debug, Default)]
@@ -858,8 +863,17 @@ impl Problem {
     /// residuals and their Jacobian if `res` (least-squares problems only). A failed simulation or an
     /// undefined value (log of a negative observable) is an error; optimizers treat it as a rejected point.
     /// Sums run over the measurements in table order, so the result does not depend on the number of threads.
-    pub fn evaluate(&self, theta: &[f64], grad: bool, res: bool) -> Result<Eval, String> {
+    pub fn evaluate(&self, theta: &[f64], grad: bool, res: bool) -> Result<Eval, String> { self.evaluate_data(theta, grad, res, None) }
+
+    /// `evaluate` with the measurements' values and weights replaced by `data` (None: the problem's own data,
+    /// weight 1). The objective is the weighted sum of the measurements' terms; residuals and Jacobian rows are
+    /// scaled by the square root of the weight, so 0.5 |res|^2 keeps matching the weighted objective.
+    pub fn evaluate_data(&self, theta: &[f64], grad: bool, res: bool, data: Option<&Data>) -> Result<Eval, String> {
         if res && !self.least_squares { return Err("residuals need normal noise that depends on no free parameter".into()); }
+        if let Some(d) = data {
+            let nm = self.measurements.len();
+            if d.values.len() != nm || d.weights.len() != nm { return Err(format!("data: expected {nm} values and weights")); }
+        }
         let nf = self.free.len();
         let stride = 2 + 2 * nf;
         self.with_scratch(|s| {
@@ -869,42 +883,58 @@ impl Problem {
             if grad { e.grad = vec![0.0; nf]; }
             if res { e.res = Vec::with_capacity(nm); e.jac = Vec::with_capacity(nm * nf); }
             for (q, ms) in self.measurements.iter().enumerate() {
+                let (value, w) = data.map_or((ms.value, 1.0), |d| (d.values[q], d.weights[q]));
+                if w == 0.0 {
+                    if res { e.res.push(0.0); e.jac.extend(std::iter::repeat_n(0.0, nf)); }
+                    continue;
+                }
                 let (ci, k) = self.loc[q];
                 let o = &self.observables[self.conds[ci].meas[k].1];
                 let p = &s.conds[ci].pred[k * stride..(k + 1) * stride];
                 let (y, sig) = (p[0], p[1]);
                 let (dy, ds) = (&p[2..2 + nf], &p[2 + nf..]);
                 let (hy, dh) = o.transform.h(y);
-                let (hm, _) = o.transform.h(ms.value);
+                let (hm, _) = o.transform.h(value);
                 let r = hy - hm;
                 if !r.is_finite() || !(sig > 0.0) || !sig.is_finite() {
                     return Err(format!("measurement {}: undefined likelihood (observable {y}, sigma {sig})", q + 1));
                 }
-                let lj = o.transform.log_jac(ms.value);
+                let lj = o.transform.log_jac(value);
                 match o.noise {
                     Noise::Normal => {
-                        e.nllh += 0.5 * (2.0 * PI * sig * sig).ln() + lj + 0.5 * (r / sig).powi(2);
+                        e.nllh += w * (0.5 * (2.0 * PI * sig * sig).ln() + lj + 0.5 * (r / sig).powi(2));
                         if grad {
                             for f in 0..nf {
-                                e.grad[f] += ds[f] / sig + r / (sig * sig) * dh * dy[f] - r * r / (sig * sig * sig) * ds[f];
+                                e.grad[f] += w * (ds[f] / sig + r / (sig * sig) * dh * dy[f] - r * r / (sig * sig * sig) * ds[f]);
                             }
                         }
                     }
                     Noise::Laplace => {
-                        e.nllh += (2.0 * sig).ln() + lj + r.abs() / sig;
+                        e.nllh += w * ((2.0 * sig).ln() + lj + r.abs() / sig);
                         if grad {
                             for f in 0..nf {
-                                e.grad[f] += ds[f] / sig + r.signum() / sig * dh * dy[f] - r.abs() / (sig * sig) * ds[f];
+                                e.grad[f] += w * (ds[f] / sig + r.signum() / sig * dh * dy[f] - r.abs() / (sig * sig) * ds[f]);
                             }
                         }
                     }
                 }
                 if res {
-                    e.res.push(r / sig);
-                    e.jac.extend((0..nf).map(|f| dh * dy[f] / sig));
+                    let sw = w.sqrt();
+                    e.res.push(sw * r / sig);
+                    e.jac.extend((0..nf).map(|f| sw * dh * dy[f] / sig));
                 }
             }
             Ok(e)
+        })
+    }
+
+    /// Simulated observable (y) and noise standard deviation (sigma) of every measurement at theta, in
+    /// measurement order.
+    pub fn predict(&self, theta: &[f64]) -> Result<(Vec<f64>, Vec<f64>), String> {
+        let stride = 2 + 2 * self.free.len();
+        self.with_scratch(|s| {
+            self.run(theta, false, s)?;
+            Ok(self.loc.iter().map(|&(ci, k)| (s.conds[ci].pred[k * stride], s.conds[ci].pred[k * stride + 1])).unzip())
         })
     }
 

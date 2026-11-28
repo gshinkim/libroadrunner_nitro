@@ -135,6 +135,23 @@ def test_profile():
     assert list(df.index) == ['k1', 'k2', 'scale'] and df['identifiable'].all()
 
 
+@pytest.mark.parametrize('kind', ['parametric', 'nonparametric'])
+def test_bootstrap(kind):
+    p = problem(noise=0.05)
+    r = p.fit(n_starts=4, seed=0)
+    b = p.bootstrap(r.best, kind=kind, n=100, seed=2)
+    assert b.kind == kind and b.x.shape == (100, 3) and b.n_failed < 5
+    assert np.all(b.lower < r.best) and np.all(r.best < b.upper)
+    b1 = p.bootstrap(r.best, kind=kind, n=100, seed=2, threads=1)
+    np.testing.assert_array_equal(b1.x, b.x)
+    assert not np.array_equal(p.bootstrap(r.best, kind=kind, n=100, seed=3).x, b.x)
+    assert 'percentile intervals' in repr(b)
+    with pytest.raises(ValueError):
+        p.bootstrap(r.best, kind='nope')
+    pytest.importorskip('pandas')
+    assert list(b.to_dataframe().index) == ['k1', 'k2', 'scale']
+
+
 @pytest.mark.parametrize('method', ['pso', 'de', 'shade'])
 def test_global_then_local(method):
     p = problem()

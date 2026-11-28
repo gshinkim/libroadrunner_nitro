@@ -223,6 +223,31 @@ C_DECL_SPEC const char* rrcCallConv fitGetProfileEndMessage(int code);
 
 C_DECL_SPEC bool rrcCallConv fitFreeProfile(FitProfileHandle h);
 
+/* ------------------------------------------------------------------ bootstrap */
+
+typedef void* FitBootstrapHandle;  /*!< bootstrap replicates of a fitting problem, freed by fitFreeBootstrap */
+
+/** Bootstrap from theta (a fit, n values): `replicates` data sets (0: 1000), each fitted again from theta.
+ *  kind: "parametric" (data simulated from the fit with its noise model; NULL means this) or "nonparametric"
+ *  (measurements resampled with replacement). seed: the random seed (same seed, same result, whatever the number
+ *  of threads). level: of the percentile intervals. The callback, if given, is called after each replicate;
+ *  nonzero cancels. NULL on error. */
+C_DECL_SPEC FitBootstrapHandle rrcCallConv fitBootstrap(FitProblemHandle p, const double* theta, int n, const char* kind,
+                                                        int replicates, int seed, double level,
+                                                        FitProgressCallback callback, void* user);
+
+/** One row per replicate: objective on its data, status (as fitGetStatusMessage), then the estimate of every free
+ *  parameter on its scale. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetBootstrapReplicates(FitBootstrapHandle h);
+
+/** One row per free parameter: the fit, the median of the replicates, the interval's lower and upper ends (all on
+ *  the parameter's scale), over the replicates that converged, and 1 if the fit is at a bound for that parameter
+ *  (replicates then tend to stay there, so the interval can look narrow although the data do not determine it:
+ *  check its profile), else 0. numFailed (may be NULL) receives how many replicates did not converge. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetBootstrapIntervals(FitBootstrapHandle h, int* numFailed);
+
+C_DECL_SPEC bool rrcCallConv fitFreeBootstrap(FitBootstrapHandle h);
+
 #if defined(__cplusplus)
 }   /* extern "C" */
 }   /* namespace rrc */

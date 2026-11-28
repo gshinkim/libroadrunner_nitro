@@ -266,6 +266,15 @@ class Problem:
                             int(max_points), int(threads), callback)
         return ProfileResult(scales=self.scales, **d)
 
+    def bootstrap(self, theta, kind='parametric', n=1000, seed=0, level=0.95, threads=0, callback=None):
+        """Bootstrap from theta (usually fit(...).best): n replicate data sets, each fitted again from theta, and
+        percentile intervals from the spread of the estimates. kind 'parametric' simulates each data set from the
+        fit with its noise model; 'nonparametric' resamples the measurements with replacement (with few data
+        points it tends to give intervals that are too short). Replicates run in parallel; the same seed gives the
+        same result whatever the number of threads. callback(finished, total, best) as for fit."""
+        d = self._p.bootstrap(self._theta(theta), str(kind), int(n), int(seed), float(level), int(threads), callback)
+        return BootstrapResult(scales=self.scales, **d)
+
     def fisher(self, theta, level=0.95):
         """Fisher-information (Wald) intervals at theta, from the Gauss-Newton Hessian J^T J of the residuals."""
         d = self._p.fisher(self._theta(theta), float(level))
@@ -373,6 +382,82 @@ class FisherResult:
             lo, hi = self.lower_linear[k], self.upper_linear[k]
             tag = '' if self.identifiable[k] else '  (not identifiable)'
             lines.append(f'  {i}: [{lo:.6g}, {hi:.6g}]{tag}')
+        return '\n'.join(lines)
+
+
+@dataclass(repr=False)
+class BootstrapResult:
+    """Bootstrap replicates: x (replicates x parameters, on the parameter scales), value (objective of each
+    replicate on its own data), converged; percentile intervals lower / upper and median over the converged
+    replicates; n_failed replicates left out; message: why each replicate's fit stopped. at_bound: the fit sits at
+    a bound for that parameter, where replicates started from the fit tend to stay, so its interval can look
+    narrow although the data do not determine it: check its profile."""
+    ids: list
+    kind: str
+    level: float
+    x_opt: np.ndarray
+    x: np.ndarray
+    value: np.ndarray
+    converged: list
+    message: list
+    lower: np.ndarray
+    upper: np.ndarray
+    median: np.ndarray
+    n_failed: int
+    at_bound: list
+    scales: list = field(default_factory=list)
+
+    def _lin(self, v):
+        return np.array([float(_unscale(s, x)) for s, x in zip(self.scales, v)])
+
+    @property
+    def lower_linear(self):
+        return self._lin(self.lower)
+
+    @property
+    def upper_linear(self):
+        return self._lin(self.upper)
+
+    @property
+    def x_linear(self):
+        """The replicates' estimates on the linear scale."""
+        return np.column_stack([[float(_unscale(s, v)) for v in self.x[:, k]] for k, s in enumerate(self.scales)])
+
+    def to_dataframe(self):
+        """One row per parameter: estimate, median, interval (scale and linear)."""
+        pd = _pandas()
+        return pd.DataFrame({'scale': self.scales, 'estimate': self.x_opt, 'median': self.median, 'lower': self.lower,
+                             'upper': self.upper, 'estimate_linear': self._lin(self.x_opt),
+                             'lower_linear': self.lower_linear, 'upper_linear': self.upper_linear,
+                             'at_bound': self.at_bound},
+                            index=pd.Index(self.ids, name='parameterId'))
+
+    def plot(self, ids=None, axes=None, bins=30):
+        """Histogram of each parameter's replicate estimates (on its scale), with the fit and the interval.
+        Needs matplotlib."""
+        import matplotlib.pyplot as plt
+        ids = list(self.ids) if ids is None else list(ids)
+        if axes is None:
+            cols = min(3, len(ids))
+            rows = (len(ids) + cols - 1) // cols
+            _, axes = plt.subplots(rows, cols, figsize=(4 * cols, 3 * rows), squeeze=False)
+            axes = axes.ravel()
+        ok = np.asarray(self.converged, dtype=bool)
+        for ax, i in zip(axes, ids):
+            k = self.ids.index(i)
+            ax.hist(self.x[ok, k], bins=bins, color='C0', alpha=0.7)
+            ax.axvline(self.x_opt[k], color='k', lw=1.5)
+            for v in (self.lower[k], self.upper[k]):
+                ax.axvline(v, color='gray', ls='--', lw=1)
+            ax.set_xlabel(f'{i} ({self.scales[k]})')
+        return axes
+
+    def __repr__(self):
+        lines = [f'<fit.BootstrapResult: {self.kind}, {len(self.value)} replicates ({self.n_failed} failed), '
+                 f'{self.level:.0%} percentile intervals>']
+        for k, i in enumerate(self.ids):
+            note = '  (the fit is at a bound: see the profile)' if self.at_bound[k] else ''
+            lines.append(f'  {i}: [{self.lower_linear[k]:.6g}, {self.upper_linear[k]:.6g}]{note}')
         return '\n'.join(lines)
 
 

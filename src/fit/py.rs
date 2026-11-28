@@ -2,6 +2,7 @@
 //! python/roadrunner_nitro/fit.py; this class takes and returns plain values and numpy arrays.
 use super::global::{Global, GlobalOptions};
 use super::optimize::{fisher, fit, FitOptions};
+use super::bootstrap::{bootstrap, BootstrapOptions, Kind};
 use super::profile::{profile, ProfileOptions};
 use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 use super::trf::Status;
@@ -296,6 +297,44 @@ impl PyFitProblem {
             profs.push(q);
         }
         d.set_item("profiles", profs)?;
+        Ok(d)
+    }
+
+    /// Bootstrap from theta (a fit): a dict of ids, kind, level, x_opt, x (replicates x free parameters), value,
+    /// converged, lower, upper, median (percentile intervals over the converged replicates), n_failed.
+    #[pyo3(signature = (theta_, kind="parametric", n=1000, seed=0, level=0.95, threads=0, callback=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn bootstrap<'py>(&mut self, py: Python<'py>, theta_: PyReadonlyArray1<f64>, kind: &str, n: usize, seed: u64, level: f64,
+                      threads: usize, callback: Option<Py<PyAny>>) -> PyResult<Bound<'py, PyDict>> {
+        let p = self.get()?;
+        let t = theta(p, theta_)?;
+        let o = BootstrapOptions { kind: Kind::parse(kind).map_err(verr)?, n, seed, level, threads, ..Default::default() };
+        let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
+        let progress = |done: usize, total: usize, best: f64| -> bool {
+            let Some(cb) = &callback else { return false };
+            Python::attach(|py| match cb.call1(py, (done, total, best)).and_then(|r| r.is_truthy(py)) {
+                Ok(stop) => stop,
+                Err(e) => { cb_err.lock().unwrap().get_or_insert(e); true }
+            })
+        };
+        let r = py.detach(|| bootstrap(p, &t, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
+            .map_err(verr)?;
+        if let Some(e) = cb_err.into_inner().unwrap() { return Err(e); }
+        let (nr, nf) = (r.replicates.len(), r.ids.len());
+        let d = PyDict::new(py);
+        d.set_item("ids", r.ids.clone())?;
+        d.set_item("kind", r.kind.name())?;
+        d.set_item("level", r.level)?;
+        d.set_item("x_opt", arr(py, r.x_opt.clone(), &[nf])?)?;
+        d.set_item("x", arr(py, r.replicates.iter().flat_map(|q| q.x.clone()).collect(), &[nr, nf])?)?;
+        d.set_item("value", arr(py, r.replicates.iter().map(|q| q.nllh).collect(), &[nr])?)?;
+        d.set_item("converged", r.replicates.iter().map(|q| q.status.converged()).collect::<Vec<_>>())?;
+        d.set_item("message", r.replicates.iter().map(|q| q.status.message()).collect::<Vec<_>>())?;
+        d.set_item("at_bound", r.at_bound.clone())?;
+        d.set_item("lower", arr(py, r.lower.clone(), &[nf])?)?;
+        d.set_item("upper", arr(py, r.upper.clone(), &[nf])?)?;
+        d.set_item("median", arr(py, r.median.clone(), &[nf])?)?;
+        d.set_item("n_failed", r.n_failed)?;
         Ok(d)
     }
 

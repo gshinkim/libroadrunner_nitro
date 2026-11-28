@@ -6,6 +6,8 @@
 //! - `optimize`: Latin hypercube multistart, global then local, and Fisher-information intervals.
 //! - `global`: particle swarm (SPSO-2011), differential evolution (DE/rand/1/bin) and SHADE.
 //! - `profile`: profile likelihood intervals and identifiability.
+//! - `bootstrap`: nonparametric and parametric bootstrap, percentile intervals.
+pub mod bootstrap;
 pub mod global;
 pub mod lbfgsb;
 pub mod optimize;
@@ -16,10 +18,11 @@ pub mod profile;
 pub mod py;
 pub mod trf;
 
+pub use bootstrap::{bootstrap, Bootstrap, BootstrapOptions, Kind, Replicate};
 pub use global::{Global, GlobalOptions, GlobalResult};
 pub use optimize::{fisher, fit, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
 pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
-pub use problem::{Eval, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+pub use problem::{Data, Eval, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 
 #[cfg(test)]
 mod tests {
@@ -298,6 +301,65 @@ mod tests {
         let off = [r.best().x[0], r.best().x[1] + 0.05, r.best().x[2]];
         let pr = profile(&p, &off, &ProfileOptions { params: vec![1], ..Default::default() }, None).unwrap();
         assert!(pr.better.as_ref().is_some_and(|b| b.0 < pr.f_opt));
+    }
+
+    #[test]
+    fn bootstrap_mechanics() {
+        let p = Problem::new(exp_problem()).unwrap();
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let x = &r.best().x;
+        // weights: every measurement counted twice doubles the objective, its gradient and 0.5 |res|^2
+        let nm = p.measurements.len();
+        let d = Data { values: p.measurements.iter().map(|m| m.value).collect(), weights: vec![2.0; nm] };
+        let (e1, e2) = (p.evaluate(x, true, true).unwrap(), p.evaluate_data(x, true, true, Some(&d)).unwrap());
+        assert!((e2.nllh - 2.0 * e1.nllh).abs() < 1e-12 * e1.nllh.abs().max(1.0));
+        for k in 0..2 { assert!((e2.grad[k] - 2.0 * e1.grad[k]).abs() < 1e-9 * (1.0 + e1.grad[k].abs())); }
+        let ss = |e: &Eval| 0.5 * e.res.iter().map(|v| v * v).sum::<f64>();
+        assert!((ss(&e2) - 2.0 * ss(&e1)).abs() < 1e-9 * (1.0 + ss(&e1)));
+        for kind in [Kind::Nonparametric, Kind::Parametric] {
+            let o = BootstrapOptions { kind, n: 60, seed: 3, ..Default::default() };
+            let b = bootstrap(&p, x, &o, None).unwrap();
+            assert_eq!(b.replicates.len(), 60);
+            assert!(b.n_failed < 3, "{kind:?}: {} failed", b.n_failed);
+            for k in 0..2 { assert!(b.lower[k] < x[k] && x[k] < b.upper[k], "{kind:?} {k}: {} {} {}", b.lower[k], x[k], b.upper[k]); }
+            // the same on one thread, to the last bit
+            let b1 = bootstrap(&p, x, &BootstrapOptions { threads: 1, ..o.clone() }, None).unwrap();
+            assert_eq!(b1.replicates.iter().map(|r| r.nllh.to_bits()).collect::<Vec<_>>(), b.replicates.iter().map(|r| r.nllh.to_bits()).collect::<Vec<_>>());
+        }
+    }
+
+    /// Stage 3 gate: coverage of 95% bootstrap intervals over synthetic data sets drawn from known parameters
+    /// (A(t) = A0 e^{-k t}, 20 times, normal noise 0.1). Slow: run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn bootstrap_coverage() {
+        let times: Vec<f64> = (1..=20).map(|i| 0.5 * i as f64).collect();
+        let (a0, k) = (5.0f64, 0.3f64);
+        let truth = [a0, k.log10()];
+        let mut rng = crate::model::Rng::new(11);
+        let gauss = |r: &mut crate::model::Rng| (-2.0 * r.unif().ln()).sqrt() * (2.0 * std::f64::consts::PI * r.unif()).cos();
+        let datasets: usize = std::env::var("RRN_COVERAGE_DATASETS").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        for kind in [Kind::Parametric, Kind::Nonparametric] {
+            let mut hits = [0usize; 2];
+            let mut wald = [0usize; 2];
+            for ds in 0..datasets {
+                let mut def = exp_problem();
+                def.measurements = times.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t,
+                    value: a0 * (-k * t).exp() + 0.1 * gauss(&mut rng), ..Default::default() }).collect();
+                let p = Problem::new(def).unwrap();
+                let r = fit(&p, &FitOptions { n_starts: 1, x0: Some(truth.to_vec()), ..Default::default() }, None).unwrap();
+                let b = bootstrap(&p, &r.best().x, &BootstrapOptions { kind, n: std::env::var("RRN_COVERAGE_B").ok().and_then(|v| v.parse().ok()).unwrap_or(200), seed: ds as u64, ..Default::default() }, None).unwrap();
+                let fi = fisher(&p, &r.best().x, 0.95).unwrap();
+                for j in 0..2 {
+                    if b.lower[j] <= truth[j] && truth[j] <= b.upper[j] { hits[j] += 1; }
+                    if fi.lower[j] <= truth[j] && truth[j] <= fi.upper[j] { wald[j] += 1; }
+                }
+            }
+            let cov = hits.map(|h| h as f64 / datasets as f64);
+            println!("{kind:?}: bootstrap coverage A0 {:.3}, k {:.3}; Wald coverage A0 {:.3}, k {:.3} ({datasets} data sets)",
+                     cov[0], cov[1], wald[0] as f64 / datasets as f64, wald[1] as f64 / datasets as f64);
+            for c in cov { assert!((0.89..=0.99).contains(&c), "{kind:?}: coverage {c}"); }
+        }
     }
 
     #[test]

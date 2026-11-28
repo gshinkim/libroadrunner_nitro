@@ -4,7 +4,7 @@ use crate::api::{inst, run, st};
 use crate::types::*;
 use libc::{c_char, c_int, c_void};
 use roadrunner_nitro::fit::trf::Status;
-use roadrunner_nitro::fit::{fisher, fit, petab, profile, End, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 use std::ptr::null_mut;
 
 type R<T> = Result<T, String>;
@@ -13,6 +13,7 @@ pub type FitProblemHandle = *mut c_void;
 pub type FitOptionsHandle = *mut c_void;
 pub type FitResultHandle = *mut c_void;
 pub type FitProfileHandle = *mut c_void;
+pub type FitBootstrapHandle = *mut c_void;
 pub type FitProgressCallback = Option<unsafe extern "C" fn(c_int, c_int, f64, *mut c_void) -> c_int>;
 
 /// A problem: its definition, compiled on first use and again after a change.
@@ -473,6 +474,53 @@ pub extern "C" fn fitGetProfileEndMessage(code: c_int) -> *const c_char {
     s.as_ptr()
 }
 
+unsafe fn boot<'a>(h: FitBootstrapHandle) -> R<&'a Bootstrap> { (h as *const Bootstrap).as_ref().ok_or_else(|| "NULL bootstrap handle".to_string()) }
+
+#[no_mangle]
+pub unsafe extern "C" fn fitBootstrap(p: FitProblemHandle, theta_: *const f64, n: c_int, kind: *const c_char, replicates: c_int,
+                                      seed: c_int, level: f64, callback: FitProgressCallback, user: *mut c_void) -> FitBootstrapHandle {
+    run(null_mut(), || {
+        let q = prob(p)?.get()?;
+        let t = theta(q, theta_, n)?;
+        let k = if kind.is_null() { Kind::Parametric } else { Kind::parse(&st(kind)?)? };
+        if replicates < 0 || seed < 0 { return Err("replicates and seed must be >= 0".into()); }
+        let mut o = BootstrapOptions { kind: k, seed: seed as u64, level, ..Default::default() };
+        if replicates > 0 { o.n = replicates as usize; }
+        let cb = callback.map(|f| Cb { f, user });
+        let progress = |done: usize, total: usize, best: f64| -> bool {
+            let c = cb.as_ref().unwrap();
+            unsafe { (c.f)(done as c_int, total as c_int, best, c.user) != 0 }
+        };
+        let r = bootstrap(q, &t, &o, cb.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync)))?;
+        Ok(boxed(r))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetBootstrapReplicates(h: FitBootstrapHandle) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let r = boot(h)?;
+        let n = r.ids.len();
+        let data: Vec<f64> = r.replicates.iter().flat_map(|q| [q.nllh, status_code(q.status) as f64].into_iter().chain(q.x.iter().copied())).collect();
+        Ok(matrix(r.replicates.len(), 2 + n, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetBootstrapIntervals(h: FitBootstrapHandle, numFailed: *mut c_int) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let r = boot(h)?;
+        if !numFailed.is_null() { *numFailed = r.n_failed as c_int; }
+        let data: Vec<f64> = (0..r.ids.len()).flat_map(|k| [r.x_opt[k], r.median[k], r.lower[k], r.upper[k], r.at_bound[k] as u8 as f64]).collect();
+        Ok(matrix(r.ids.len(), 5, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitFreeBootstrap(h: FitBootstrapHandle) -> bool {
+    run(false, || { if !h.is_null() { drop(Box::from_raw(h as *mut Bootstrap)); } Ok(true) })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fitFreeProfile(h: FitProfileHandle) -> bool {
     run(false, || { if !h.is_null() { drop(Box::from_raw(h as *mut Profiles)); } Ok(true) })
@@ -654,6 +702,19 @@ mod tests {
             assert!(fitGetProfile(ph, 4).is_null());
             assert_eq!(CStr::from_ptr(fitGetProfileEndMessage(1)).to_str().unwrap(), "bound reached below the threshold");
             assert!(fitFreeProfile(ph));
+
+            // parametric bootstrap from the best fit: intervals around it, replicates as rows
+            let bh = fitBootstrap(p, x.as_ptr(), 4, c("parametric").as_ptr(), 50, 1, 0.95, None, null_mut());
+            assert!(!bh.is_null(), "{}", err());
+            let mut nfail = -1;
+            let (br, bc, bi) = mat_of(fitGetBootstrapIntervals(bh, &mut nfail));
+            assert_eq!((br, bc), (4, 5));
+            assert!(nfail >= 0 && nfail < 5, "{nfail}");
+            for k in 0..4 { assert!(bi[k * 5 + 2] < x[k] && x[k] < bi[k * 5 + 3] && bi[k * 5 + 4] == 0.0, "{k}: {:?}", &bi[k * 5..k * 5 + 5]); }
+            let (rr_, rc, _) = mat_of(fitGetBootstrapReplicates(bh));
+            assert_eq!((rr_, rc), (50, 6));
+            assert!(fitBootstrap(p, x.as_ptr(), 4, c("bogus").as_ptr(), 5, 0, 0.95, None, null_mut()).is_null());
+            assert!(fitFreeBootstrap(bh));
             assert!(fitFreeResult(r));
 
             // cancel after the first start

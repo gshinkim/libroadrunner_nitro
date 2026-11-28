@@ -75,11 +75,11 @@ pub struct GlobalResult {
 }
 
 /// Stream of member i (i = usize::MAX: the shared one).
-fn stream(seed: u64, i: usize) -> Rng {
+pub(crate) fn stream(seed: u64, i: usize) -> Rng {
     Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (i as u64).wrapping_add(1).wrapping_mul(0xD1B5_4A32_D192_ED03))
 }
 
-fn normal(r: &mut Rng) -> f64 { (-2.0 * r.unif().ln()).sqrt() * (2.0 * std::f64::consts::PI * r.unif()).cos() }
+pub(crate) fn normal(r: &mut Rng) -> f64 { (-2.0 * r.unif().ln()).sqrt() * (2.0 * std::f64::consts::PI * r.unif()).cos() }
 fn below(r: &mut Rng, n: usize) -> usize { (r.next_u64() % n as u64) as usize }
 
 struct Ctx<'a> { cost: &'a dyn Cost, lb: &'a [f64], ub: &'a [f64] }
