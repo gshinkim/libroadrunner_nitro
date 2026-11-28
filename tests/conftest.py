@@ -23,9 +23,20 @@ ORDERING_OFF_MACOS = {
 }
 
 
+# libroadrunner tests of behaviour roadrunner_nitro changes on purpose (strict xfail: they must keep failing).
+DELIBERATE = {
+    # libroadrunner lets any attribute be set on a RoadRunner object; roadrunner_nitro raises for a name that is
+    # neither a model element nor a RoadRunner attribute, so a misspelled id (r.k_1 = 0.4) is not silently ignored
+    'test_python_api.py::RoadRunnerTests::test_attribute_access_protocols_setattr':
+        'setting an attribute that is not a model element raises (deliberate)',
+}
+
+
 def pytest_collection_modifyitems(config, items):
-    if sys.platform == 'darwin':
-        return
     for item in items:
-        if item.nodeid.replace('\\', '/') in ORDERING_OFF_MACOS:
+        nodeid = item.nodeid.replace('\\', '/')
+        for suffix, reason in DELIBERATE.items():
+            if nodeid.endswith(suffix):
+                item.add_marker(pytest.mark.xfail(reason=reason, strict=True))
+        if sys.platform != 'darwin' and nodeid in ORDERING_OFF_MACOS:
             item.add_marker(pytest.mark.xfail(reason='conservation-law ordering differs off macOS', strict=False))
