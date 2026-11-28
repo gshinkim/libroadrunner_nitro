@@ -494,7 +494,9 @@ starting fit, \code{better} holds it: the fit had not found the optimum.
 \subsection{Bootstrap}
 
 \code{p.bootstrap(theta)} makes replicate data sets, fits each one again starting from \code{theta}, and gives
-percentile intervals from the spread of the estimates:
+percentile intervals from the spread of the estimates. \code{theta} must be the optimum, normally \code{r.best}
+from \code{p.fit}: the replicates are made from it and started at it, so any other point gives wrong intervals.
+On the Boehm problem of the previous section:
 
 \begin{lstlisting}[language=Python]
 b = p.bootstrap(r.best)             # 1000 parametric replicates: 23 s on 10 cores
@@ -513,19 +515,60 @@ print(b)
   sd_rSTAT5A_rel: [1.92389, 4.16275]
 \end{lstlisting}
 
-\code{kind='parametric'} (the default) simulates each replicate from the fit with its noise model;
-\code{kind='nonparametric'} resamples the measurements with replacement. On synthetic problems with known
-parameters, 95\% parametric intervals contained the truth as often as Wald intervals did (93.8\%, over 1000 data
-sets); nonparametric ones did so less often (91.7\% for one parameter), as is usual for resampling small data
-sets, so prefer the parametric bootstrap when there are few measurements. Use at least 1000 replicates (the
-default, \code{n}): a 95\% percentile interval rests on its 2.5\% tails, and with fewer replicates its ends are
-noisy and it is too short on average.
+\paragraph{Two kinds of replicate.} \code{kind} chooses how the replicate data sets are made:
 
-The output shows why the profile comes first. The fit sits at a bound for \code{k\_imp\_homo}, the replicates
-started there stay near it, and its bootstrap interval looks narrow, while its profile shows the data do not bound
-it from above at all. The result flags such parameters (\code{at\_bound}). It also holds every replicate's estimate
-(\code{x}, \code{x\_linear}), \code{lower}, \code{upper} and \code{median}, \code{to\_dataframe()} and
-\code{plot()} (histograms). The same \code{seed} gives the same replicates whatever the number of threads.
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+\code{kind} & Each replicate data set \\
+\midrule
+\code{'parametric'} (default) & is simulated from the fit, with noise drawn from the problem's noise model \\
+\code{'nonparametric'} & is drawn from the measurements themselves, with replacement: each measurement may appear
+  several times or not at all \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The nonparametric bootstrap needs no noise model, but it treats every measurement as independent of the others
+and ignores the structure of a time course, and it does poorly on small data sets. In a test with a
+two-parameter model, 1000 synthetic data sets of 20 measurements each and 1000 replicates per data set, 95\%
+parametric intervals contained the true values 93.8\% of the time for both parameters, about as often as Fisher
+intervals (94.1\% and 94.2\%). Nonparametric intervals did so 91.7\% and 94.8\% of the time. Prefer the
+parametric bootstrap when there are few measurements.
+
+\paragraph{How many replicates.} Use at least 1000, the default (\code{n}). A 95\% percentile interval is set by
+the most extreme 2.5\% of the estimates at each end, so with fewer replicates its ends are noisy and it is too
+short on average: with 200 replicates, the parametric intervals of the test above contained the true values
+only 92.6\% and 93.3\% of the time.
+
+\paragraph{Parameters at a bound.} The output shows why the profile comes first. The fit sits at a bound for two
+parameters, and the result flags both (\code{at\_bound}). For \code{k\_imp\_homo} the fit is at the upper bound,
+$10^5$. The replicates, started there, stay near it, so its bootstrap interval, 99\,142 to 100\,000, looks
+narrow, while its profile shows that the data do not bound it from above at all. \code{k\_exp\_hetero} is the
+same at the lower bound: the bootstrap interval starts at the bound, $10^{-5}$, and the profile is open below.
+For a flagged parameter, use the profile.
+
+\paragraph{Failed replicates.} A replicate whose fit fails, or does not end at a minimum, is left out of the
+intervals and medians. The first line of the output gives the number left out (\code{n\_failed}). If it is more
+than a small fraction of the replicates, the intervals rest on the replicates that happened to fit and should
+not be trusted; \code{converged} and \code{message} say which replicates were left out and why.
+
+\paragraph{The result} holds:
+
+\begin{itemize}
+  \item \code{lower}, \code{upper} and \code{median} on each parameter's scale (log10 for most rate
+        constants), and \code{lower\_linear} and \code{upper\_linear} on the linear scale, as printed.
+  \item \code{x}, every replicate's estimates on the parameters' scales, and \code{x\_linear} on the linear
+        scale; \code{value}, each replicate's objective on its own data.
+  \item \code{at\_bound}, \code{n\_failed}, \code{converged} and \code{message}, as above.
+  \item \code{to\_dataframe()}, one row per parameter, and \code{plot()}, a histogram of each parameter's
+        estimates with the fit and the interval marked (needs matplotlib).
+\end{itemize}
+
+\paragraph{Options.} \code{n} (default 1000) is the number of replicates, \code{level} (default 0.95) the
+confidence level, \code{seed} the random seed, \code{threads} the cores used (default 0: all), and
+\code{callback(finished, total, best)} is called as for \code{p.fit}. Replicates run in parallel, and the same
+\code{seed} gives the same replicates whatever the number of threads.
 
 \subsection{Fisher intervals}
 
