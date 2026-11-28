@@ -14,6 +14,9 @@
         to integrate (for example, a rate that overflows). The optimizers treat such points as rejected and
         continue; if every start fails, narrow the bounds or check the model at its nominal values with
         \code{p.objective(p.nominal)}.
+  \item[\code{fit\_timecourse} says ``no default range can be taken''] The parameter is zero, negative or
+        not finite in the model, so the default range of 1/1000 to 1000 times its value does not exist. Give
+        the range yourself: \code{params=\{'k1': (0.01, 10)\}}.
   \item[A PEtab problem is refused] The error names the table, row and column of the feature that is not
         supported yet. Nothing is silently ignored.
   \item[The confidence interval of a parameter is infinite] The data contain no information about that

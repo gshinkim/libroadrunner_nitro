@@ -4,8 +4,9 @@
 The module \code{roadrunner\_nitro.fit} estimates model parameters from measured data. It has two levels:
 
 \begin{itemize}
-  \item \code{fit.fit\_timecourse(model, data, params)}: one time course, in one line, with confidence intervals
-        and a plot (section~\ref{sec:timecourse}).
+  \item \code{fit.fit\_timecourse(model, data, params)}: a single experiment (one simulation from the model's
+        initial state), with any number of measured species or other quantities, fitted in a single call that
+        returns confidence intervals and a plot (section~\ref{sec:timecourse}).
   \item \code{fit.Problem}: several experiments, observables that are formulas of the model, measurement error
         models, pre-equilibration, PEtab files and every option of the optimizers (section~\ref{sec:problem}).
 \end{itemize}
@@ -41,10 +42,62 @@ Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
 
 \paragraph{The model} can be Antimony text, SBML text, the name of a model file, or a \code{RoadRunner} object.
 
-\paragraph{The data} is a dictionary, a pandas table or a \code{simulate()} result, with a \code{'time'} column
-and one column per measured quantity, named by its model symbol: a species, \code{'[S1]'} for its
-concentration, a parameter, or an assignment-rule variable. Missing values (NaN) are skipped. The simulation
-starts at time 0 from the model's initial state.
+\paragraph{The data} is a table with a time column and one column per measured quantity. The time column is
+called \code{time}, \code{t} or \code{[time]}, in any case. Each measured column is named by its model symbol: a
+species (\code{S1} or \code{[S1]}, its concentration), a parameter, or an assignment-rule variable. Every column
+has as many values as the time column; a missing value is NaN and is skipped, so quantities measured at
+different times can share one table. The simulation starts at time 0 from the model's initial state.
+
+The table can be given in four forms. A \emph{dictionary} of lists or arrays, as above:
+
+\begin{lstlisting}[language=Python]
+data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
+        'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
+\end{lstlisting}
+
+A \emph{pandas table}, which is also the way to read a spreadsheet or a CSV file. Suppose
+\code{experiment.csv} holds:
+
+\begin{lstlisting}[style=out]
+time,S1
+0,0.0
+2,7.0
+4,14.0
+...
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python]
+import pandas as pd
+data = pd.read_csv('experiment.csv')       # or pd.read_excel('experiment.xlsx')
+result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+\end{lstlisting}
+
+An empty cell in the file becomes NaN and is skipped.
+
+A \emph{numpy structured array}, with named fields, for reading a CSV file without pandas:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+data = np.genfromtxt('experiment.csv', delimiter=',', names=True)
+\end{lstlisting}
+
+A \emph{\code{simulate()} result}, whose columns are named by the time-course selections. This is the quick way
+to test a fit: simulate the model at known parameter values, add noise, and check that the fit recovers them.
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+import roadrunner_nitro as rn
+
+r = rn.RoadRunner(rn.antimony_to_sbml(model))
+r['k1'], r['k2'] = 0.5, 0.2                  # the values the fit should find
+data = r.simulate(0, 30, 11, ['time', 'S1'])
+rng = np.random.default_rng(1)
+data[:, 1] += rng.normal(0, 0.5, len(data))  # measurement noise, sd 0.5
+result = fit.fit_timecourse(model, data, ['k1', 'k2'])
+\end{lstlisting}
+
+The model text still holds $k_1 = k_2 = 1$, so the fit starts from there. A plain numpy array without column
+names, or the name of a file, is not accepted: read the file with pandas or \code{genfromtxt} first.
 
 \paragraph{The parameters} are a list of ids, each searched from 1/1000 to 1000 times its value in the model on
 a logarithmic scale, or a dictionary giving ranges, \code{\{'k1': (0.01, 10)\}}, optionally with a starting
@@ -54,14 +107,57 @@ value, \code{\{'k1': (0.01, 10, 0.5)\}}. The model's values are the first starti
 \code{scipy.optimize.curve\_fit} and lmfit do, unless you give it: \code{sigma=0.5} for every column, or a
 dictionary per column. The confidence intervals use it.
 
+\paragraph{Several measured quantities.} Every column of the data other than \code{'time'} is fitted, so two
+species measured in the same experiment are fitted together by adding a column:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 1; k2 = 1; k3 = 1
+"""
+nan = float('nan')
+data = {'time': [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30],
+        'S1':   [0.04, 9.85, 14.1, 15.58, 16.05, 16.59, 16.98, 16.92, 16.44, 16.28, 16.48],
+        'S2':   [0.01, 3.91, 12.91, nan, 27.87, 33.38, 37.62, 40.99, 43.53, 44.93, 46.68]}
+result = fit.fit_timecourse(model, data, ['k1', 'k2', 'k3'])
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
+  k1 = 0.49284    (95% interval 0.4859 to 0.4998)
+  k2 = 0.29536    (95% interval 0.2906 to 0.3002)
+  k3 = 0.097288   (95% interval 0.09498 to 0.09965)
+  measurement error estimated from the scatter of the data: 0.2431
+\end{lstlisting}
+
+The data were made with $k_1 = 0.5$, $k_2 = 0.3$, $k_3 = 0.1$ and noise of standard deviation 0.3. The
+\code{nan} marks a value that was not measured; \code{S2} at time 9 is skipped. \code{result.plot()} draws both
+species.
+
+Without \code{sigma}, one measurement error is estimated for all columns together. That is right when the
+columns have similar sizes and similar noise. When they do not, for example \code{S1} near 100 and \code{S2}
+near 0.1, the larger column would dominate the fit: give each column its own error,
+\code{sigma=\{'S1': 2.0, 'S2': 0.01\}}. A \code{sigma} dictionary must name every column. Give the error too
+when you know it: estimated from few points, it can come out low, as here (0.24 against the true 0.3), and the
+intervals are then too narrow. The complete program is \code{examples/python/fit\_two\_species.py}.
+
+\paragraph{Several experiments.} The short form fits one experiment: one simulation from time 0 and the
+model's initial state. Data from several experiments, such as different initial concentrations, doses or
+knockouts, are fitted together with \code{fit.Problem} (section~\ref{sec:problem}).
+
 \paragraph{Options.} \code{n\_starts} (default 10) is the number of starting points of the multistart fit, and
 \code{seed} the random seed that places them. \code{global\_method} searches the whole range first with
 \code{'pso'}, \code{'de'} or \code{'shade'} (section~\ref{sec:optimizers}); \code{n\_starts} is then the number of
 the search's best points refined. \code{level} (default 0.95) is the confidence level of the intervals.
 
 \paragraph{The result} has \code{values} and \code{intervals} (dictionaries by id), \code{identifiable},
-\code{sigma}, \code{simulate()} and \code{plot()}, and the full \code{problem}, \code{result} and \code{fisher}
-objects behind them.
+\code{sigma} (and \code{sigma\_estimated}, true when it was estimated), and the full \code{problem},
+\code{result} and \code{fisher} objects behind them (sections~\ref{sec:problem} to~\ref{sec:intervals}).
+\code{roadrunner()} gives a \code{RoadRunner} of the model with the fitted values set, \code{simulate(end, points)}
+the fitted model from time 0 to \code{end} (default: the last data time), and \code{plot()} the data as points and
+the fit as lines.
 
 \section{Fitting problems}
 \label{sec:problem}
@@ -95,7 +191,7 @@ p.add_condition('half', {'X0': 5})             # an experiment with X0 = 5
 
 p.add_observable('S1_obs', 'S1', noise_formula='0.8')
 p.add_measurements('normal', 'S1_obs', times, values)
-p.add_measurements('half', 'S1_obs', times, values_half)
+p.add_measurements('half', 'S1_obs', times, values_half)   # times, values: arrays of the data
 print(p)
 \end{lstlisting}
 \begin{lstlisting}[style=out]
@@ -106,12 +202,16 @@ print(p)
 \code{scale} is the one the optimizer works on: \code{'lin'}, \code{'log'} or \code{'log10'}. Left out, a
 positive range spanning a factor of 100 or more is searched on a log10 scale, otherwise linearly; rate constants
 are almost always best searched on a log scale. A parameter with \code{estimate=False} is fixed at its
-\code{nominal} value. An id that is not in the model is an extra parameter that observables can use, such as a
-scale factor or an offset.
+\code{nominal} value. Bounds and nominal values are always given on the linear scale. An id that is a model
+parameter, species or compartment overrides the model's value; an id that is not in the model is an extra
+parameter that observables and conditions can use, such as a scale factor or an offset.
 
 \paragraph{Conditions.} \code{add\_condition(id, overrides)} gives the values an experiment changes: parameters,
-initial values of species (concentrations), or compartment sizes. A value can be a number or the id of a
-parameter in the parameter table, so an initial value can itself be estimated.
+initial values of species (in the species' own units), or compartment sizes. A value can be a number, the id of a
+parameter in the parameter table, so an initial value can itself be estimated, or \code{None} for the model's
+value.
+
+Every \code{add\_} method returns the problem, so calls can be chained.
 
 \paragraph{Observables.} \code{add\_observable(id, formula, noise\_formula, transformation='lin',
 noise='normal')}. The formula uses model symbols, parameter ids and \code{time}, so observables such as
@@ -198,6 +298,8 @@ a Latin hypercube sample, and a local optimizer runs from each, in parallel. The
 automatically: trust-region reflective least squares for least-squares problems, using the residuals and their
 exact Jacobian, and L-BFGS-B for other problems, using the objective and its exact gradient.
 
+% TODO: this output does not match any problem built in this chapter (k1, k2 are the short-form values, but
+% the objective 18.685 is not that problem's); regenerate it from a stated problem.
 \begin{lstlisting}[language=Python]
 r = p.fit(n_starts=20)
 print(r)
@@ -241,24 +343,28 @@ when the values of its members agree closely, or when it stops improving. \code{
 of members. No method is best on every problem; model fitting rewards trying more than one.
 
 \paragraph{Common options.} \code{seed} chooses every random number: the same seed gives the same result, to the
-last bit, whatever the number of threads. \code{threads} limits the cores used (default: all). \code{x0} adds a
-starting point of your own. \code{callback(finished, total, best)} is called after each start (during a global
-search, after each generation with the number of evaluations); returning \code{True} cancels the fit, and starts
-already running keep their best point so far. \code{ftol}, \code{xtol}, \code{gtol} and \code{max\_nfev} set the
-local optimizer's stopping rules.
+last bit, whatever the number of threads. \code{threads} limits the cores used (default 0: all). \code{x0} adds a
+starting point of your own, on the parameters' scales. \code{callback(finished, total, best)} is called after each
+start (during a global search, after each generation, with the evaluations used and the budget); returning
+\code{True} cancels the fit, and starts already running stop after their current iteration and keep their best
+point so far. \code{ftol}, \code{xtol} and \code{gtol} (default $10^{-8}$) and \code{max\_nfev} (evaluations per
+start; default 100 per parameter) set the local optimizer's stopping rules.
 
 \subsection{Results}
 
 \code{fit} returns a \code{FitResult} with every start, best first: \code{best} (the parameters on their scales),
-\code{best\_value}, \code{best\_linear} (a dictionary of linear values), \code{x}, \code{x0} and \code{value} for
-every start, \code{converged}, \code{message}, evaluation counts, and \code{n\_at\_best()}, the number of starts
-that reached the best value. \code{r.to\_dataframe()} gives a pandas table with one row per start, and
+\code{best\_value}, \code{best\_linear} (a dictionary of linear values); for every start its starting point
+\code{start}, end point \code{x} and objective \code{value}, with \code{converged}, \code{status},
+\code{message} and the counts \code{nfev}, \code{njev} and \code{nit}; and \code{n\_at\_best()}, the number of
+starts that reached the best value (within $10^{-3}$). \code{r.to\_dataframe()} gives a pandas table with one row per start, and
 \code{r.waterfall()} the sorted values for a waterfall plot.
 
 \section{Confidence intervals}
+\label{sec:intervals}
 
-There are two kinds of interval. Profile likelihood is the reference: it is valid for nonlinear models and shows
-which parameters the data determine. Fisher intervals are an instant approximation.
+There are three kinds of interval. Profile likelihood is the reference: it is valid for nonlinear models and shows
+which parameters the data determine. The bootstrap gives the distribution of the estimates over replicate data
+sets. Fisher intervals are an instant approximation.
 
 \subsection{Profile likelihood}
 
@@ -291,15 +397,53 @@ The data bound \code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} onl
 \code{intervals} and \code{intervals\_linear} (dictionaries of (lower, upper), \code{None} where open),
 \code{identifiable}, the points of each profile in \code{profiles[id]}, \code{to\_dataframe()}, and
 \code{plot()}, which draws each profile against the threshold (needs matplotlib). \code{params} limits the
-profiles to some parameters, and \code{level} sets the confidence level. Parameters and directions run in
+profiles to some parameters, \code{level} sets the confidence level, and \code{max\_points} (default 100) the
+most steps in each direction. Parameters and directions run in
 parallel, and the result does not depend on the number of threads. If a profile meets a point better than the
 starting fit, \code{better} holds it: the fit had not found the optimum.
+
+\subsection{Bootstrap}
+
+\code{p.bootstrap(theta)} makes replicate data sets, fits each one again starting from \code{theta}, and gives
+percentile intervals from the spread of the estimates:
+
+\begin{lstlisting}[language=Python]
+b = p.bootstrap(r.best)             # 1000 parametric replicates: 23 s on 10 cores
+print(b)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.BootstrapResult: parametric, 1000 replicates (0 failed), 95% percentile intervals>
+  Epo_degradation_BaF3: [0.0164164, 0.045856]
+  k_exp_hetero: [1e-05, 0.00252236]  (the fit is at a bound: see the profile)
+  k_exp_homo: [0.00253176, 0.0161509]
+  k_imp_hetero: [0.0124438, 0.0240804]
+  k_imp_homo: [99142.4, 100000]  (the fit is at a bound: see the profile)
+  k_phos: [13456.2, 20361.6]
+  sd_pSTAT5A_rel: [2.22313, 5.13928]
+  sd_pSTAT5B_rel: [3.89267, 8.8142]
+  sd_rSTAT5A_rel: [1.92389, 4.16275]
+\end{lstlisting}
+
+\code{kind='parametric'} (the default) simulates each replicate from the fit with its noise model;
+\code{kind='nonparametric'} resamples the measurements with replacement. On synthetic problems with known
+parameters, 95\% parametric intervals contained the truth as often as Wald intervals did (93.8\%, over 1000 data
+sets); nonparametric ones did so less often (91.7\% for one parameter), as is usual for resampling small data
+sets, so prefer the parametric bootstrap when there are few measurements. Use at least 1000 replicates (the
+default, \code{n}): a 95\% percentile interval rests on its 2.5\% tails, and with fewer replicates its ends are
+noisy and it is too short on average.
+
+The output shows why the profile comes first. The fit sits at a bound for \code{k\_imp\_homo}, the replicates
+started there stay near it, and its bootstrap interval looks narrow, while its profile shows the data do not bound
+it from above at all. The result flags such parameters (\code{at\_bound}). It also holds every replicate's estimate
+(\code{x}, \code{x\_linear}), \code{lower}, \code{upper} and \code{median}, \code{to\_dataframe()} and
+\code{plot()} (histograms). The same \code{seed} gives the same replicates whatever the number of threads.
 
 \subsection{Fisher intervals}
 
 \code{p.fisher(theta, level=0.95)} gives Wald intervals from the Fisher information, the Gauss-Newton
 approximation $J^\mathsf{T} J$ of the Hessian, at \code{theta}:
 
+% TODO: regenerate this output together with the p.fit output in the Optimizers section.
 \begin{lstlisting}[language=Python]
 print(p.fisher(r.best))
 \end{lstlisting}
@@ -319,4 +463,4 @@ matrices; \code{to\_dataframe()} gives a table.
 Every part of a fit runs inside the compiled engine: simulations, sensitivities, the objective and the
 optimizers. Conditions, starts and population members are spread over all cores by one work-stealing thread
 pool. A problem needing more than 8\,GB of working memory for its sensitivities is refused when it is built,
-with the size it would need; such problems need adjoint sensitivities, which come later.
+with the size it would need. Such problems need adjoint sensitivities, which are not supported yet.

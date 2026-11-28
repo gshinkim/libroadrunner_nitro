@@ -70,13 +70,18 @@ concentration and \code{'[S1]'} names it explicitly.
 \subsection{Many time courses at once}
 
 \code{simulateBatch} runs one time course per parameter set, in parallel on every core, and leaves the model
-unchanged. It returns an array of shape (sets, points, selections):
+unchanged. Every run starts from the model's current state, so reset it first if it has been simulated. The
+values are given as equal-length lists, one per id, and taken together, not as a grid; the ids can be
+parameters, compartments or species, as in \code{r[id] = value}, and a pandas table works too. It returns an
+array of shape (sets, points, selections):
 
 \begin{lstlisting}[language=Python]
 out = r.simulateBatch({'k1': [0.25, 0.5, 1.0]}, 0, 20, 5, selections=['time', 'S2'])
 out.shape            # (3, 5, 2)
-out[:, -1, 1]        # S2 at time 20 for each k1: [ 6.48, 12.5, 24.55]
+out[:, -1, 1]        # S2 at time 20 for each k1: [ 6.02, 12.05, 24.09]
 \end{lstlisting}
+
+\code{threads} limits the cores used.
 
 \subsection{Integrators}
 
@@ -139,4 +144,11 @@ r.getReducedJacobian()
 r.getFullEigenValues()
 r.getScaledElasticityMatrix()
 r.getScaledConcentrationControlCoefficientMatrix()
+\end{lstlisting}
+
+As in libroadrunner, \code{getConservationMatrix} raises an error unless conserved moiety analysis is turned on:
+
+\begin{lstlisting}[language=Python]
+r.conservedMoietyAnalysis = True
+r.getConservationMatrix()       # empty here: this pathway has no conserved totals
 \end{lstlisting}

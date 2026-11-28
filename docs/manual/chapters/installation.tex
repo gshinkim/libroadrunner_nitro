@@ -62,5 +62,6 @@ This makes one file in \code{target/release/}: \code{libroadrunner\_nitro\_c\_ap
 \code{libroadrunner\_nitro\_c\_api.so} on Linux and \code{roadrunner\_nitro\_c\_api.dll} (with its import
 library \code{roadrunner\_nitro\_c\_api.dll.lib}) on Windows. The headers are in \code{capi/include/}.
 
-The library is tuned for the processor of the computer that built it. To use it on another computer, delete the
-\code{.cargo} folder first and build again; that makes a library that runs on any computer of the same type.
+The library is tuned for the processor of the computer that built it, because the
+file \code{.cargo/config.toml} in the repository asks for \code{target-cpu=native}. To make a library for other computers, remove that line (or the file) and build
+again; the result runs on any computer of the same type. The same applies to the Python package.
