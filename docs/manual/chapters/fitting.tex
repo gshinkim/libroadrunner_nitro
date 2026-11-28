@@ -380,12 +380,20 @@ $10^{-12}$).
 \section{Optimizers}
 \label{sec:optimizers}
 
-\code{p.fit()} minimizes the objective within the bounds. It has two ways to search.
+\code{p.fit()} minimizes the objective within the bounds. It has two ways to search: many local fits from
+spread-out starting points (multistart, the default), or a global search of the whole box whose best points are
+then refined by local fits. Both need finite bounds for every estimated parameter.
 
-\paragraph{Multistart (the default).} \code{n\_starts} starting points are spread over the box of the bounds by
-a Latin hypercube sample, and a local optimizer runs from each, in parallel. The local optimizer is chosen
-automatically: trust-region reflective least squares for least-squares problems, using the residuals and their
-exact Jacobian, and L-BFGS-B for other problems, using the objective and its exact gradient.
+\subsection{Multistart}
+
+\code{n\_starts} starting points (default 10) are spread over the box of the bounds by a Latin hypercube sample,
+and a local optimizer runs from each, in parallel. The local optimizer is chosen automatically:
+
+\begin{itemize}
+  \item trust-region reflective least squares for least-squares problems, using the residuals and their exact
+        Jacobian;
+  \item L-BFGS-B for other problems, using the objective and its exact gradient.
+\end{itemize}
 
 Here on the problem of the first fit in section~\ref{sec:timecourse}:
 
@@ -400,11 +408,16 @@ print(r)
   k2 = 0.18585472
 \end{lstlisting}
 
-That most starts reach the same best value is the usual sign that it is the global optimum.
+The first line says how many starts ended within $10^{-3}$ of the best objective (an absolute difference in
+the objective) and how many converged. When most starts reach the same best value, it is very likely the global
+optimum, although agreement is evidence, not proof. When only one or two starts reach it, the search was barely
+enough: run more starts or a global search.
 
-\paragraph{A global search, then local refinement.} With \code{global\_method}, a population-based method first
-searches the whole box using the objective only, and its \code{n\_starts} best distinct points are then refined
-by the local optimizer:
+\subsection{A global search, then local refinement}
+
+With \code{global\_method}, a population-based method first searches the whole box using the objective only.
+Its \code{n\_starts} best distinct points (at least 0.1\% of a parameter's range apart) are then refined by the
+local optimizer:
 
 \begin{center}
 \begin{tabularx}{\textwidth}{lY}
@@ -428,26 +441,65 @@ r = p.fit(global_method='shade', polish=False)     # the search's points, unrefi
 r.global_stage    # method, best, nfev, generations, message of the search
 \end{lstlisting}
 
-The search stops after \code{max\_evals} objective evaluations (default 1000 per parameter, at least 10\,000),
-when the values of its members agree closely, or when it stops improving. \code{population} changes the number
-of members. No method is best on every problem; model fitting rewards trying more than one.
+The search stops at the first of:
 
-\paragraph{Common options.} \code{seed} chooses every random number: the same seed gives the same result, to the
-last bit, whatever the number of threads. \code{threads} limits the cores used (default 0: all). \code{x0} adds a
-starting point of your own, on the parameters' scales. \code{callback(finished, total, best)} is called after each
-start (during a global search, after each generation, with the evaluations used and the budget); returning
-\code{True} cancels the fit, and starts already running stop after their current iteration and keep their best
-point so far. \code{ftol}, \code{xtol} and \code{gtol} (default $10^{-8}$) and \code{max\_nfev} (evaluations per
-start; default 100 per parameter) set the local optimizer's stopping rules.
+\begin{itemize}
+  \item \code{max\_evals} objective evaluations (default 1000 per parameter, at least 10\,000; the generation
+        that reaches the budget is completed);
+  \item the members agree: the standard deviation of their objective values falls below $10^{-3}$ of their
+        size;
+  \item 200 generations in a row without improvement of the best value.
+\end{itemize}
+
+\code{r.global\_stage['message']} says which. \code{population} changes the number of members. With
+\code{polish=False}, or when the search is cancelled, its points are returned unrefined, with \code{nfev},
+\code{njev} and \code{nit} 0.
+
+\subsection{Choosing a method}
+
+Start with multistart. Every method was run twice on each of 24 problems from the PEtab Benchmark Collection
+(\code{benchmarks/results/2026-11-28\_petab\_gate\_stage2\_optimizers.txt}). Multistart reached the best known
+objective in 23 of the 48 runs, the global methods in 14 (PSO and DE) and 18 (SHADE), though the global methods
+took less than two thirds of multistart's total time. No method was best everywhere: on seven problems only one of
+the global methods found the best value and multistart did not (SHADE on three, DE and PSO on two each). So when the starts of a
+multistart fit do not agree, try a global method, and on a hard problem try more than one.
+
+\subsection{Options}
+
+\begin{itemize}
+  \item \code{seed} chooses every random number: the same seed gives the same result, to the last bit, whatever
+        the number of threads.
+  \item \code{threads} limits the cores used (default 0: all).
+  \item \code{x0}, a starting point of your own on the parameters' scales. In a multistart fit it replaces the
+        first point of the sample, so the number of starts stays \code{n\_starts}; in a global search it is
+        one of the first members.
+  \item \code{callback(finished, total, best)} is called after each start, and during a global search after
+        each generation with the evaluations used and the budget. Returning \code{True} cancels the fit; starts
+        already running stop after their current iteration and keep their best point so far.
+  \item \code{ftol}, \code{xtol} and \code{gtol} (default $10^{-8}$) and \code{max\_nfev} (evaluations per
+        start; default 100 per parameter) set the local optimizer's stopping rules.
+\end{itemize}
 
 \subsection{Results}
 
-\code{fit} returns a \code{FitResult} with every start, best first: \code{best} (the parameters on their scales),
-\code{best\_value}, \code{best\_linear} (a dictionary of linear values); for every start its starting point
-\code{start}, end point \code{x} and objective \code{value}, with \code{converged}, \code{status},
-\code{message} and the counts \code{nfev}, \code{njev} and \code{nit}; and \code{n\_at\_best()}, the number of
-starts that reached the best value (within $10^{-3}$). \code{r.to\_dataframe()} gives a pandas table with one row per start, and
-\code{r.waterfall()} the sorted values for a waterfall plot.
+\code{fit} returns a \code{FitResult} with every start, best first:
+
+\begin{itemize}
+  \item \code{best} (the best parameters on their scales), \code{best\_value} (its objective) and
+        \code{best\_linear} (a dictionary of linear values).
+  \item For every start: its starting point \code{x0}, end point \code{x} (both on the parameters' scales) and
+        objective \code{value}, which is \code{inf} for a start that failed; \code{start}, its index in the
+        original sample of starting points.
+  \item \code{converged}, true when the local optimizer stopped on one of its tolerances rather than on its
+        evaluation limit or a failure; \code{status} and \code{message} give the reason; \code{nfev},
+        \code{njev} and \code{nit} count evaluations of the residuals or objective, of the Jacobian or
+        gradient, and iterations.
+  \item \code{n\_at\_best(tol=1e-3)}, the number of starts that ended within \code{tol} of the best value.
+  \item \code{global\_stage}, with a global method: the method, its best value, evaluations, generations and
+        why it stopped.
+  \item \code{to\_dataframe()}, one row per start, and \code{waterfall()}, the values in order, for a
+        waterfall plot: a flat step at the start of the plot means many starts found the same best value.
+\end{itemize}
 
 \section{Confidence intervals}
 \label{sec:intervals}
