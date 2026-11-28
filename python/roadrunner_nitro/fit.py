@@ -953,3 +953,211 @@ class ModelFit:
                 lines.append(f'  measurement error estimated from the scatter of the data: {self.sigma:.4g}')
         lines.append(f'  AIC {self.aic:.6g}, AICc {self.aicc:.6g}, BIC {self.bic:.6g}')
         return '\n'.join(lines)
+
+
+# ---------------------------------------------------------------- the same fit, one step at a time
+
+_PRIOR_TYPES = ('uniform', 'normal', 'laplace', 'logNormal', 'logLaplace', 'parameterScaleUniform',
+                'parameterScaleNormal', 'parameterScaleLaplace')
+
+
+class ModelFitter:
+    """fit_model one step at a time, for teaching and for anyone who prefers one call per piece:
+
+        f = fit.ModelFitter()
+        f.add_model(model)                          # Antimony text, SBML, a model file or a RoadRunner
+        f.add_parameter('k1', 0.001, 1000)          # name, lower, upper (and optionally a starting value)
+        f.add_parameter('k2', 0.001, 1000)
+        f.add_measurements('S1', times, values)     # what was measured: x values and measured values
+        result = f.fit()                            # the same ModelFit as fit_model returns
+        print(result)
+
+    Or the measurements of a whole table at once: f.load_data('experiment.csv'), the first column x and each
+    other column a measured quantity named in its header. Optional steps: set_error (the measurement error,
+    else estimated), add_prior, and set_variable (measurements against a model symbol instead of time). Each
+    step checks its input at once, so a mistake is reported where it is made.
+    """
+
+    def __init__(self):
+        self._sbml = None
+        self._ids = None
+        self._rr = None
+        self._params = {}       # id -> None or (lower, upper) or (lower, upper, start)
+        self._meas = []         # (quantity, x values, y values)
+        self._sigma = None      # None, a number, or {quantity: number}
+        self._priors = {}
+        self._x = 'time'
+
+    # -------- the pieces
+
+    def add_model(self, model):
+        """The model: Antimony text, SBML text, the name of a model file, or a RoadRunner instance."""
+        from .roadrunner import RoadRunner
+        sbml = _model_sbml(model)
+        rr = RoadRunner(sbml)
+        m = rr.model
+        self._ids = set(m.getGlobalParameterIds()) | set(m.getFloatingSpeciesIds()) | \
+            set(m.getBoundarySpeciesIds()) | set(m.getCompartmentIds())
+        self._sbml, self._rr = sbml, rr
+        return self
+
+    def _need_model(self, what):
+        if self._sbml is None:
+            raise ValueError(f'{what}: add the model first (add_model)')
+
+    def add_parameter(self, name, lower=None, upper=None, start=None):
+        """A parameter to estimate, between lower and upper. Without a range, it is searched from 1/1000 to 1000
+        times its value in the model (on a log scale). start: where the search begins (default: the model's
+        value, if it lies in the range)."""
+        self._need_model('add_parameter')
+        name = str(name)
+        if name not in self._ids:
+            raise ValueError(f'add_parameter: {name!r} is not a parameter, species or compartment of the model')
+        if (lower is None) != (upper is None):
+            raise ValueError(f'add_parameter: give both lower and upper for {name!r}, or neither')
+        if lower is None:
+            if start is not None:
+                raise ValueError(f'add_parameter: a starting value for {name!r} needs a range too')
+            self._params[name] = None
+        else:
+            lower, upper = float(lower), float(upper)
+            if not lower < upper:
+                raise ValueError(f'add_parameter: {name!r} needs lower < upper (got {lower} and {upper})')
+            self._params[name] = (lower, upper) if start is None else (lower, upper, float(start))
+        return self
+
+    def add_measurements(self, name, x, y):
+        """Measurements of one quantity: x (the times, or the values of the set_variable symbol) and y (the
+        measured values), two lists of the same length. name: what was measured, a model symbol: a species
+        (S1, or [S1] for its concentration), a parameter or an assignment-rule variable. A missing value can be
+        left out or given as NaN in y."""
+        self._need_model('add_measurements')
+        name = str(name)
+        try:
+            self._rr[_symbol(name)]
+        except Exception:
+            raise ValueError(f'add_measurements: {name!r} is not a species, parameter or rule variable of the model') from None
+        xs = np.asarray(x, dtype=float).ravel()
+        ys = np.asarray(y, dtype=float).ravel()
+        if len(xs) != len(ys):
+            raise ValueError(f'add_measurements: {name!r} has {len(xs)} x values and {len(ys)} y values')
+        if len(xs) == 0:
+            raise ValueError(f'add_measurements: no values for {name!r}')
+        if np.any(np.isnan(xs)):
+            raise ValueError(f'add_measurements: an x value of {name!r} is missing (NaN)')
+        self._meas.append((name, xs, ys))
+        return self
+
+    def load_data(self, data, names=None):
+        """Measurements from a table: the first column is x (time, or the set_variable symbol), each other column
+        a measured quantity named in its header (as for add_measurements). data: the name of a CSV file, a
+        pandas table, a simulate() result, or a numpy array (then give the column names, names=[...]). Empty
+        cells are missing values."""
+        self._need_model('load_data')
+        if isinstance(data, (str, os.PathLike)):
+            import csv
+            with open(data, newline='', encoding='utf-8-sig') as fh:
+                rows = [r for r in csv.reader(fh) if r and any(c.strip() for c in r)]
+            if len(rows) < 2:
+                raise ValueError(f'load_data: {os.fspath(data)!r} needs a header line and at least one row')
+            head = [c.strip() for c in rows[0]]
+
+            def num(c):
+                c = c.strip()
+                return float(c) if c and c.lower() != 'nan' else np.nan
+            cols = [[num(r[k]) if k < len(r) else np.nan for r in rows[1:]] for k in range(len(head))]
+        elif names is not None:
+            a = np.asarray(data, dtype=float)
+            if a.ndim != 2 or a.shape[1] != len(names):
+                raise ValueError(f'load_data: names has {len(names)} entries for a table of shape {a.shape}')
+            head, cols = [str(n) for n in names], [a[:, k] for k in range(a.shape[1])]
+        elif hasattr(data, 'colnames') and np.ndim(data) == 2:              # simulate() result
+            a = np.asarray(data, dtype=float)
+            head, cols = list(data.colnames), [a[:, k] for k in range(a.shape[1])]
+        elif hasattr(data, 'columns') and hasattr(data, 'to_numpy'):          # pandas
+            head, cols = [str(c) for c in data.columns], [data[c].to_numpy(dtype=float) for c in data.columns]
+        elif getattr(getattr(data, 'dtype', None), 'names', None):            # numpy structured array
+            head, cols = list(data.dtype.names), [np.asarray(data[n], dtype=float) for n in data.dtype.names]
+        else:
+            raise TypeError('load_data: a CSV file name, a pandas table, a simulate() result, or an array with names=[...]')
+        if len(head) < 2:
+            raise ValueError('load_data: the table needs an x column and at least one measured column')
+        xs = np.asarray(cols[0], dtype=float)
+        for name, ys in zip(head[1:], cols[1:]):
+            ys = np.asarray(ys, dtype=float)
+            keep = ~np.isnan(ys)
+            self.add_measurements(name, xs[keep], ys[keep])
+        return self
+
+    def set_error(self, sd, name=None):
+        """The measurement error (standard deviation): for every measured quantity, or for one (name). Without it,
+        one error is estimated from the data. Errors per quantity must be given for every quantity."""
+        sd = float(sd)
+        if not sd > 0:
+            raise ValueError('set_error: the error must be > 0')
+        if name is None:
+            self._sigma = sd
+        else:
+            if not isinstance(self._sigma, dict):
+                self._sigma = {}
+            self._sigma[str(name)] = sd
+        return self
+
+    def add_prior(self, name, kind, a, b):
+        """A prior on a parameter added with add_parameter: its type and two numbers, e.g. ('k1', 'normal', 0.5,
+        0.05) for a mean of 0.5 and a standard deviation of 0.05. The types are those of
+        Problem.add_parameter's prior."""
+        name = str(name)
+        if name not in self._params:
+            raise ValueError(f'add_prior: add {name!r} with add_parameter first')
+        if kind not in _PRIOR_TYPES:
+            raise ValueError(f'add_prior: unknown type {kind!r} ({", ".join(_PRIOR_TYPES)})')
+        self._priors[name] = (str(kind), float(a), float(b))
+        return self
+
+    def set_variable(self, name):
+        """Measurements against a model symbol (a parameter, species or compartment that is not estimated) rather
+        than time: each x value is an experiment with that symbol set to it (fit_model's x=)."""
+        self._need_model('set_variable')
+        name = str(name)
+        if name != 'time' and _symbol(name) not in self._ids:
+            raise ValueError(f'set_variable: {name!r} is not a parameter, species or compartment of the model')
+        self._x = name
+        return self
+
+    # -------- the fit
+
+    def fit(self, n_starts=10, seed=0, global_method=None, level=0.95):
+        """Fit the parameters to the measurements: the same as fit_model, returning the same ModelFit."""
+        self._need_model('fit')
+        if not self._params:
+            raise ValueError('fit: no parameter to estimate (add_parameter)')
+        if not self._meas:
+            raise ValueError('fit: no measurements (add_measurements or load_data)')
+        names = []
+        for q, _, _ in self._meas:
+            if q not in names:
+                names.append(q)
+        if isinstance(self._sigma, dict):
+            missing = [q for q in names if q not in self._sigma]
+            if missing:
+                raise ValueError(f'fit: set_error was given per quantity but not for {missing}')
+        xname = self._x
+        if xname in names:
+            raise ValueError(f'fit: {xname!r} is the variable, so it cannot also be a measured quantity')
+        # one row per measurement: its x, its value in its column, NaN in the others
+        xs, table = [], {q: [] for q in names}
+        for q, x, y in self._meas:
+            for xv, yv in zip(x, y):
+                xs.append(xv)
+                for c in names:
+                    table[c].append(yv if c == q else np.nan)
+        data = {xname: np.array(xs)}
+        data.update({c: np.array(v) for c, v in table.items()})
+        return fit_model(self._sbml, data, dict(self._params), sigma=self._sigma, n_starts=n_starts, seed=seed,
+                         level=level, global_method=global_method, priors=dict(self._priors) or None, x=self._x)
+
+    def __repr__(self):
+        n = sum(len(x) for _, x, _ in self._meas)
+        return (f'<fit.ModelFitter: {"a model" if self._sbml else "no model"}, {len(self._params)} parameters, '
+                f'{n} measurements, variable {self._x!r}>')

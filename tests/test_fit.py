@@ -551,3 +551,86 @@ def test_add_parameter_picks_the_scale():
     p.add_observable('o', 'S1', '1')
     p.add_measurements('c', 'o', T10, Y10)
     assert p.scales == ['log10', 'lin']
+
+
+THREE = 'J1: $X0 -> S1; k1*X0; J2: S1 -> S2; k2*S1; J3: S2 -> ; k3*S2; X0 = 10; S1 = 0; S2 = 0; k1 = 1; k2 = 1; k3 = 1'
+
+
+def test_model_fitter_matches_fit_model():
+    f = fit.ModelFitter()
+    f.add_model(SIMPLE)
+    f.add_parameter('k1', 0.001, 1000)
+    f.add_parameter('k2', 0.001, 1000)
+    f.add_measurements('S1', T10, Y10)
+    r = f.fit()
+    g = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, {'k1': (0.001, 1000), 'k2': (0.001, 1000)})
+    assert r.values == g.values and r.intervals == g.intervals and r.aic == g.aic
+    assert 'ModelFitter' in repr(f)
+
+
+def test_model_fitter_tables(tmp_path):
+    # the same data three ways: add_measurements, a CSV file (with an empty cell), pandas, simulate(), array + names
+    t = np.array([0, 3, 6, 9, 12])
+    s1 = np.array([0.0, 9.8, 14.1, 15.6, 16.0])
+    s2 = np.array([0.0, 3.9, 12.9, np.nan, 27.9])
+
+    def fitter():
+        f = fit.ModelFitter().add_model(THREE)
+        for k in ('k1', 'k2', 'k3'):
+            f.add_parameter(k, 0.001, 10)
+        return f
+    ref = fitter().add_measurements('S1', t, s1).add_measurements('S2', t[~np.isnan(s2)], s2[~np.isnan(s2)]).fit(seed=1)
+    csv = tmp_path / 'experiment.csv'
+    csv.write_text('time,S1,S2\n' + '\n'.join(f'{a},{b},{"" if np.isnan(c) else c}' for a, b, c in zip(t, s1, s2)) + '\n')
+    assert fitter().load_data(str(csv)).fit(seed=1).values == ref.values
+    a = np.column_stack([t, s1, s2])
+    assert fitter().load_data(a, names=['time', 'S1', 'S2']).fit(seed=1).values == ref.values
+    pd = pytest.importorskip('pandas')
+    assert fitter().load_data(pd.DataFrame({'time': t, 'S1': s1, 'S2': s2})).fit(seed=1).values == ref.values
+    # a simulate() result, and quantities measured at different times
+    r0 = rn.RoadRunner(rn.antimony_to_sbml(THREE.replace('k1 = 1', 'k1 = 0.5').replace('k2 = 1', 'k2 = 0.3')
+                                           .replace('k3 = 1', 'k3 = 0.1')))
+    sim = r0.simulate(0, 30, 11, ['time', '[S1]', '[S2]'])
+    v = fitter().load_data(sim).set_error(0.1).fit(seed=1).values
+    assert v == pytest.approx({'k1': 0.5, 'k2': 0.3, 'k3': 0.1}, rel=1e-4)
+    f = fitter().add_measurements('S1', sim[::2, 0], sim[::2, 1]).add_measurements('S2', sim[1::2, 0], sim[1::2, 2])
+    assert f.set_error(0.1).fit(seed=1).values == pytest.approx({'k1': 0.5, 'k2': 0.3, 'k3': 0.1}, rel=1e-4)
+
+
+def test_model_fitter_variable_error_prior():
+    s = [0.1, 0.2, 0.5, 1, 2, 5, 10]
+    v = [2.0 * x / (0.5 + x) for x in s]
+    f = fit.ModelFitter().add_model('v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1')
+    f.add_parameter('Vmax', 0.01, 100).add_parameter('Km', 0.01, 100)
+    f.set_variable('S').add_measurements('v', s, v)
+    r = f.fit()
+    assert r.values == pytest.approx({'Vmax': 2.0, 'Km': 0.5}, rel=1e-6) and r.x == 'S'
+    f.set_error(0.05).add_prior('Km', 'normal', 0.5, 0.1)
+    r = f.fit()
+    assert r.sigma == 0.05 and r.values['Km'] == pytest.approx(0.5, rel=1e-6)
+
+
+def test_model_fitter_errors(tmp_path):
+    f = fit.ModelFitter()
+    with pytest.raises(ValueError, match='add the model first'):
+        f.add_parameter('k1', 0, 1)
+    f.add_model(SIMPLE)
+    with pytest.raises(ValueError, match="'k_1' is not a parameter"):
+        f.add_parameter('k_1', 0, 1)
+    with pytest.raises(ValueError, match='both lower and upper'):
+        f.add_parameter('k1', 0.1)
+    with pytest.raises(ValueError, match="'S_1' is not a species"):
+        f.add_measurements('S_1', [0, 1], [0, 1])
+    with pytest.raises(ValueError, match='2 x values and 3 y values'):
+        f.add_measurements('S1', [0, 1], [0, 1, 2])
+    with pytest.raises(ValueError, match='add_parameter first'):
+        f.add_prior('k1', 'normal', 0.5, 0.1)
+    f.add_parameter('k1', 0.001, 1000)
+    with pytest.raises(ValueError, match='unknown type'):
+        f.add_prior('k1', 'gauss', 0.5, 0.1)
+    with pytest.raises(ValueError, match='no measurements'):
+        f.fit()
+    bad = tmp_path / 'bad.csv'
+    bad.write_text('time,S1,Sx\n0,0,0\n1,1,1\n')
+    with pytest.raises(ValueError, match="'Sx' is not a species"):
+        f.load_data(str(bad))
