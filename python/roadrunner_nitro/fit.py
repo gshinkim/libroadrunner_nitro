@@ -1,5 +1,5 @@
-"""Parameter estimation (stage 1): fit SBML models to data, with exact gradients, multistart least squares and
-Fisher-information intervals. The work happens in Rust (roadrunner_nitro.core.FitProblem), the same core the C
+"""Parameter estimation: fit SBML models to data, with exact gradients, local and global optimizers, and
+confidence intervals (profile likelihood, bootstrap, Fisher information). The work happens in Rust (roadrunner_nitro.core.FitProblem), the same core the C
 API (rrc_fit.h) exposes; this module adds a Python-friendly surface.
 
     from roadrunner_nitro import fit
@@ -22,9 +22,10 @@ Parameter vectors ("theta") hold the free parameters in `free_ids` order, each o
 log10). Objective values are negative log-likelihoods (PEtab's convention, constants included). A failed
 simulation raises RuntimeError; bad input raises ValueError.
 
-Stage 1 covers normal and Laplace noise, lin/log/log10 observable transformations and parameter scales, and
-condition overrides of parameters, initial values and compartment sizes (fixed values; sizes are not estimated). Placeholders, pre-equilibration, priors and events are
-refused with an error until their stages.
+Covered: normal and Laplace noise, lin/log/log10 observable transformations and parameter scales, condition
+overrides of parameters, initial values and compartment sizes (fixed values; sizes are not estimated),
+placeholders, pre-equilibration, steady-state measurements and priors. Models with events, delays or algebraic
+rules are refused with an error.
 """
 from dataclasses import dataclass, field
 import os
@@ -97,6 +98,10 @@ class Problem:
         species or compartment overrides the model's value; other ids can appear in observable and noise
         formulas and in conditions.
 
+        nominal: the parameter's value when it is fixed, and the problem's nominal point (p.nominal) when it is
+        estimated. Left out, a model parameter, species or compartment takes its value in the model; an id that is
+        not in the model then has none, which a fixed parameter must have.
+
         scale: 'lin', 'log' or 'log10', the scale the optimizer searches on. None picks log10 for a positive range
         spanning a factor of 100 or more (rate constants, usually), so the search covers every order of magnitude
         evenly; lin otherwise.
@@ -158,7 +163,9 @@ class Problem:
     @property
     def least_squares(self):
         """True when the objective is a sum of squares plus a constant (normal noise, noise independent of the
-        state and of the free parameters): fit() and fisher() need this in stage 1."""
+        state and of the free parameters, and only normal or uniform priors). fit() then uses trust-region least
+        squares on the residuals; residuals(), residual_jacobian() and fisher() need it. Other problems are fitted
+        by L-BFGS-B and get intervals from profile() or bootstrap()."""
         return self._p.least_squares
 
     @property

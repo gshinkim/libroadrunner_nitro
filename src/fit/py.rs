@@ -134,8 +134,13 @@ impl PyFitProblem {
     #[getter] fn nominal_values<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> { let b = self.get()?.nominal(); arr(py, b.clone(), &[b.len()]) }
     #[getter] fn least_squares(&mut self) -> PyResult<bool> { Ok(self.get()?.least_squares) }
     /// The parameter table: [(id, scale, lower, upper, nominal, estimate)], bounds and nominal linear.
-    #[getter] fn parameters(&self) -> Vec<(String, String, f64, f64, f64, bool)> {
-        self.def.params.iter().map(|p| (p.id.clone(), p.scale.name().into(), p.lb, p.ub, p.nominal, p.estimate)).collect()
+    /// (Nominal values as the compiled problem has them: model symbols without one take the model's value.)
+    #[getter] fn parameters(&mut self) -> Vec<(String, String, f64, f64, f64, bool)> {
+        let row = |p: &ParamDef| (p.id.clone(), p.scale.name().into(), p.lb, p.ub, p.nominal, p.estimate);
+        match self.get() {
+            Ok(p) => p.params.iter().map(row).collect(),
+            Err(_) => self.def.params.iter().map(row).collect(),
+        }
     }
     /// The measurements: [(condition, observable, time, value)].
     #[getter] fn measurements(&self) -> Vec<(String, String, f64, f64)> {

@@ -84,7 +84,7 @@ pub fn load(yaml: &Path) -> Result<ProblemDef, String> {
     let dir = yaml.parent().unwrap_or(Path::new("."));
     let ver = y.get("format_version").and_then(|v| v.first()).cloned().unwrap_or_default();
     if !(ver == "1" || ver.starts_with("1.")) {
-        return Err(format!("PEtab YAML: format_version '{ver}' (stage 1 reads version 1; PEtab v2 comes in stage 4)"));
+        return Err(format!("PEtab YAML: format_version '{ver}': only PEtab version 1 is supported (version 2 is not yet)"));
     }
     let one = |k: &str| -> Result<PathBuf, String> {
         let v = y.get(k).filter(|v| !v.is_empty()).ok_or(format!("PEtab YAML: missing '{k}'"))?;

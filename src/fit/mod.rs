@@ -363,6 +363,34 @@ mod tests {
     }
 
     #[test]
+    fn nominal_defaults_to_the_model() {
+        // estimated rows without a nominal value: model symbols take the model's value (a species with only
+        // substance units its amount); an extra parameter has none, and evaluating there names it
+        let ant = "model nd
+            compartment C = 2
+            species S in C, $T in C
+            substanceOnly species Q in C
+            J1: S -> Q; k*S
+            S = 3; T = 1; Q = 0.5; k = 0.4
+        end";
+        let nan = f64::NAN;
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("k", Scale::Log10, 0.01, 10.0, nan, true), par("S", Scale::Lin, 0.1, 10.0, nan, true),
+                         par("Q", Scale::Lin, 0.1, 10.0, nan, true), par("extra", Scale::Lin, 0.1, 10.0, nan, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("y", "extra * S", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+        };
+        let p = Problem::new(def).unwrap();
+        let nominal: Vec<f64> = p.params.iter().map(|q| q.nominal).collect();
+        assert_eq!(&nominal[..3], &[0.4, 3.0, 0.5]);
+        assert!(nominal[3].is_nan());
+        let err = p.evaluate(&p.nominal(), false, false).err().unwrap();
+        assert!(err.contains("parameter 'extra'") && err.contains("nominal value"), "{err}");
+    }
+
+    #[test]
     fn prior_densities() {
         use std::f64::consts::PI;
         let ln2pi = (2.0 * PI).ln();

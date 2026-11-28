@@ -286,6 +286,19 @@ T10 = np.array([0, 2, 4, 6, 8, 10, 15, 20, 25, 30.])
 Y10 = np.array([0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6])
 
 
+def test_nominal_defaults_to_the_model():
+    p = fit.Problem.from_antimony(MODEL)
+    p.add_parameter('k1', 'log10', 1e-3, 1e3)
+    p.add_parameter('k2', 'log10', 1e-3, 1e3)
+    p.add_condition('full')
+    p.add_observable('S1_obs', 'S1', '0.1')
+    p.add_measurements('full', 'S1_obs', TIMES, s1(TIMES, 10.0))
+    np.testing.assert_allclose(p.nominal, np.log10([0.5, 0.2]))
+    assert np.isfinite(p.objective(p.nominal))
+    pytest.importorskip('pandas')
+    assert list(p.parameter_table()['nominalValue']) == [0.5, 0.2]
+
+
 def test_priors():
     th = TRUTH.copy()
     p0 = problem(noise=0.05)

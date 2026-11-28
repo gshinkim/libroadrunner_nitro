@@ -338,10 +338,19 @@ fn placeholder(name: &str, id: &str) -> Option<(bool, usize)> {
 }
 
 impl Problem {
-    pub fn new(def: ProblemDef) -> Result<Problem, String> {
+    pub fn new(mut def: ProblemDef) -> Result<Problem, String> {
         let (model, info) = crate::sbml::from_sbml(&def.sbml).map_err(|e| format!("model: {e}"))?;
         let m = &model;
-        if m.has_events() { return Err("model: events are not supported yet (stage 4)".into()); }
+        if m.has_events() { return Err("model: events are not supported yet".into()); }
+        // a parameter-table row without a nominal value that names a model symbol takes the model's value (its SBML
+        // value: the amount of a species with only substance units)
+        for p in def.params.iter_mut().filter(|p| p.nominal.is_nan()) {
+            match m.resolve(std::slice::from_ref(&p.id)).ok().map(|k| k[0]) {
+                Some(Key::Par(k)) => p.nominal = m.pvals[k],
+                Some(Key::Spec(i)) => p.nominal = m.init[i] * if info.hosu.contains(&p.id) { m.vol[i] } else { 1.0 },
+                None => {}
+            }
+        }
         if m.has_delays() { return Err("model: delay() is not supported".into()); }
         if m.has_algebraic() { return Err("model: algebraic rules are not supported".into()); }
         let (nx, np) = (m.nx, m.pnames.len());
@@ -354,7 +363,9 @@ impl Problem {
                 if !(p.lb <= p.ub) { return Err(format!("parameter table: '{}' has lowerBound > upperBound", p.id)); }
                 if p.scale != Scale::Lin && !(p.lb > 0.0) { return Err(format!("parameter table: '{}' on {} scale needs lowerBound > 0", p.id, p.scale.name())); }
             }
-            if !p.estimate && !p.nominal.is_finite() { return Err(format!("parameter table: fixed parameter '{}' has no nominal value", p.id)); }
+            if !p.estimate && !p.nominal.is_finite() {
+                return Err(format!("parameter table: fixed parameter '{}' has no nominal value (it is not in the model, so it needs one)", p.id));
+            }
         }
         let free: Vec<usize> = (0..def.params.len()).filter(|&j| def.params[j].estimate).collect();
         let is_model = |id: &str| m.outputs.iter().any(|o| o.0 == id);
@@ -725,7 +736,7 @@ impl Problem {
             let total: f64 = conds.iter().map(|c| per(c.pre.is_some())).sum();
             if total > SCRATCH_LIMIT {
                 return Err(format!("too large for forward sensitivities: about {:.0} GB of working memory ({} simulations, {nx} states, \
-                                    {} free parameters); problems this size need adjoint sensitivities (later)",
+                                    {} free parameters); problems this size need adjoint sensitivities, which are not available yet",
                                    total / 1e9, conds.len(), free.len()));
             }
         }
@@ -935,6 +946,10 @@ impl Problem {
     /// Every condition at theta (in parallel), into s.
     fn run(&self, theta: &[f64], grad: bool, s: &mut Scratch) -> Result<(), String> {
         if theta.len() != self.free.len() { return Err(format!("expected {} parameter values, got {}", self.free.len(), theta.len())); }
+        if let Some(f) = theta.iter().position(|v| !v.is_finite()) {
+            let id = &self.params[self.free[f]].id;
+            return Err(format!("parameter '{id}' is {} (an estimated parameter that is not in the model needs a nominal value)", theta[f]));
+        }
         let Scratch { pv, dpv, conds } = s;
         for (j, p) in self.params.iter().enumerate() { pv[j] = p.nominal; dpv[j] = 0.0; }
         for (f, &j) in self.free.iter().enumerate() {

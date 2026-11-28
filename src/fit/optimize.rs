@@ -250,7 +250,10 @@ pub struct Fisher {
 /// Wald intervals at confidence `level` (e.g. 0.95). A parameter with a sizeable component along a direction
 /// of near-zero curvature (eigenvalue below 1e-10 of the largest) is reported as not identifiable.
 pub fn fisher(p: &Problem, theta: &[f64], level: f64) -> Result<Fisher, String> {
-    if !p.least_squares { return Err("Fisher intervals need a least-squares problem in stage 1".into()); }
+    if !p.least_squares {
+        return Err("Fisher intervals need a least-squares problem (normal noise that depends on no estimated parameter and \
+                    no state, and only normal or uniform priors): use the profile or the bootstrap instead".into());
+    }
     if !(level > 0.0 && level < 1.0) { return Err("level must be in (0, 1)".into()); }
     let e = p.evaluate(theta, false, true)?;
     let n = theta.len();
