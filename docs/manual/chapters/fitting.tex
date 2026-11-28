@@ -362,6 +362,48 @@ work with conservation laws: a conserved total keeps the value it has where the 
 the steady state depends on the initial state as it should, and the gradient accounts for it. A steady-state
 measurement needs a model whose rates do not depend on time.
 
+\subsection{Priors}
+\label{sec:priors}
+
+A prior says what is known about a parameter before the data: a literature value with its uncertainty, or a
+plausible range. It is given with the parameter:
+
+\begin{lstlisting}[language=Python]
+# k1 is about 0.5, give or take 0.1
+p.add_parameter('k1', lower=1e-3, upper=1e3, nominal=1, prior=('normal', 0.5, 0.1))
+# ln k2 is normal with mean 0 and standard deviation 1
+p.add_parameter('k2', lower=1e-3, upper=1e3, nominal=1, prior=('logNormal', 0, 1))
+\end{lstlisting}
+
+The prior's negative log density is added to the objective, which becomes the negative log posterior (up to a
+constant): parameter values the prior finds unlikely cost more. The types are PEtab's:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Type & Distribution and its two parameters \\
+\midrule
+\code{'normal'} & normal on the parameter's linear value: mean, standard deviation \\
+\code{'laplace'} & Laplace on the linear value: location, scale \\
+\code{'uniform'} & uniform on the linear value: lower, upper \\
+\code{'logNormal'} & normal on the natural log of the value: mean, standard deviation (of the log) \\
+\code{'logLaplace'} & Laplace on the natural log of the value: location, scale \\
+\code{'parameterScaleNormal'} & normal on the value on the parameter's scale (\code{log10} of it for a log10
+  parameter): mean, standard deviation \\
+\code{'parameterScaleLaplace'} & Laplace on the value on the parameter's scale: location, scale \\
+\code{'parameterScaleUniform'} & uniform on the value on the parameter's scale: lower, upper \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Normal priors are added as extra residuals, $(v - \text{mean})/\text{sd}$, so a least-squares problem with
+normal or uniform priors stays a least-squares problem, fitted by trust-region least squares, and its Fisher
+intervals include what the priors say. Laplace and log priors make the problem one for L-BFGS-B. A uniform prior
+narrower than the bounds makes the points outside it impossible to evaluate; usually it is simpler to set the
+bounds. Profiles and the bootstrap use the whole objective, priors included; parametric bootstrap replicates
+resample the data, not the priors. \code{objective} reports the total; with PEtab problems the prior part is
+what separates it from likelihoods computed without priors, such as AMICI's reference values.
+
 \subsection{PEtab problems}
 
 PEtab is a standard file format for fitting problems (\url{https://petab.readthedocs.io}). A PEtab version 1
@@ -374,9 +416,10 @@ p = fit.Problem.from_petab('problem.yaml')
 Supported: the parameter, condition, observable and measurement tables; parameter scales and observable
 transformations; normal and Laplace noise; observable and noise parameter placeholders
 (\code{observableParameters}, \code{noiseParameters}); pre-equilibration; steady-state measurements; condition
-values for parameters, initial values and compartment sizes.
+values for parameters, initial values and compartment sizes; priors (\code{objectivePriorType},
+\code{objectivePriorParameters}, section~\ref{sec:priors}).
 
-Not supported yet: PEtab version 2, more than one file per table, priors, and models with events, delays or
+Not supported yet: PEtab version 2, more than one file per table, and models with events, delays or
 algebraic rules. Estimated parameters need both bounds. What is not supported is refused with an error naming
 the table, row and column, never silently ignored.
 
@@ -388,9 +431,10 @@ contributes
 \[
   \tfrac12 \log\left(2\pi\sigma^2\right) + \tfrac12\left(\frac{h(y) - h(m)}{\sigma}\right)^2
 \]
-and Laplace noise $\log(2\sigma) + |h(y) - h(m)|/\sigma$. When the noise is normal and depends on no estimated
-parameter and no state, the problem is a least-squares problem (\code{p.least\_squares}), and the residuals
-$(h(y)-h(m))/\sigma$ and their Jacobian are available too.
+and Laplace noise $\log(2\sigma) + |h(y) - h(m)|/\sigma$. Priors add their negative log densities
+(section~\ref{sec:priors}). When the noise is normal and depends on no estimated parameter and no state, and the
+priors are normal or uniform, the problem is a least-squares problem (\code{p.least\_squares}), and the residuals
+$(h(y)-h(m))/\sigma$, followed by one per normal prior, and their Jacobian are available too.
 
 Gradients are exact: the sensitivities of the model to every estimated parameter are integrated with the model,
 sharing its steps, rather than approximated by finite differences. They include the effect of parameters on
