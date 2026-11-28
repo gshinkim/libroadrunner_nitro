@@ -65,6 +65,8 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
 The complete program is \code{examples/python/fit\_simple.py}.
 
 \paragraph{The model} can be Antimony text, SBML text, the name of a model file, or a \code{RoadRunner} object.
+Models with events, delays or algebraic rules cannot be fitted yet; they are refused with an error
+(section~\ref{sec:problem}).
 
 \subsection{The data}
 \label{sec:data}
@@ -267,13 +269,16 @@ Measurements & the data: condition, observable, time, value \\
 \end{tabularx}
 \end{center}
 
+The model can use most of SBML, but not yet events, delays or algebraic rules: a model with any of them is
+refused when the problem is built. This applies to every fit, including \code{fit\_timecourse}.
+
 \subsection{Building a problem}
 
 \begin{lstlisting}[language=Python]
-p = fit.Problem(sbml)            # or fit.Problem.from_antimony(text), .from_roadrunner(r)
+p = fit.Problem(sbml)            # SBML text or file; or fit.Problem.from_antimony(text), .from_roadrunner(r)
 
-p.add_parameter('k1', lower=1e-3, upper=1e3)   # estimated, within the bounds
-p.add_parameter('k2', lower=1e-3, upper=1e3)
+p.add_parameter('k1', lower=1e-3, upper=1e3, nominal=1)   # estimated, within the bounds
+p.add_parameter('k2', lower=1e-3, upper=1e3, nominal=1)
 
 p.add_condition('normal')                      # the model as it is
 p.add_condition('half', {'X0': 5})             # an experiment with X0 = 5
@@ -290,8 +295,13 @@ print(p)
 \paragraph{Parameters.} \code{add\_parameter(id, scale, lower, upper, nominal, estimate)}. The
 \code{scale} is the one the optimizer works on: \code{'lin'}, \code{'log'} or \code{'log10'}. Left out, a
 positive range spanning a factor of 100 or more is searched on a log10 scale, otherwise linearly; rate constants
-are almost always best searched on a log scale. A parameter with \code{estimate=False} is fixed at its
-\code{nominal} value. Bounds and nominal values are always given on the linear scale. An id that is a model
+are almost always best searched on a log scale. A log scale needs a lower bound above zero. A parameter with
+\code{estimate=False} is fixed at its \code{nominal} value. Bounds and nominal values are always given on the
+linear scale.
+
+Give every estimated parameter a \code{nominal} value. It is not taken from the model: left out, it is NaN, and
+\code{p.nominal}, the usual first point to evaluate, cannot be simulated. (The fit itself does not need it: its
+starting points come from the bounds.) An id that is a model
 parameter, species or compartment overrides the model's value; an id that is not in the model is an extra
 parameter that observables and conditions can use, such as a scale factor or an offset.
 
@@ -304,14 +314,29 @@ Every \code{add\_} method returns the problem, so calls can be chained.
 
 \paragraph{Observables.} \code{add\_observable(id, formula, noise\_formula, transformation='lin',
 noise='normal')}. The formula uses model symbols, parameter ids and \code{time}, so observables such as
-\code{'scale * (S1 + S2)'} are written directly. The noise formula is the standard deviation of the measurement
+\code{'scale * (S1 + S2)'} are written directly. A species in a formula is its SBML value: its concentration,
+or its amount for a species declared with only substance units (\code{hasOnlySubstanceUnits}). The noise formula is the standard deviation of the measurement
 error; it can depend on parameters (an estimated error) or on the model state (a relative error such as
 \code{'0.1 * S1'}). \code{transformation} is \code{'lin'}, \code{'log'} or \code{'log10'} (the data are
 compared on that scale, so log-normal errors are \code{'log'} with normal noise), and \code{noise} is
 \code{'normal'} or \code{'laplace'}.
 
-\paragraph{Measurements.} \code{add\_measurements(condition, observable, times, values)}. A time of
-\code{numpy.inf} is a measurement at steady state.
+\paragraph{Measurements.} \code{add\_measurements(condition, observable, times, values)}. Times are 0 or
+later; a time of \code{numpy.inf} is a measurement at steady state.
+
+\paragraph{Looking at a problem.} \code{free\_ids}, \code{scales}, \code{bounds} and \code{nominal} describe the
+estimated parameters (bounds and nominal values on the parameters' scales), and \code{sbml} is the model.
+\code{parameter\_table()} and \code{measurement\_table()} give the tables as pandas tables;
+\code{measurement\_table(theta)} adds a \code{simulation} column beside the data, the quickest way to plot a
+fit:
+
+\begin{lstlisting}[language=Python]
+r = p.fit()                           # section 4.4
+t = p.measurement_table(r.best)       # columns include time, measurement, simulation
+\end{lstlisting}
+
+\code{to\_linear(theta)} turns parameters on their scales into a dictionary of linear values, and
+\code{to\_scale(values)} does the reverse, from such a dictionary or a list in \code{free\_ids} order.
 
 \subsection{Pre-equilibration and steady states}
 
@@ -328,11 +353,14 @@ p.add_measurements('stimulated', 'pERK', times, values,
 The model is brought to its steady state with the values of \code{'unstimulated'}, and the simulation of
 \code{'stimulated'} starts from that state. States that \code{'stimulated'} itself sets keep the values it sets.
 The steady state is searched from the model's initial state at every evaluation, so the result never depends on
-earlier evaluations.
+earlier evaluations. It is found by the engine's steady-state solver, as \code{steadyState()}
+(chapter~\ref{ch:simulation}); where it finds none, the evaluation fails with ``no steady state in
+pre-equilibration for condition \ldots'', and the optimizers treat that point as rejected.
 
 A measurement at time \code{inf} is taken at the steady state reached from the last finite measurement time. Both
 work with conservation laws: a conserved total keeps the value it has where the steady-state search starts, so
-the steady state depends on the initial state as it should, and the gradient accounts for it.
+the steady state depends on the initial state as it should, and the gradient accounts for it. A steady-state
+measurement needs a model whose rates do not depend on time.
 
 \subsection{PEtab problems}
 
@@ -346,8 +374,11 @@ p = fit.Problem.from_petab('problem.yaml')
 Supported: the parameter, condition, observable and measurement tables; parameter scales and observable
 transformations; normal and Laplace noise; observable and noise parameter placeholders
 (\code{observableParameters}, \code{noiseParameters}); pre-equilibration; steady-state measurements; condition
-values for parameters, initial values and compartment sizes. Features that are not supported yet (priors, models
-with events) are refused with an error naming the table, row and column, never silently ignored.
+values for parameters, initial values and compartment sizes.
+
+Not supported yet: PEtab version 2, more than one file per table, priors, and models with events, delays or
+algebraic rules. Estimated parameters need both bounds. What is not supported is refused with an error naming
+the table, row and column, never silently ignored.
 
 \section{The objective and its gradient}
 
@@ -363,13 +394,18 @@ $(h(y)-h(m))/\sigma$ and their Jacobian are available too.
 
 Gradients are exact: the sensitivities of the model to every estimated parameter are integrated with the model,
 sharing its steps, rather than approximated by finite differences. They include the effect of parameters on
-initial values (through initial assignments), on switch times in the model, and on steady states.
+initial values (through initial assignments), on steady states, and on switches in time: in a rate law such as
+\code{piecewise(k1, time < tsw, k2)} with \code{tsw} estimated, the sensitivities jump at the switch as they
+should.
+
+On the problem built above:
 
 \begin{lstlisting}[language=Python]
-theta = p.nominal                  # parameters on their scales (here log10)
+theta = p.nominal                  # parameters on their scales: log10 here, chosen for the 1e-3 to 1e3 range
 p.objective(theta)
 f, g = p.gradient(theta)           # objective and its gradient
-r, J = p.residual_jacobian(theta)  # least-squares problems only
+res = p.residuals(theta)           # least-squares problems only
+res, J = p.residual_jacobian(theta)
 p.simulate(theta)                  # the simulated observable of every measurement
 p.to_linear(theta)                 # {'k1': ..., 'k2': ...} on the linear scale
 \end{lstlisting}
@@ -760,6 +796,16 @@ Bootstrap & minutes & the distribution of the estimates; check a parameter at a 
 \section{Performance}
 
 Every part of a fit runs inside the compiled engine: simulations, sensitivities, the objective and the
-optimizers. Conditions, starts and population members are spread over all cores by one work-stealing thread
-pool. A problem needing more than 8\,GB of working memory for its sensitivities is refused when it is built,
-with the size it would need. Such problems need adjoint sensitivities, which are not supported yet.
+optimizers. Conditions, starts, profile directions, bootstrap replicates and population members are spread over
+all cores by one work-stealing thread pool. On the Boehm problem (9 parameters), for example, the profiles of all
+parameters take 2.4~s and 1000 bootstrap replicates 23~s, on 10 cores.
+
+\paragraph{Limiting the cores.} Every method that runs in parallel takes \code{threads} (default 0: all cores).
+To limit every parallel run in a program at once, set the environment variable \code{RAYON\_NUM\_THREADS}
+before starting Python, e.g.\ \code{RAYON\_NUM\_THREADS=8}.
+
+\paragraph{Memory.} Exact gradients integrate the sensitivities of every state to every estimated parameter,
+in every condition, so the working memory grows with the number of conditions, the number of states squared,
+and the number of states times the number of estimated parameters. A problem that would need more than 8~GiB is
+refused when it is built, with the size it would need. Such problems need adjoint sensitivities, which are not
+supported yet.
