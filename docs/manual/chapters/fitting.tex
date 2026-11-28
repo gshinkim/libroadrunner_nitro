@@ -451,18 +451,21 @@ starts that reached the best value (within $10^{-3}$). \code{r.to\_dataframe()} 
 \section{Confidence intervals}
 \label{sec:intervals}
 
-There are three kinds of interval. Profile likelihood is the reference: it is valid for nonlinear models and shows
-which parameters the data determine. The bootstrap gives the distribution of the estimates over replicate data
+There are three kinds of interval. Profile likelihood is the most reliable of the three for nonlinear models, and
+shows which parameters the data determine. The bootstrap gives the distribution of the estimates over replicate data
 sets. Fisher intervals are an instant approximation.
 
 \subsection{Profile likelihood}
 
-The profile of a parameter is the best objective reachable with that parameter held fixed. \code{p.profile}
-steps each parameter away from the optimum in both directions, re-fitting all the others at each step, until the
-objective has risen by the chi-square threshold (1.92 for 95\% intervals). The interval is where the profile
-crosses the threshold. A profile that stays below the threshold all the way to a bound means the data do not
-determine the parameter on that side: it is not identifiable, and an interval there would be misleading. Here, on
-the Boehm et al. (2014) problem from the PEtab collection:
+The profile of a parameter is the best objective reachable with that parameter held fixed. \code{p.profile(theta)}
+steps each parameter away from the optimum \code{theta} in both directions, re-fitting all the others at each
+step, until the objective has risen by a threshold. The interval is where the profile crosses the threshold. The
+threshold comes from the likelihood-ratio test: the objective is a negative log-likelihood, so the threshold is
+half the chi-square quantile with one degree of freedom, $3.84/2 = 1.92$ for 95\% intervals.
+
+The example is the Boehm et al.\ (2014) problem, a model of STAT5 dimerization with 9 estimated parameters,
+from the PEtab Benchmark Collection
+(\url{https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab}):
 
 \begin{lstlisting}[language=Python]
 p = fit.Problem.from_petab('Boehm_JProteomeRes2014/problem.yaml')
@@ -482,14 +485,69 @@ print(p.profile(r.best))            # all 9 parameters: 2.4 s on 10 cores
   sd_rSTAT5A_rel: [2.2794, 4.74902]
 \end{lstlisting}
 
-The data bound \code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. The result has
-\code{intervals} and \code{intervals\_linear} (dictionaries of (lower, upper), \code{None} where open),
-\code{identifiable}, the points of each profile in \code{profiles[id]}, \code{to\_dataframe()}, and
-\code{plot()}, which draws each profile against the threshold (needs matplotlib). \code{params} limits the
-profiles to some parameters, \code{level} sets the confidence level, and \code{max\_points} (default 100) the
-most steps in each direction. Parameters and directions run in
-parallel, and the result does not depend on the number of threads. If a profile meets a point better than the
-starting fit, \code{better} holds it: the fit had not found the optimum.
+\paragraph{Reading the output.} Seven parameters have closed intervals: the data determine them. The data bound
+\code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. On the open side the profile stays
+below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
+well: the parameter is not identifiable on that side, and an interval there would be misleading.
+
+\paragraph{Why a side stops.} Each side of a profile ends for one of five reasons, shown in the output for an
+open side:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{0.36\textwidth}Y}
+\toprule
+Reason & Meaning \\
+\midrule
+threshold crossed & the interval is closed on this side (the normal case) \\
+bound reached below the threshold & open: the data do not determine the parameter on this side \\
+point budget used up below the threshold & open only because the profile stopped after \code{max\_points}
+  steps; profile again with a larger \code{max\_points} before drawing conclusions \\
+re-fit failed & the other parameters could not be re-fitted at the next step, even with the smallest step \\
+cancelled & the callback cancelled the profile \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A parameter is reported as identifiable only when both sides crossed the threshold, so for a parameter reported
+as not identifiable, check the reason before concluding that the data do not determine it.
+
+\paragraph{When the fit was not the optimum.} \code{theta} must be the optimum, normally \code{r.best}. If a
+profile meets a point with a lower objective than \code{theta}, the fit had not found the optimum: the printed
+result ends with a note saying so, and \code{better} holds that point as a pair (objective, parameters).
+Re-fit from it and profile again:
+
+\begin{lstlisting}[language=Python]
+pr = p.profile(r.best)
+if pr.better is not None:
+    r = p.fit(x0=pr.better[1])
+    pr = p.profile(r.best)
+\end{lstlisting}
+
+\paragraph{Bounds.} Profiles need finite bounds for every estimated parameter. PEtab problems always have them;
+in a problem you build, give \code{lower} and \code{upper} in every \code{add\_parameter}, or \code{profile}
+refuses the problem.
+
+\paragraph{The result} holds:
+
+\begin{itemize}
+  \item \code{intervals}: a dictionary of (lower, upper) by id on each parameter's scale (log10 for most rate
+        constants), and \code{intervals\_linear} on the linear scale, as printed. An open side is \code{None}.
+  \item \code{identifiable}: true for a parameter whose interval is closed on both sides.
+  \item \code{profiles[id]}: the points of one profile, a dictionary with \code{value} (the parameter on its
+        scale), \code{nllh} (the objective at each point), \code{x} (every parameter at each point, which shows
+        which parameters compensate for this one), \code{lower}, \code{upper}, \code{end\_lower},
+        \code{end\_upper} (why each side stopped) and \code{identifiable}.
+  \item \code{better}, as above, and \code{threshold}, the rise of the objective that ends an interval.
+  \item \code{to\_dataframe()}: one row per parameter, with the estimate, the interval on both scales, and the
+        columns \code{lower\_end} and \code{upper\_end} giving why each side stopped.
+  \item \code{plot()}: each profile, the objective minus its optimum against the parameter on its scale, with
+        the threshold as a dashed line (needs matplotlib).
+\end{itemize}
+
+\paragraph{Options.} \code{params} limits the profiles to a list of parameter ids, \code{level} (default 0.95)
+sets the confidence level, \code{max\_points} (default 100) is the most steps in each direction, \code{threads}
+the cores used (default 0: all), and \code{callback(finished, total, best)} is called as for \code{p.fit}.
+Parameters and directions run in parallel, and the result does not depend on the number of threads.
 
 \subsection{Bootstrap}
 
