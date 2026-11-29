@@ -10,7 +10,7 @@ when its best objective is within --tol of the best any run found on that proble
 it is within --tol of (or below) the objective at the published parameters.
 
 usage: python benchmarks/global_compare.py <collection>/problems [--only NAME ...] [--seeds 3] [--starts 20]
-                                           [--polish 5] [--out results.json]
+                                           [--polish 5] [--methods multistart pso de shade] [--out results.json]
 """
 import argparse
 import json
@@ -24,7 +24,7 @@ from roadrunner_nitro import fit
 METHODS = ['multistart', 'pso', 'de', 'shade']
 
 
-def run_problem(name, root, seeds, starts, polish):
+def run_problem(name, root, seeds, starts, polish, methods=METHODS):
     p = fit.Problem.from_petab(os.path.join(root, name, 'v1', 'problem.yaml'))
     out = {'problem': name, 'n_free': len(p.free_ids), 'least_squares': p.least_squares}
     try:
@@ -33,7 +33,7 @@ def run_problem(name, root, seeds, starts, polish):
         out['nominal'] = None
         out['nominal_error'] = str(e)
     runs = []
-    for m in METHODS:
+    for m in methods:
         for s in range(seeds):
             t = time.perf_counter()
             try:
@@ -72,13 +72,14 @@ def main():
     ap.add_argument('--seeds', type=int, default=3)
     ap.add_argument('--starts', type=int, default=20)
     ap.add_argument('--polish', type=int, default=5)
+    ap.add_argument('--methods', nargs='*', default=METHODS, choices=METHODS)
     ap.add_argument('--tol', type=float, default=1e-3)
     ap.add_argument('--timeout', type=float, default=3600)
     ap.add_argument('--out')
     ap.add_argument('--one', help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.one:
-        print(json.dumps(run_problem(a.one, a.problems, a.seeds, a.starts, a.polish)), flush=True)
+        print(json.dumps(run_problem(a.one, a.problems, a.seeds, a.starts, a.polish, a.methods)), flush=True)
         return
     names = sorted(n for n in os.listdir(a.problems) if os.path.isdir(os.path.join(a.problems, n, 'v1')))
     if a.only:
@@ -91,7 +92,7 @@ def main():
         except Exception:  # noqa: BLE001  (refused: not part of the comparison)
             continue
         cmd = [sys.executable, os.path.abspath(__file__), a.problems, '--one', n, '--seeds', str(a.seeds),
-               '--starts', str(a.starts), '--polish', str(a.polish)]
+               '--starts', str(a.starts), '--polish', str(a.polish), '--methods', *a.methods]
         try:
             cp = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout)
             lines = [l for l in cp.stdout.splitlines() if l.startswith('{')]
@@ -101,21 +102,21 @@ def main():
         r = summarize(r, a.tol)
         results.append(r)
         cells = []
-        for m in METHODS:
+        for m in a.methods:
             rs = [x for x in r['runs'] if x['method'] == m]
             hit = sum(1 for x in rs if x.get('reaches_best'))
             t = sum(x['s'] for x in rs) / max(1, len(rs))
             cells.append(f'{m} {hit}/{len(rs)} {t:6.1f}s')
         print(f"{n:36s} best {r.get('best_known', float('nan')):14.6f} nominal {r.get('nominal') or float('nan'):14.6f}  " + '  '.join(cells), flush=True)
     print()
-    for m in METHODS:
+    for m in a.methods:
         rs = [x for r in results for x in r['runs'] if x['method'] == m]
         hit = sum(1 for x in rs if x.get('reaches_best'))
         nom = sum(1 for x in rs if x.get('reaches_nominal'))
         t = sum(x['s'] for x in rs)
         print(f'{m:10s} reaches best {hit}/{len(rs)}, reaches nominal {nom}/{len(rs)}, total {t:.0f} s')
     if a.out:
-        meta = {'seeds': a.seeds, 'starts': a.starts, 'polish': a.polish, 'tol': a.tol,
+        meta = {'methods': a.methods, 'seeds': a.seeds, 'starts': a.starts, 'polish': a.polish, 'tol': a.tol,
                 'threads': os.environ.get('RAYON_NUM_THREADS', 'all'), 'python': sys.version.split()[0]}
         json.dump({'meta': meta, 'problems': results}, open(a.out, 'w'), indent=1)
 
