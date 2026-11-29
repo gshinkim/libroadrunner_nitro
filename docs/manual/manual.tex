@@ -11,6 +11,8 @@
 \usepackage{longtable}
 \usepackage{graphicx}
 \graphicspath{{figures/}}  % made by figures/make_figures.py
+\usepackage{tikz}         % the workflow diagram of the calibration chapter
+\usetikzlibrary{arrows.meta, positioning}
 \usepackage{xcolor}
 \usepackage{textcomp}     % straight quotes in code (upquote below), so code copied from the PDF runs
 \usepackage{listings}
@@ -65,6 +67,7 @@
 \maketitle
 \tableofcontents
 
+\include{chapters/calibration}
 \include{chapters/introduction}
 \include{chapters/installation}
 \include{chapters/simulation}
