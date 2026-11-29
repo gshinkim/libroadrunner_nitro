@@ -69,7 +69,7 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
   \item[95\% interval] The range of values consistent with the data, at 95\% confidence. It is computed from
         the curvature of the fit (Fisher intervals, section~\ref{sec:intervals}), which is fast and usually
         good. Rate constants are fitted on a log scale, so the interval is not symmetric about the value. A
-        parameter the data do not determine is reported as ``not identifiable from these data'' instead of
+        parameter that cannot be estimated from the data is reported as ``not identifiable from these data'' instead of
         with an interval.
   \item[+0.047/-0.043] How far the 95\% interval reaches above and below the value, for reading the
         uncertainty at a glance. When the two sides are equal it is written \code{+/- 0.0048}. It is the
@@ -303,8 +303,8 @@ Fit of 2 parameters to 10 data points (10 of 10 starts reached the best fit)
   AIC 27.2583, AICc 31.2583, BIC 28.1661
 \end{lstlisting}
 
-The prior pulls $k_1$ from 0.4700 (section~\ref{sec:timecourse}) a little towards 0.5: the data already
-determine $k_1$ well, so a prior this wide moves it only slightly. The measurement error, 0.70 against 0.78
+The prior pulls $k_1$ from 0.4700 (section~\ref{sec:timecourse}) a little towards 0.5: $k_1$ can already be
+estimated well from the data, so a prior this wide moves it only slightly. The measurement error, 0.70 against 0.78
 without the prior, is now the maximum-likelihood value, as explained below.
 
 The priors are a dictionary for some or all of the estimated parameters, with the types of
@@ -321,8 +321,8 @@ parameter that is not estimated is an error. Three things change when priors are
         \code{result.fisher} is then \code{None}. With \code{sigma} given and normal or uniform priors they are
         Fisher intervals, as without priors.
   \item \textbf{What the intervals mean.} They combine the data with the priors, so a parameter with a tight
-        prior looks well determined even when the data say little about it. Fit without the prior as well to
-        see what the data alone determine.
+        prior looks precisely estimated even when the data say little about it. Fit without the prior as well to
+        see what can be estimated from the data alone.
 \end{itemize}
 
 \subsection{Several measured quantities}
@@ -393,7 +393,7 @@ The result holds:
 
 \begin{itemize}
   \item \code{values} and \code{intervals}: dictionaries by parameter id (an interval end is \code{None} where a
-        profile interval is open); \code{identifiable}: whether the data determine each parameter.
+        profile interval is open); \code{identifiable}: whether each parameter can be estimated from the data.
   \item \code{stderr}: one standard error per parameter, on the linear scale, as lmfit reports after +/-.
         It comes from the Fisher information, so it is NaN when the intervals are profile intervals.
   \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
@@ -489,7 +489,7 @@ plots.
 \subsection{How sure is the fitted curve: prediction bands}
 \label{sec:bands}
 
-The intervals say how well the data determine each parameter. A \emph{prediction band} carries that uncertainty
+The intervals say how precisely each parameter can be estimated from the data. A \emph{prediction band} carries that uncertainty
 over to the model's output: at each time, the range the fitted curve could take given what the data say about
 the parameters. It answers questions the intervals cannot answer directly, such as how well the model predicts
 \code{S1} at a time where nothing was measured. For the first fit:
@@ -524,11 +524,11 @@ whatever the parameters are (figure~\ref{fig:bands}).
   \item \code{'linear'} (the default): from the parameters' covariance (the Fisher information of the fit,
         section~\ref{sec:intervals}) and the exact derivatives of the output with respect to the parameters. It
         takes about a millisecond. It is exact for a model linear in its parameters and a good approximation when
-        the parameters are well determined.
+        the parameters are precisely estimated.
   \item \code{'bootstrap'}: a parametric bootstrap (section~\ref{sec:intervals}) refits the model to 1000
         simulated data sets (\code{n\_bootstrap}); the band is the middle 95\% of the 1000 fitted curves at each
         point, and \code{value} their median. It takes longer (0.3 seconds here) and stays valid when the model is
-        far from linear in its parameters, or a parameter is poorly determined. The bootstrap is kept in
+        far from linear in its parameters, or a parameter is poorly estimated. The bootstrap is kept in
         \code{result.bootstrap\_result} and used again by later calls.
 \end{itemize}
 
@@ -941,8 +941,8 @@ does the same as setting the bounds to its range, which is simpler.
 
 \paragraph{What the intervals then mean.} With priors the objective is the negative log posterior, and profiles
 and the bootstrap use it whole. Profile intervals then combine the data with the priors, so a parameter with a
-tight prior looks identifiable even when the data say nothing about it. To see what the data alone determine,
-profile the problem without the priors as well. The bootstrap fits every replicate with the priors in place, so
+tight prior looks identifiable even when the data say nothing about it. To see what can be estimated from the
+data alone, profile the problem without the priors as well. The bootstrap fits every replicate with the priors in place, so
 each replicate's estimate is drawn towards the prior too; parametric replicates resample the data, not the
 priors.
 
@@ -1147,7 +1147,7 @@ multistart fit do not agree, try a global method, and on a hard problem try more
 \label{sec:intervals}
 
 There are three kinds of interval. Profile likelihood is the most reliable of the three for nonlinear models, and
-shows which parameters the data determine. The bootstrap gives the distribution of the estimates over replicate data
+shows which parameters can be estimated from the data. The bootstrap gives the distribution of the estimates over replicate data
 sets. Fisher intervals are an instant approximation.
 
 \subsection{Profile likelihood}
@@ -1190,8 +1190,8 @@ and \code{k\_imp\_homo} to its upper bound: the data do not bound them on those 
 \label{fig:profiles}
 \end{figure}
 
-\paragraph{Reading the output.} Seven parameters have closed intervals: the data determine them. The data bound
-\code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. On the open side the profile stays
+\paragraph{Reading the output.} Seven parameters have closed intervals: they can be estimated from the data.
+\code{k\_exp\_hetero} can be bounded only from above, and \code{k\_imp\_homo} only from below. On the open side the profile stays
 below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
 well: the parameter is not identifiable on that side, and an interval there would be misleading.
 
@@ -1210,7 +1210,7 @@ open side:
 Reason & Meaning \\
 \midrule
 threshold crossed & the interval is closed on this side (the normal case) \\
-bound reached below the threshold & open: the data do not determine the parameter on this side \\
+bound reached below the threshold & open: the parameter cannot be estimated from the data on this side \\
 point budget used up below the threshold & open only because the profile stopped after \code{max\_points}
   steps; profile again with a larger \code{max\_points} before drawing conclusions \\
 re-fit failed & the other parameters could not be re-fitted at the next step, even with the smallest step \\
@@ -1220,7 +1220,7 @@ cancelled & the callback cancelled the profile \\
 \end{center}
 
 A parameter is reported as identifiable only when both sides crossed the threshold, so for a parameter reported
-as not identifiable, check the reason before concluding that the data do not determine it.
+as not identifiable, check the reason before concluding that it cannot be estimated from the data.
 
 \paragraph{When the fit was not the optimum.} \code{theta} must be the optimum, normally \code{r.best}. If a
 profile meets a point with a lower objective than \code{theta}, the fit had not found the optimum: the printed
@@ -1391,8 +1391,8 @@ that must be positive. Use them for a quick look, and confirm with the profile.
 
 \paragraph{Not identifiable.} A parameter involved in a direction along which the objective has essentially no
 curvature (an eigenvalue of $J^\mathsf{T} J$ below $10^{-10}$ of the largest) is reported as not identifiable:
-its standard deviation and interval are infinite and the printout says ``(not identifiable)''. A parameter the
-data determine only weakly is not flagged: it gets a finite but very wide interval, which may be far from the
+its standard deviation and interval are infinite and the printout says ``(not identifiable)''. A parameter that
+can be estimated only poorly from the data is not flagged: it gets a finite but very wide interval, which may be far from the
 truth. The profile shows such parameters reliably.
 
 \paragraph{The result} holds:
@@ -1415,8 +1415,9 @@ truth. The profile shows such parameters reliably.
 Interval & Cost & Use \\
 \midrule
 Fisher & instant & a first look, least-squares problems only; misleading for strongly nonlinear models and
-  weakly determined parameters \\
-Profile likelihood & seconds to minutes & the intervals to report; shows which parameters the data determine and
+  poorly estimated parameters \\
+Profile likelihood & seconds to minutes & the intervals to report; shows which parameters can be estimated from
+  the data and
   on which side \\
 Bootstrap & minutes & the distribution of the estimates; check a parameter at a bound with its profile \\
 \bottomrule

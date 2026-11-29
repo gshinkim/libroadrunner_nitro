@@ -3,38 +3,38 @@
 
 A model of a biochemical network has parameters: rate constants, binding constants, initial amounts. A few are
 measured directly; most are not. Calibration is the work of finding values for them that make the model agree
-with measurements, and of saying how well the measurements determine those values. This chapter sets out the
-ideas and the words the rest of the manual uses. It needs no code.
+with measurements, and of saying how precisely those values can be estimated from the measurements. This chapter sets out the
+ideas and the terminology the rest of the manual uses. 
 
 \section{Forward and inverse problems}
 
-The \emph{forward problem} maps parameters to model output. Given the rate constants and the initial state,
-simulating the model gives the time course of every species. The forward problem is well behaved: the same
-parameters always give the same output, and a small change in the parameters gives a small change in the
-output.
+When a kinetic model is fully specified with known reactions, rate laws, and parameter values, using it to simulate system behavior is known as the \emph{forward problem}.
 
-The \emph{inverse problem} goes the other way. It infers the parameters from output that is noisy (every
-measurement carries error) and partial (only some quantities are measured, at some times, under some
-conditions). Inverse problems are usually \emph{ill-posed}, in the sense Hadamard gave the word, in up to three
-ways:
+The \emph{inverse problem} is the opposite problem to the forward problem.  For example, we may know the reactions and rate laws and we have measured some of the
+model's output. The reverse problem asks what would be the parameter values of the model that would predict the measured value. The process of estimating the parameters is called model calibration, and it is much harder
+than simulation because the measurements are noisy (every value carries some error) and incomplete (only some
+species are measured, at a few times, under a few conditions). Inverse problems are usually \emph{ill-posed} \citep{hadamard1902}, in up to three ways:
 
 \begin{itemize}
   \item \textbf{No solution may exist.} With noisy data no parameter values reproduce the measurements exactly.
-        Calibration therefore asks for the values that agree best, by a measure of agreement chosen in advance:
-        the objective.
-  \item \textbf{The solution may not be unique.} Different parameter values can fit the data equally well. In a
-        steady state only the ratio of a production rate to a degradation rate may show, and a measured signal
-        known only up to a scale factor cannot separate that factor from the amount it scales. The data then
-        determine combinations of parameters, not each one.
-  \item \textbf{The solution may not depend continuously on the data.} A small change in the data, such as
-        another draw of the noise, can move the best parameters a long way. This is the practical face of
-        non-uniqueness, and it is what confidence intervals measure.
+        Calibration therefore looks for the values that come closest, judged by a single number that measures
+        how far the model is from the data, such as the sum of the squared differences between them.
+  \item \textbf{The solution may not be unique.} Different parameter values can fit the data equally well. A
+        species made at a constant rate $k_p$ and degraded at the rate $k_d S$ settles at the steady state
+        $S = k_p/k_d$. Doubling both rates leaves $S$ unchanged, so from steady-state measurements of $S$ the
+        ratio $k_p/k_d$ can be estimated, but not $k_p$ and $k_d$ separately: a combination of the parameters,
+        not each one.
+  \item \textbf{The solution may not depend continuously on the data.} Repeat the experiment and the
+        measurements come out slightly different, because the experimental noise is different each time. That small change in
+        the data can move a parameter a long way. This is the practical face of non-uniqueness, and it is
+        what confidence intervals measure.
 \end{itemize}
 
-Calibration is therefore not only finding the best parameters. It is also finding out which parameters the data
-determine, and how well.
+Calibration is therefore not only finding the best parameters. It is also finding out which parameters can be
+estimated from the data, and how precisely.
 
 \section{The calibration workflow}
+\label{sec:workflow}
 
 Calibration has seven steps, shown as a loop in figure~\ref{fig:workflow}. Each step is covered by a part of
 this manual:
@@ -42,19 +42,27 @@ this manual:
 \begin{enumerate}
   \item \textbf{Model}: the reactions, rate laws and parameters, as SBML or Antimony
         (chapter~\ref{ch:simulation}).
-  \item \textbf{Observation model}: how the model's state becomes what was measured, and how large the
-        measurement error is: observables and noise models (sections~\ref{sec:sigma} and~\ref{sec:problem}).
-  \item \textbf{Data}: the measurements, with the conditions under which each was made
+  \item \textbf{Observation model}: how the quantities the model computes relate to what the instrument
+        actually measures, and how large the measurement error is. A model computes concentrations, but an instrument may measure
+        a fluorescence reading which is proportional to a concentration with an unknown scale factor
+        (sections~\ref{sec:sigma} and~\ref{sec:problem}).
+  \item \textbf{Data}: the measurements, such as a fluorescence reading with the conditions under which each was made
         (section~\ref{sec:data}).
-  \item \textbf{Objective}: one number that measures the disagreement between model and data; here the negative
+  \item \textbf{Objective}: one number that measures the disagreement between model and data. In this manual it will be the negative
         log-likelihood (section~\ref{sec:objective}).
   \item \textbf{Optimizer}: the search for the parameters that minimize the objective
         (section~\ref{sec:optimizers}).
-  \item \textbf{Uncertainty analysis}: which parameters the data determine, and within what intervals
-        (section~\ref{sec:intervals}).
-  \item \textbf{Validation}: whether the fitted model describes the data, and describes data it was not fitted
-        to: residuals (section~\ref{sec:residuals}), comparison with other models (section~\ref{sec:aic}), and
-        prediction of new experiments.
+  \item \textbf{Uncertainty analysis}: which parameters can be estimated from the data, and within what intervals
+        (section~\ref{sec:intervals}); and how uncertain the model's output is as a result, the range its
+        predictions could take given that uncertainty in the parameters (prediction bands,
+        section~\ref{sec:bands}).
+  \item \textbf{Validation}: checking whether the fitted model is consistent with the data. Calibration takes the
+        reactions and rate laws as given; validation looks for evidence that they are wrong. No check can show
+        that a model is right, only that it is adequate for the data at hand. There are three checks. The \emph{residuals}, the differences
+        between the data and the fitted model, should show no pattern (section~\ref{sec:residuals}). Other
+        models should not explain the data better, once their number of parameters is taken into account
+        (section~\ref{sec:aic}). And the model should predict new
+        experiments it was not fitted to.
 \end{enumerate}
 
 \begin{figure}[ht]
@@ -68,7 +76,7 @@ this manual:
   \node[wfbox, right=of obs] (data) {Data\\[-1pt]\footnotesize \S\ref{sec:data}};
   \node[wfbox, below=of data] (objective) {Objective\\[-1pt]\footnotesize \S\ref{sec:objective}};
   \node[wfbox, below=of objective] (optimizer) {Optimizer\\[-1pt]\footnotesize \S\ref{sec:optimizers}};
-  \node[wfbox, left=of optimizer] (uncertainty) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}};
+  \node[wfbox, left=of optimizer] (uncertainty) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}, \S\ref{sec:bands}};
   \node[wfbox, left=of uncertainty] (validation) {Validation\\[-1pt]\footnotesize \S\ref{sec:residuals},
     \S\ref{sec:aic}};
   \draw[flow] (model) -- (obs);
@@ -123,7 +131,7 @@ naming any of them (section~\ref{sec:timecourse}).
 Calibration fails in a few typical ways. Each is taken up later.
 
 \begin{description}[style=nextline]
-  \item[Non-identifiability] The data do not determine a parameter: many values fit equally well. A narrow
+  \item[Non-identifiability] A parameter cannot be estimated from the data: many values fit equally well. A narrow
         confidence interval from the curvature at the optimum can hide it; the profile likelihood shows it, as a
         profile that stays flat to a bound (section~\ref{sec:intervals}).
   \item[Local minima] The objective has several valleys, and an optimizer started in the wrong one stops there.
