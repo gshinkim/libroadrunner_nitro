@@ -3,6 +3,8 @@ and differential evolution variants to use, chosen on the collection.
 
 For every problem that loads (or those given with --only), and each seed:
   - multistart: n_starts Latin hypercube starts, each polished by the local method (the stage 1 method);
+  - nominal (only when asked for, once): one local fit started at the nominal (published) parameters, the quick
+    check whether the optimizer keeps or improves on the published optimum;
   - pso, de, shade: the global method with its default population and budget, then its n_polish best distinct
     points polished by the same local method.
 Recorded per run: best objective, wall time, objective evaluations of the global stage. A run "reaches the best"
@@ -26,6 +28,7 @@ import time
 from roadrunner_nitro import fit
 
 METHODS = ['multistart', 'pso', 'de', 'shade']
+CHOICES = METHODS + ['nominal']
 
 
 PROGRESS_EVERY = 30.0  # seconds between progress lines of one run (a finished start is always reported)
@@ -48,7 +51,7 @@ def run_problem(name, root, seeds, starts, polish, methods=METHODS):
         info['nominal_error'] = str(e)
     emit('info', **info)
     for m in methods:
-        for s in range(seeds):
+        for s in range(1 if m == 'nominal' else seeds):
             t = time.perf_counter()
             last = [0.0, -1]  # time of the last progress line, finished count then
 
@@ -62,7 +65,9 @@ def run_problem(name, root, seeds, starts, polish, methods=METHODS):
 
             emit('progress', method=m, seed=s, done=0, total=starts if m == 'multistart' else None, best=None, s=0.0)
             try:
-                if m == 'multistart':
+                if m == 'nominal':
+                    r = p.fit(n_starts=1, seed=s, x0=p.nominal, callback=progress)
+                elif m == 'multistart':
                     r = p.fit(n_starts=starts, seed=s, callback=progress)
                 else:
                     r = p.fit(n_starts=polish, seed=s, global_method=m, callback=progress)
@@ -155,7 +160,7 @@ def main():
     ap.add_argument('--seeds', type=int, default=3)
     ap.add_argument('--starts', type=int, default=20)
     ap.add_argument('--polish', type=int, default=5)
-    ap.add_argument('--methods', nargs='*', default=METHODS, choices=METHODS)
+    ap.add_argument('--methods', nargs='*', default=METHODS, choices=CHOICES)
     ap.add_argument('--tol', type=float, default=1e-3)
     ap.add_argument('--timeout', type=float, default=3600)
     ap.add_argument('--out')
