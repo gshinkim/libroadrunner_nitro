@@ -1,0 +1,91 @@
+# Long fitting benchmarks (benchmarks/global_compare.py) on another machine, started by hand: Actions > fit benchmark >
+# Run workflow. Builds the package from the commit it runs on (for that machine's CPU), clones the PEtab Benchmark
+# Collection at the commit our results use, runs the fits and uploads the results (JSON and log) as an artifact.
+#
+# runner: a GitHub-hosted machine (windows-latest, ubuntu-latest; at most 6 hours, 4 cores), or self-hosted: a machine
+# of your own registered as a runner (Settings > Actions > Runners > New self-hosted runner), no time limit beyond
+# job_minutes. A self-hosted runner needs Python 3.10+, git and Rust (rustup, https://rustup.rs) installed.
+name: fit benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Machine: windows-latest, ubuntu-latest, or self-hosted'
+        type: choice
+        options: [windows-latest, ubuntu-latest, self-hosted]
+        default: windows-latest
+      problems:
+        description: 'Problems (space-separated collection names)'
+        default: 'Chen_MSB2009 Lucarelli_CellSystems2018'
+      methods:
+        description: 'Methods: nominal (one local fit from the published parameters), multistart, pso, de, shade'
+        default: 'nominal'
+      seeds:
+        description: 'Seeds per method (nominal runs once)'
+        default: '1'
+      starts:
+        description: 'Multistart starts'
+        default: '20'
+      threads:
+        description: 'Threads (0: all cores)'
+        default: '0'
+      problem_timeout:
+        description: 'Time limit per problem, seconds'
+        default: '10800'
+      job_minutes:
+        description: 'Time limit of the whole job, minutes (GitHub-hosted: at most 360)'
+        default: '350'
+      collection_ref:
+        description: 'Benchmark Collection commit'
+        default: '4990095'
+
+permissions:
+  contents: read
+
+jobs:
+  fit:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ fromJSON(inputs.job_minutes) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: ${{ inputs.runner != 'self-hosted' }}
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and install roadrunner_nitro (this commit)
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ -f .venv/Scripts/python.exe ]; then PY=.venv/Scripts/python.exe; else PY=.venv/bin/python; fi
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          "$PY" -m pip install --upgrade pip maturin numpy
+          "$PY" -m maturin build --release --out dist
+          "$PY" -m pip install --no-index --find-links dist roadrunner-nitro
+          "$PY" -c "import roadrunner_nitro as rn; print(rn.__version__, rn.__file__)"
+      - name: PEtab Benchmark Collection
+        shell: bash
+        run: |
+          git clone --quiet https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab.git collection
+          git -C collection checkout --quiet ${{ inputs.collection_ref }}
+          git -C collection log -1 --format='collection %h %ad' --date=short
+      - name: Run the fits
+        shell: bash
+        env:
+          PROBLEMS: ${{ inputs.problems }}
+          METHODS: ${{ inputs.methods }}
+          THREADS: ${{ inputs.threads }}
+        run: |
+          mkdir -p out
+          if [ "$THREADS" != "0" ]; then export RAYON_NUM_THREADS="$THREADS"; fi
+          python_info=$("$PY" -c "import os, platform; print(platform.platform(), os.cpu_count(), 'cores')")
+          echo "machine: $python_info" | tee out/machine.txt
+          "$PY" -u benchmarks/global_compare.py collection/problems --only $PROBLEMS --skip --methods $METHODS \
+            --seeds ${{ inputs.seeds }} --starts ${{ inputs.starts }} --timeout ${{ inputs.problem_timeout }} \
+            --out out/results.json 2>&1 | tee out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-benchmark-${{ github.run_id }}
+          path: out/
