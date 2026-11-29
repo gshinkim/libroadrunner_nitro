@@ -30,6 +30,9 @@ on:
       threads:
         description: 'Threads (0: all cores)'
         default: '0'
+      max_nfev:
+        description: 'Evaluations per local start (0: library default; e.g. 10 for a timing run)'
+        default: '0'
       problem_timeout:
         description: 'Time limit per problem, seconds'
         default: '10800'
@@ -48,8 +51,8 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ fromJSON(inputs.job_minutes) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         if: ${{ inputs.runner != 'self-hosted' }}
         with:
           python-version: '3.12'
@@ -83,8 +86,20 @@ jobs:
           echo "machine: $python_info" | tee out/machine.txt
           "$PY" -u benchmarks/global_compare.py collection/problems --only $PROBLEMS --skip --methods $METHODS \
             --seeds ${{ inputs.seeds }} --starts ${{ inputs.starts }} --timeout ${{ inputs.problem_timeout }} \
-            --out out/results.json 2>&1 | tee out/log.txt
-      - uses: actions/upload-artifact@v4
+            --max-nfev ${{ inputs.max_nfev }} --out out/results.json 2>&1 | tee out/log.txt
+      - name: Check that every problem finished
+        # a problem over its time limit (or failing) fails the job; the results are uploaded either way
+        shell: bash
+        run: |
+          "$PY" -c "
+          import json, sys
+          d = json.load(open('out/results.json'))
+          bad = [(p['problem'], p['error']) for p in d['problems'] if p.get('error')]
+          for name, err in bad:
+              print(f'::error::{name}: {err}')
+          sys.exit(1 if bad else 0)
+          "
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-benchmark-${{ github.run_id }}
