@@ -401,6 +401,8 @@ The result holds:
   \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time);
         with \code{x=}, the fitted model at \code{points} values of x across the data.
   \item \code{plot()}: the data as points and the fit as lines, against time or x.
+  \item \code{residuals(standardized=False)} and \code{plot\_residuals(kind, standardized)}: the data minus the
+        fit, and plots of them (section~\ref{sec:residuals}).
   \item \code{x} and \code{x\_values}: the independent variable and its values in the data.
   \item \code{aic}, \code{aicc} and \code{bic}, and \code{k}, the number of parameters they count
         (section~\ref{sec:aic}).
@@ -421,6 +423,63 @@ print(p.profile(result.result.best))
 
 When the measurement error was estimated, \code{result.problem} carries the estimate, so profiles, the bootstrap
 and Fisher intervals computed from it use the same error as the intervals \code{fit\_model} printed.
+
+\subsection{Checking the fit: residuals}
+\label{sec:residuals}
+
+The residuals are the data minus the fit, one per measurement. A good fit leaves residuals that scatter evenly
+about zero with no pattern. A run of residuals on the same side, or a trend over time, means the model misses
+something in the data, however narrow the intervals are. For the first fit:
+
+\begin{lstlisting}[language=Python]
+r = result.residuals()          # {'S1': data minus fit, one per data point}
+print(r['S1'])
+result.plot_residuals()         # against time (needs matplotlib)
+result.plot_residuals(kind='qq', standardized=True)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+[ 0.    -0.851  0.735  0.201  0.127  0.152 -1.034 -0.276 -0.648  1.405]
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{residuals}
+\caption{Residuals of the first fit. Left: \code{result.plot\_residuals()}, the data minus the fit against time.
+Right: \code{result.plot\_residuals(kind='qq', standardized=True)}, the standardized residuals in order against
+the values expected for normal errors.}
+\label{fig:residuals}
+\end{figure}
+
+\code{residuals()} returns one array per measured quantity, laid out like the data: \code{r['S1'][i]} belongs to
+\code{data['time'][i]}, and a value missing in the data (\code{nan}) is \code{nan} here too. The residual at
+time 0 is exactly 0 because both the data and the model start at 0. The others show no trend
+(figure~\ref{fig:residuals}), so this model describes these data.
+
+\paragraph{Standardized residuals.} With \code{standardized=True} each residual is divided by the measurement
+error (the one given, or the estimated one). They then have no units, so quantities measured on different scales
+can be compared, and when model and error fit the data they scatter about 0 with a standard deviation of about 1:
+roughly 95\% fall between $-2$ and 2, the dashed lines in the plot. For an observable on a log scale (a PEtab
+\code{log} or \code{log10} transformation) the standardized residual is taken on that scale.
+
+\paragraph{The plots.} \code{plot\_residuals(kind=...)} draws one colour per measured quantity:
+
+\begin{itemize}
+  \item \code{'x'} (the default): against time, or against x for a fit with \code{x=}
+        (section~\ref{sec:xvar}). Look for trends and runs.
+  \item \code{'fitted'}: against the fitted value. A spread that grows with the value suggests an error
+        proportional to the value rather than a constant one; fitting on a log scale may then suit better.
+  \item \code{'qq'}: a normal quantile plot of all residuals, sorted, against the values expected for normal
+        errors. With normal errors the points lie near the line; points bending away at the ends mean heavier
+        tails than normal (outliers).
+\end{itemize}
+
+\code{ax=} draws into existing matplotlib axes, as with \code{plot()}. Ten points, as here, say little about
+the shape of the error distribution; the plots become informative with more data.
+
+\paragraph{Where the residuals come from.} The library computes them (data minus model, and the standardized
+form), so every host gets the same numbers: from \code{Problem.residual\_table} in Python
+(section~\ref{sec:problem}) or \code{fitGetResidualTable} in C (chapter~\ref{ch:capi}). Python only adds the
+plots.
 
 \section{Fitting a function}
 \label{sec:function}
@@ -510,6 +569,8 @@ lmfit & roadrunner\_nitro \\
 \code{result.aic}, \code{result.bic} & \code{result.aic}, \code{result.bic} (same differences between models;
   section~\ref{sec:aic}) \\
 \code{result.plot\_fit()} & \code{result.plot()} \\
+\code{result.residual}, \code{result.plot\_residuals()} & \code{result.residuals()},
+  \code{result.plot\_residuals()} (section~\ref{sec:residuals}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -528,6 +589,8 @@ lmfit & roadrunner\_nitro \\
   \item lmfit runs one local fit from the starting values; here ten starts are spread over the bounds. Functions
         like this one, periodic in a parameter, have many local minima: only 5 of the 10 starts reached the best
         fit. A global search finds it from every start: with \code{global\_method='de'} all 10 agree.
+  \item Residuals here are the data minus the fit, the usual sign for residual plots; lmfit's
+        \code{result.residual} is the model minus the data (times the weights).
 \end{itemize}
 
 \paragraph{Several functions.} Several assignment rules can be fitted at once, one data column each, for
@@ -695,6 +758,19 @@ r = p.fit()                           # section 4.4
 t = p.measurement_table(r.best)       # columns include time, measurement, simulation
 \end{lstlisting}
 
+\code{residual\_table(theta)} goes one step further: the measurement table with the columns \code{simulation},
+\code{sigma}, \code{residual} (measurement minus simulation) and \code{standardized\_residual}
+((h(measurement) $-$ h(simulation))/sigma, h the observable's transformation). It works for every problem, not
+only least squares. \code{plot\_residuals(theta, standardized=True, kind='time')} plots them, one colour per
+observable, against time, the simulated value (\code{kind='fitted'}) or as a normal quantile plot
+(\code{kind='qq'}); standardized by default, since observables often differ in scale. Steady-state measurements
+(time \code{inf}) are left out of the plot against time. Section~\ref{sec:residuals} explains what to look for.
+
+\begin{lstlisting}[language=Python]
+rt = p.residual_table(r.best)
+p.plot_residuals(r.best)              # standardized residuals against time
+\end{lstlisting}
+
 \code{to\_linear(theta)} turns parameters on their scales into a dictionary of linear values, and
 \code{to\_scale(values)} does the reverse, from such a dictionary or a list in \code{free\_ids} order.
 
@@ -839,7 +915,7 @@ theta = p.nominal                  # parameters on their scales: log10 here, cho
 p.objective(theta)
 p.objective_parts(theta)           # (likelihood part, prior part); they add up to the objective
 f, g = p.gradient(theta)           # objective and its gradient
-res = p.residuals(theta)           # least-squares problems only
+res = p.residuals(theta)           # (model - data) / sigma, for the optimizer; least squares only
 res, J = p.residual_jacobian(theta)
 p.simulate(theta)                  # the simulated observable of every measurement
 p.to_linear(theta)                 # {'k1': ..., 'k2': ...} on the linear scale

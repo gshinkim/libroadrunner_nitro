@@ -62,6 +62,15 @@ def first_fit():
     save('first_fit')
 
 
+def residuals():
+    """Section 4.1.x: residuals of the first fit, against time and as a normal quantile plot."""
+    result = fit.fit_model(FIRST_MODEL, FIRST_DATA, ['k1', 'k2'])
+    _, (a, b) = plt.subplots(1, 2)
+    result.plot_residuals(ax=a)
+    result.plot_residuals(kind='qq', standardized=True, ax=b)
+    save('residuals', (9.0, 3.4))
+
+
 def two_species():
     """Section 4.1.7: two measured species."""
     nan = float('nan')
@@ -147,6 +156,7 @@ def boehm(path):
 if __name__ == '__main__':
     time_course()
     first_fit()
+    residuals()
     two_species()
     damped_cosine()
     against_x()

@@ -100,9 +100,10 @@ Build it & \code{fitAddParameter}, \code{fitAddCondition}, \code{fitAddObservabl
   \code{fitAddPreequilibratedMeasurements}, \code{fitSetParameterPrior}, \code{fitSetTolerances} \\
 Describe it & \code{fitGetNumFreeParameters}, \code{fitGetFreeParameterIds}, \code{fitGetFreeParameterScales},
   \code{fitGetLowerBounds}, \code{fitGetUpperBounds}, \code{fitGetNominalValues}, \code{fitIsLeastSquares},
-  \code{fitGetNumMeasurements} \\
+  \code{fitGetNumMeasurements}, \code{fitGetMeasurementObservableIds}, \code{fitGetMeasurementConditionIds} \\
 Evaluate & \code{fitObjective}, \code{fitGradient}, \code{fitResiduals}, \code{fitResidualJacobian},
-  \code{fitSimulateMeasurements} \\
+  \code{fitSimulateMeasurements}, \code{fitGetResidualTable} (residuals for plots,
+  section~\ref{sec:residuals}) \\
 Optimize & \code{fitCreateOptions}, \code{fitSetOption}, \code{fitSetGlobalMethod}, \code{fitSetStartPoint},
   \code{fitRun} \\
 Results & \code{fitGetNumStarts}, \code{fitGetBest}, \code{fitGetStarts}, \code{fitGetStartPoints},
@@ -205,6 +206,10 @@ Function & One row per \ldots, columns \\
   objective, then every parameter \\
 \code{fitGetBootstrapReplicates} & replicate: objective on its data, status, then the parameters \\
 \code{fitGetBootstrapIntervals} & parameter: the fit, the median, lower, upper, at a bound (1 or 0) \\
+\code{fitGetResidualTable} & measurement, in measurement order: time (\code{INFINITY} at steady state),
+  measurement, simulation, sigma, residual (measurement minus simulation), standardized residual; the
+  observable and condition of each row from \code{fitGetMeasurementObservableIds} and
+  \code{fitGetMeasurementConditionIds} \\
 \bottomrule
 \end{tabularx}
 \end{center}
