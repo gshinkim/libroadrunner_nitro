@@ -276,6 +276,26 @@ pub unsafe extern "C" fn fitSimulateMeasurements(p: FitProblemHandle, theta_: *c
     })
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn fitGetResidualTable(p: FitProblemHandle, theta_: *const f64, n: c_int) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let q = prob(p)?.get()?;
+        let t = q.residual_table(&theta(q, theta_, n)?)?;
+        let data: Vec<f64> = q.measurements.iter().zip(&t).flat_map(|(m, r)| std::iter::once(m.time).chain(r.iter().copied())).collect();
+        Ok(matrix(t.len(), 6, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetMeasurementObservableIds(p: FitProblemHandle) -> *mut RRStringArray {
+    run(null_mut(), || Ok(string_array(&prob(p)?.get()?.measurements.iter().map(|m| m.observable.clone()).collect::<Vec<_>>())))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetMeasurementConditionIds(p: FitProblemHandle) -> *mut RRStringArray {
+    run(null_mut(), || Ok(string_array(&prob(p)?.get()?.measurements.iter().map(|m| m.condition.clone()).collect::<Vec<_>>())))
+}
+
 // ---------------------------------------------------------------- optimization
 
 #[no_mangle]
@@ -661,6 +681,20 @@ mod tests {
             assert!((0.5 * r.iter().map(|x| x * x).sum::<f64>() - f).abs() < 30.0); // f adds constant terms
             let (m, n, _) = mat_of(fitResidualJacobian(p, th.as_ptr(), 4));
             assert_eq!((m, n), (28, 4));
+            // residual table: [time, measurement, simulation, sigma, residual, standardized], data minus model
+            let sim = vec_of(fitSimulateMeasurements(p, th.as_ptr(), 4));
+            let (tr, tc, t) = mat_of(fitGetResidualTable(p, th.as_ptr(), 4));
+            assert_eq!((tr, tc), (28, 6));
+            for q in 0..28 {
+                let row = &t[q * 6..q * 6 + 6];
+                assert_eq!(row[2].to_bits(), sim[q].to_bits());
+                assert_eq!(row[4], row[1] - row[2]);
+                assert!((row[5] + r[q]).abs() < 1e-12 * r[q].abs().max(1.0), "{q}: {} vs {}", row[5], -r[q]);
+            }
+            let (obs_ids, cond_ids) = (fitGetMeasurementObservableIds(p), fitGetMeasurementConditionIds(p));
+            assert_eq!(((*obs_ids).Count, (*cond_ids).Count), (28, 28));
+            freeStringArray(obs_ids);
+            freeStringArray(cond_ids);
             // wrong length: an error, not a crash
             assert!(!fitObjective(p, th.as_ptr(), 3, &mut f));
             assert!(err().contains("expected 4 parameter values"), "{}", err());

@@ -268,6 +268,28 @@ class Problem:
         """The simulated observable of every measurement, in measurement order."""
         return self._p.simulate_measurements(self._theta(theta))
 
+    def residual_table(self, theta):
+        """Residuals at theta (pandas DataFrame): the measurement table with columns simulation, sigma, residual
+        (measurement - simulation) and standardized_residual ((h(measurement) - h(simulation)) / sigma, h the
+        observable's transformation). Data minus model, the usual sign for residual plots (residuals() is model
+        minus data, for least squares). Defined for every problem; when model and noise model fit the data, the
+        standardized residuals scatter as N(0, 1) (normal noise). Computed by the library (C: fitGetResidualTable)."""
+        df = self.measurement_table()
+        t = np.asarray(self._p.residual_table(self._theta(theta)))
+        for k, name in enumerate(['simulation', 'sigma', 'residual', 'standardized_residual']):
+            df[name] = t[:, k + 1]
+        return df
+
+    def plot_residuals(self, theta, standardized=True, kind='time', ax=None):
+        """Plot the residuals at theta, one colour per observable: kind 'time' (against time; steady-state
+        measurements are left out), 'fitted' (against the simulated value) or 'qq' (normal quantile plot of all
+        of them). Standardized by default, since observables may differ in scale. Needs matplotlib and pandas."""
+        df = self.residual_table(theta)
+        col = 'standardized_residual' if standardized else 'residual'
+        groups = [(o, g['time'].to_numpy(), g['simulation'].to_numpy(), g[col].to_numpy())
+                  for o, g in df.groupby('observableId', sort=False)]
+        return _plot_residuals(groups, kind, standardized, 'time', ax)
+
     # ------------------------------------------------------------ fitting and uncertainty
 
     def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
@@ -823,6 +845,39 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
                          sbml=sbml, x_values=times, x=x, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic, profile=prof)
 
 
+def _plot_residuals(groups, kind, standardized, xlabel, ax):
+    """Residual plot of groups [(label, x, fitted, residual)]: kind 'time' (against x), 'fitted' or 'qq'."""
+    import matplotlib.pyplot as plt
+    if kind not in ('time', 'fitted', 'qq'):
+        raise ValueError(f"kind: {kind!r} (use 'x' or 'time', 'fitted' or 'qq')")
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 4))
+    ylabel = 'standardized residual' if standardized else 'residual (data - fit)'
+    if kind == 'qq':
+        from statistics import NormalDist
+        allr = np.concatenate([r for *_, r in groups])
+        allr = np.sort(allr[np.isfinite(allr)])
+        n = len(allr)
+        q = np.array([NormalDist().inv_cdf((i + 0.5) / n) for i in range(n)])
+        ax.plot(q, allr, 'o', ms=4)
+        s = 1.0 if standardized else (float(np.std(allr, ddof=1)) if n > 1 else 1.0)
+        ax.plot(q[[0, -1]], s * q[[0, -1]], '-', color='0.4', lw=1)
+        ax.set_xlabel('normal quantile')
+        ax.set_ylabel(ylabel)
+        return ax
+    for k, (label, x, fitted, r) in enumerate(groups):
+        ax.plot(x if kind == 'time' else fitted, r, 'o', ms=4, color=f'C{k % 10}', label=label)
+    ax.axhline(0.0, color='0.4', lw=1)
+    if standardized:
+        for y in (-2.0, 2.0):
+            ax.axhline(y, color='0.6', lw=0.8, ls='--')
+    ax.set_xlabel(xlabel if kind == 'time' else 'fitted value')
+    ax.set_ylabel(ylabel)
+    if len(groups) > 1:
+        ax.legend()
+    return ax
+
+
 @dataclass(repr=False)
 class ModelFit:
     """The result of fit_model.
@@ -933,6 +988,37 @@ class ModelFit:
         ax.set_xlabel(self.x)
         ax.legend()
         return ax
+
+    def residuals(self, standardized=False):
+        """{measured quantity: residuals}, data minus fit, laid out as `data` (NaN where a value is missing), so
+        r.residuals()['S1'] goes with r.x_values. standardized: divided by the measurement error (sigma), which
+        makes quantities of different scales comparable; when the model fits, these scatter about 0 with
+        standard deviation about 1. Computed by the library (Problem.residual_table)."""
+        return self._by_column(4 if standardized else 3)
+
+    def _by_column(self, k):
+        """Column k of the library's residual table (1 simulation, 3 residual, 4 standardized), laid out as data:
+        the problem's measurements are, per data column, its non-missing values in order."""
+        t = np.asarray(self.problem._p.residual_table(self.problem._theta(self.result.best)))
+        out, q = {}, 0
+        for name, v in self.data.items():
+            ok = ~np.isnan(v)
+            r = np.full(len(v), np.nan)
+            r[ok] = t[q:q + int(ok.sum()), k]
+            q += int(ok.sum())
+            out[name] = r
+        return out
+
+    def plot_residuals(self, standardized=False, kind='x', ax=None):
+        """Plot the residuals (data minus fit), one colour per measured quantity: kind 'x' (against x, the time by
+        default), 'fitted' (against the fitted value) or 'qq' (normal quantile plot: points near the line when
+        the errors are normal). A good fit scatters evenly about zero with no trend. Needs matplotlib."""
+        res, sim = self.residuals(standardized), self._by_column(1)
+        groups = []
+        for name, v in self.data.items():
+            ok = ~np.isnan(v)
+            groups.append((name, self.x_values[ok], sim[name][ok], res[name][ok]))
+        return _plot_residuals(groups, 'time' if kind == 'x' else kind, standardized, self.x, ax)
 
     def __repr__(self):
         agree = self.result.n_at_best()

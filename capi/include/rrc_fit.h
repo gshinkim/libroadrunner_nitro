@@ -16,7 +16,7 @@
  * Covers: PEtab v1 tables or a problem built here; normal and Laplace noise; lin/log/log10 observable
  * transformations and parameter scales; condition overrides of parameters, initial values and compartment sizes
  * (sizes are fixed values, not estimated); observable and noise placeholders; pre-equilibration and steady-state
- * measurements (time INFINITY); objective, exact gradient, residuals and residual Jacobian; trust-region
+ * measurements (time INFINITY); objective, exact gradient, residuals, residual Jacobian and residual tables; trust-region
  * reflective least squares or L-BFGS-B from Latin hypercube multistart, or a global method (particle swarm,
  * differential evolution, SHADE) followed by local polishing; Fisher-information intervals. Features of later
  * stages (priors, events) are refused with an error, never ignored.
@@ -134,6 +134,21 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitResidualJacobian(FitProblemHandle p
 
 /** Simulated observable of every measurement at theta, in measurement order. */
 C_DECL_SPEC RRVectorPtr rrcCallConv fitSimulateMeasurements(FitProblemHandle p, const double* theta, int n);
+
+/** Residuals for diagnostics and plots at theta: one row per measurement, in measurement order, with columns
+ *  [time, measurement, simulation, sigma, residual, standardized residual]. residual = measurement - simulation;
+ *  standardized residual = (h(measurement) - h(simulation)) / sigma, h the observable's transformation (lin, log,
+ *  log10). Data minus model (the usual sign for residual plots; fitResiduals, for least squares, is model minus
+ *  data). Defined for every problem, not only least squares; when model and noise model fit the data, the
+ *  standardized residuals scatter as N(0, 1) (normal noise). Time INFINITY: a steady-state measurement. With
+ *  fitGetMeasurementObservableIds / fitGetMeasurementConditionIds to group the rows. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetResidualTable(FitProblemHandle p, const double* theta, int n);
+
+/** The observable of every measurement, in measurement order. */
+C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementObservableIds(FitProblemHandle p);
+
+/** The simulation condition of every measurement, in measurement order. */
+C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementConditionIds(FitProblemHandle p);
 
 /* ------------------------------------------------------------------ optimization */
 

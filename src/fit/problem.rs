@@ -1115,6 +1115,23 @@ impl Problem {
         })
     }
 
+    /// Residuals for diagnostics at theta, one row per measurement in measurement order:
+    /// [measurement, simulation, sigma, residual, standardized residual], with residual = measurement - simulation
+    /// and standardized residual = (h(measurement) - h(simulation)) / sigma, h the observable's transformation
+    /// (lin, log, log10). Data minus model, the usual sign for residual plots (the residuals of `evaluate`, used by
+    /// least squares, are model minus data). Defined for every noise model, not only least squares: when model and
+    /// noise model fit the data, the standardized residuals scatter as N(0, 1) (normal noise) or as a Laplace
+    /// distribution of scale 1 (laplace noise).
+    pub fn residual_table(&self, theta: &[f64]) -> Result<Vec<[f64; 5]>, String> {
+        let (y, sig) = self.predict(theta)?;
+        Ok(self.measurements.iter().enumerate().map(|(q, ms)| {
+            let (ci, k) = self.loc[q];
+            let h = &self.observables[self.conds[ci].meas[k].1].transform;
+            let (m, s) = (ms.value, sig[q]);
+            [m, y[q], s, m - y[q], (h.h(m).0 - h.h(y[q]).0) / s]
+        }).collect())
+    }
+
     /// Simulated observables (y) of every measurement at theta, in measurement order.
     pub fn simulate_measurements(&self, theta: &[f64]) -> Result<Vec<f64>, String> {
         let stride = 2 + 2 * self.free.len();

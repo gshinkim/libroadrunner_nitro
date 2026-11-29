@@ -634,3 +634,43 @@ def test_model_fitter_errors(tmp_path):
     bad.write_text('time,S1,Sx\n0,0,0\n1,1,1\n')
     with pytest.raises(ValueError, match="'Sx' is not a species"):
         f.load_data(str(bad))
+
+
+def test_residual_table():
+    pytest.importorskip('pandas')
+    p = problem(noise=0.05)
+    th = TRUTH + 0.01
+    df = p.residual_table(th)
+    assert list(df.columns[-4:]) == ['simulation', 'sigma', 'residual', 'standardized_residual']
+    np.testing.assert_array_equal(df['simulation'], p.simulate(th))
+    np.testing.assert_array_equal(df['residual'], df['measurement'] - df['simulation'])
+    # standardized: the least-squares residuals with the opposite sign (data minus model), on the log10 scale for
+    # the transformed observable
+    np.testing.assert_allclose(df['standardized_residual'], -p.residuals(th), rtol=1e-12, atol=1e-14)
+    lg = df['observableId'] == 'S1_scaled'
+    np.testing.assert_allclose(df['standardized_residual'][lg],
+                               (np.log10(df['measurement'][lg]) - np.log10(df['simulation'][lg])) / 0.05, rtol=1e-12)
+
+
+def test_fit_model_residuals_and_plots():
+    import matplotlib
+    matplotlib.use('Agg')
+    y = Y10.copy()
+    y[3] = np.nan
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': y}, ['k1', 'k2'])
+    res, z = r.residuals()['S1'], r.residuals(standardized=True)['S1']
+    assert res.shape == y.shape and np.isnan(res[3]) and np.isnan(z[3])
+    ok = ~np.isnan(y)
+    sim = np.asarray(r.simulate())
+    # data minus fit, against the fitted curve at the data times
+    np.testing.assert_allclose(res[ok], y[ok] - np.interp(T10[ok], sim[:, 0], sim[:, 1]), atol=1e-3 * np.nanmax(np.abs(y)))
+    np.testing.assert_allclose(z[ok], res[ok] / r.sigma, rtol=1e-12)
+    # sigma estimated as sqrt(SSR / (n - k)): the standardized residuals' sum of squares is n - k
+    assert np.sum(z[ok] ** 2) == pytest.approx(ok.sum() - 2, rel=1e-9)
+    for kind in ('x', 'fitted', 'qq'):
+        ax = r.plot_residuals(kind=kind)
+        assert len(ax.lines) >= 2
+    with pytest.raises(ValueError, match='kind'):
+        r.plot_residuals(kind='bogus')
+    ax = problem(noise=0.05).plot_residuals(TRUTH, kind='time')
+    assert len(ax.get_legend().get_texts()) == 2

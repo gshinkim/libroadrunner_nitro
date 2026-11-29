@@ -198,6 +198,16 @@ impl PyFitProblem {
         arr(py, y, &[m])
     }
 
+    /// Residual table [measurements, 5]: measurement, simulation, sigma, residual (measurement - simulation),
+    /// standardized residual ((h(measurement) - h(simulation)) / sigma), in measurement order.
+    fn residual_table<'py>(&mut self, py: Python<'py>, theta_: PyReadonlyArray1<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let p = self.get()?;
+        let t = theta(p, theta_)?;
+        let r = py.detach(|| p.residual_table(&t)).map_err(rerr)?;
+        let m = r.len();
+        arr(py, r.into_iter().flatten().collect(), &[m, 5])
+    }
+
     /// Multistart least squares, or a global method then local polishing. callback(finished, total, best) is
     /// called after each start, and during a global stage after each generation (evaluations, budget, best), from
     /// a worker thread holding the GIL; a true return value cancels. Returns a dict of per-start results, best first.

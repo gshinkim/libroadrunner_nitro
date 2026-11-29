@@ -87,6 +87,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn residual_table_matches_analytic_solution() {
+        // lin and log10 observables: data minus model, standardized on the transformed scale, the negative of the
+        // least-squares residuals
+        let mut p = Problem::new(decay_problem(0.02)).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let theta = [0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0];
+        let t = p.residual_table(&theta).unwrap();
+        let e = p.evaluate(&theta, false, true).unwrap();
+        assert_eq!(t.len(), p.measurements.len());
+        for (q, ms) in p.measurements.iter().enumerate() {
+            let (s10, k2) = match ms.condition.as_str() { "c2" => (12.0, 0.15), "c3" => (10.0, 0.3), _ => (10.0, 0.15) };
+            let (a, b) = decay(ms.time, s10, 0.6, k2);
+            let (y, sig) = if ms.observable == "obsA" { (a, 0.1) } else { (2.5 * b, 0.05) };
+            let [m, ys, s, r, z] = t[q];
+            assert_eq!(m, ms.value);
+            assert!((ys - y).abs() < 1e-7 * y.abs().max(1.0), "simulation {q}: {ys} vs {y}");
+            assert_eq!(s, sig);
+            assert!((r - (ms.value - ys)).abs() < 1e-15 * ms.value.abs().max(1.0));
+            assert!((z + e.res[q]).abs() < 1e-12 * z.abs().max(1.0), "standardized {q}: {z} vs {}", -e.res[q]);
+        }
+        // not least squares (sigma estimated): still defined, standardized by the estimated sigma
+        let mut def = decay_problem(0.02);
+        def.params[4].estimate = true;
+        let p = Problem::new(def).unwrap();
+        assert!(!p.least_squares);
+        let t = p.residual_table(&[0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0, 0.2]).unwrap();
+        for (q, ms) in p.measurements.iter().enumerate() {
+            if ms.observable == "obsA" {
+                assert_eq!(t[q][2], 0.2);
+                assert!((t[q][4] - t[q][3] / 0.2).abs() < 1e-12);
+            }
+        }
+    }
+
     fn fd_check(p: &Problem, theta: &[f64], tol: f64) {
         let e = p.evaluate(theta, true, p.least_squares).unwrap();
         let n = theta.len();
