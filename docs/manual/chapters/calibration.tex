@@ -76,8 +76,9 @@ this manual:
   \node[wfbox, right=of obs] (data) {Data\\[-1pt]\footnotesize \S\ref{sec:data}};
   \node[wfbox, below=of data] (objective) {Objective\\[-1pt]\footnotesize \S\ref{sec:objective}};
   \node[wfbox, below=of objective] (optimizer) {Optimizer\\[-1pt]\footnotesize \S\ref{sec:optimizers}};
-  \node[wfbox, left=of optimizer] (uncertainty) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}, \S\ref{sec:bands}};
-  \node[wfbox, left=of uncertainty] (validation) {Validation\\[-1pt]\footnotesize \S\ref{sec:residuals},
+  % the bottom row in the top row's columns, so the arrow from Validation to Model is vertical
+  \node[wfbox] (uncertainty) at (obs |- optimizer) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}, \S\ref{sec:bands}};
+  \node[wfbox] (validation) at (model |- optimizer) {Validation\\[-1pt]\footnotesize \S\ref{sec:residuals},
     \S\ref{sec:aic}};
   \draw[flow] (model) -- (obs);
   \draw[flow] (obs) -- (data);
