@@ -674,3 +674,69 @@ def test_fit_model_residuals_and_plots():
         r.plot_residuals(kind='bogus')
     ax = problem(noise=0.05).plot_residuals(TRUTH, kind='time')
     assert len(ax.get_legend().get_texts()) == 2
+
+
+def test_prediction_bands_fit_model():
+    # the first fit of the manual: linearized and bootstrap bands of S1 agree, the band holds the fitted curve
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    bl = r.prediction_bands()
+    assert bl.method == 'linear' and bl.value.shape == (201, 1) and bl.outputs == ['S1']
+    sim = np.asarray(r.simulate())
+    np.testing.assert_allclose(bl.value[:, 0], sim[:, 1], rtol=1e-4, atol=1e-6)
+    assert bl.upper[0, 0] - bl.lower[0, 0] < 1e-9  # S1(0) = 0 whatever the parameters
+    assert np.all(bl.lower[1:, 0] < bl.value[1:, 0]) and np.all(bl.value[1:, 0] < bl.upper[1:, 0])
+    bb = r.prediction_bands(method='bootstrap', n_bootstrap=400)
+    assert bb.method == 'ensemble' and bb.n_members == 400 and r.bootstrap_result is not None
+    w_lin, w_boot = (bl.upper - bl.lower)[1:, 0], (bb.upper - bb.lower)[1:, 0]
+    assert np.all(np.abs(w_boot / w_lin - 1) < 0.2), np.max(np.abs(w_boot / w_lin - 1))
+    np.testing.assert_allclose(bb.value[1:, 0], bl.value[1:, 0], atol=0.1 * np.max(w_lin))
+    v, lo, hi = bl['S1']
+    assert v is not None and lo.shape == (201,)
+    with pytest.raises(ValueError, match='method'):
+        r.prediction_bands(method='bogus')
+    # against another variable (a formula model): bands over x
+    s = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10])
+    v = 2.0 * s / (0.5 + s) * (1 + 0.03 * np.sin(7 * s))
+    rx = fit.fit_model('v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1', {'S': s, 'v': v}, ['Vmax', 'Km'], x='S')
+    bx = rx.prediction_bands(points=21)
+    assert bx.xlabel == 'S' and bx.x[0] == pytest.approx(0.1) and bx.x[-1] == pytest.approx(10)
+    vm, km = rx.values['Vmax'], rx.values['Km']
+    np.testing.assert_allclose(bx.value[:, 0], vm * bx.x / (km + bx.x), rtol=1e-8)
+    assert np.all(bx.upper[:, 0] > bx.lower[:, 0])
+
+
+def test_prediction_bands_problem():
+    pytest.importorskip('pandas')
+    p = problem(noise=0.05)
+    r = p.fit(n_starts=4, seed=1)
+    th = r.best
+    times = [0.5, 3.0, 9.0, np.inf]
+    b = p.prediction_bands(th, ['S1_obs', 'S1 * 2'], times, 'half')
+    assert b.value.shape == (4, 2)
+    np.testing.assert_allclose(b.value[:, 1], 2 * b.value[:, 0], rtol=1e-8)
+    k1, k2 = 10 ** th[0], 10 ** th[1]
+    np.testing.assert_allclose(b.value[:3, 0], s1(np.array(times[:3]), 5.0, k1, k2), rtol=1e-6)
+    assert b.value[3, 0] == pytest.approx(k1 * 5.0 / k2, rel=1e-6)  # steady state
+    # the default covariance is the Fisher covariance; an explicit one gives the same bands
+    b2 = p.prediction_bands(th, ['S1_obs', 'S1 * 2'], times, 'half', cov=p.fisher(th).cov)
+    np.testing.assert_allclose(b2.upper, b.upper, rtol=1e-12)
+    # an ensemble of parameter vectors, or a bootstrap
+    e = p.prediction_bands(th, 'S1_obs', times, 'full', method='ensemble', ensemble=np.tile(th, (3, 1)))
+    np.testing.assert_allclose(e.lower, e.upper, rtol=1e-12)
+    bs = p.bootstrap(th, n=200, seed=2)
+    e2 = p.prediction_bands(th, 'S1_obs', times, 'full', method='ensemble', ensemble=bs)
+    assert e2.n_members == sum(bs.converged) and np.all(e2.upper >= e2.lower)
+    with pytest.raises(ValueError, match='ensemble'):
+        p.prediction_bands(th, 'S1_obs', times, 'full', method='ensemble')
+    with pytest.raises(ValueError):
+        p.prediction_bands(th, 'S1_obs', times, 'no_such_condition')
+
+
+def test_prediction_band_plot():
+    matplotlib = pytest.importorskip('matplotlib')
+    matplotlib.use('Agg')
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    ax = r.plot(bands='linear')
+    assert len(ax.collections) == 1  # the shaded band
+    ax = r.prediction_bands().plot()
+    assert len(ax.collections) == 1 and len(ax.lines) == 1

@@ -1115,6 +1115,24 @@ impl Problem {
         })
     }
 
+    /// Simulated observable (y) of every measurement at theta and its derivatives dy/dtheta (measurements x free
+    /// parameters, row-major, on the parameters' scales), in measurement order.
+    pub fn predict_sens(&self, theta: &[f64]) -> Result<(Vec<f64>, Vec<f64>), String> {
+        let nf = self.free.len();
+        let stride = 2 + 2 * nf;
+        self.with_scratch(|s| {
+            self.run(theta, true, s)?;
+            let mut y = Vec::with_capacity(self.loc.len());
+            let mut dy = Vec::with_capacity(self.loc.len() * nf);
+            for &(ci, k) in &self.loc {
+                let p = &s.conds[ci].pred[k * stride..(k + 1) * stride];
+                y.push(p[0]);
+                dy.extend_from_slice(&p[2..2 + nf]);
+            }
+            Ok((y, dy))
+        })
+    }
+
     /// Residuals for diagnostics at theta, one row per measurement in measurement order:
     /// [measurement, simulation, sigma, residual, standardized residual], with residual = measurement - simulation
     /// and standardized residual = (h(measurement) - h(simulation)) / sigma, h the observable's transformation

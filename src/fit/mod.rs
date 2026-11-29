@@ -7,11 +7,13 @@
 //! - `global`: particle swarm (SPSO-2011), differential evolution (DE/rand/1/bin) and SHADE.
 //! - `profile`: profile likelihood intervals and identifiability.
 //! - `bootstrap`: nonparametric and parametric bootstrap, percentile intervals.
+//! - `predict`: chosen outputs at chosen times, linearized and ensemble prediction bands.
 pub mod bootstrap;
 pub mod global;
 pub mod lbfgsb;
 pub mod optimize;
 pub mod petab;
+pub mod predict;
 pub mod problem;
 pub mod profile;
 #[cfg(feature = "python")]
@@ -20,6 +22,7 @@ pub mod trf;
 
 pub use bootstrap::{bootstrap, Bootstrap, BootstrapOptions, Kind, Replicate};
 pub use global::{Global, GlobalOptions, GlobalResult};
+pub use predict::{PredPoint, Prediction};
 pub use optimize::{fisher, fit, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
 pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
 pub use problem::{Data, Eval, Measurement, Prior, PriorKind, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
@@ -281,6 +284,66 @@ mod tests {
                 condition: "c".into(), observable: "y".into(), time: t,
                 value: 5.0 * (-0.3 * t).exp() + 0.05 * ((q as f64) * 2.3).sin(), ..Default::default() }).collect(),
         }
+    }
+
+    #[test]
+    fn prediction_matches_analytic_solution() {
+        // A(t) = A0 exp(-k t), theta = [A0 (lin), log10 k]: values, sensitivities, both bands
+        let def = exp_problem();
+        let times = [0.0, 1.0, 2.5, 6.0, 12.0];
+        let mut pts = vec![];
+        for &t in &times {
+            pts.push(PredPoint { condition: "c".into(), preeq: String::new(), output: "y".into(), time: t });
+            pts.push(PredPoint { condition: "c".into(), preeq: String::new(), output: "2*A + k".into(), time: t });
+        }
+        let pr = Prediction::new(&def, &[], &pts, 1e-11, 1e-14).unwrap();
+        let (a0, k) = (4.0f64, 0.25f64);
+        let theta = [a0, k.log10()];
+        let (y, dy) = pr.values_sens(&theta).unwrap();
+        let ln10 = std::f64::consts::LN_10;
+        for (q, &t) in times.iter().enumerate() {
+            let a = a0 * (-k * t).exp();
+            let (da0, dk) = ((-k * t).exp(), -t * a * k * ln10); // d/dA0, d/dlog10 k
+            for (i, (v, d0, d1)) in [(a, da0, dk), (2.0 * a + k, 2.0 * da0, 2.0 * dk + k * ln10)].into_iter().enumerate() {
+                let r = 2 * q + i;
+                assert!((y[r] - v).abs() < 1e-8 * v.abs().max(1.0), "value {r}: {} vs {v}", y[r]);
+                assert!((dy[2 * r] - d0).abs() < 1e-7 * d0.abs().max(1.0), "d/dA0 {r}: {} vs {d0}", dy[2 * r]);
+                assert!((dy[2 * r + 1] - d1).abs() < 1e-7 * d1.abs().max(1.0), "d/dlogk {r}: {} vs {d1}", dy[2 * r + 1]);
+            }
+        }
+        // linearized band: sd^2 = g' C g, band value +/- 1.96 sd at 95%
+        let cov = [0.04, -0.001, -0.001, 0.0009];
+        let lin = pr.linear(&theta, &cov, 0.95).unwrap();
+        for (r, b) in lin.iter().enumerate() {
+            let g = &dy[2 * r..2 * r + 2];
+            let sd = (g[0] * g[0] * cov[0] + 2.0 * g[0] * g[1] * cov[1] + g[1] * g[1] * cov[3]).sqrt();
+            assert!((b[1] - sd).abs() < 1e-12 * sd.max(1e-300) && (b[3] - b[0] - 1.959964 * sd).abs() < 1e-5 * sd.max(1e-12));
+        }
+        // ensemble of identical members: a band of zero width at the value
+        let (same, failed) = pr.ensemble(&[theta, theta, theta].concat(), 0.95).unwrap();
+        assert_eq!(failed, 0);
+        for (b, v) in same.iter().zip(&y) { assert!(b.iter().all(|x| (x - v).abs() < 1e-12 * v.abs().max(1.0))); }
+        // a Gaussian ensemble with a small covariance: close to the linearized band
+        let small: Vec<f64> = cov.iter().map(|c| c * 1e-4).collect();
+        let (l00, l10) = (small[0].sqrt(), small[1] / small[0].sqrt());
+        let l11 = (small[3] - l10 * l10).sqrt();
+        let mut rng = crate::model::Rng::new(5);
+        let gauss = |r: &mut crate::model::Rng| (-2.0 * r.unif().ln()).sqrt() * (2.0 * std::f64::consts::PI * r.unif()).cos();
+        let members: Vec<f64> = (0..4000).flat_map(|_| {
+            let (e0, e1) = (gauss(&mut rng), gauss(&mut rng));
+            [theta[0] + l00 * e0, theta[1] + l10 * e0 + l11 * e1]
+        }).collect();
+        let (ens, _) = pr.ensemble(&members, 0.95).unwrap();
+        let lin_small = pr.linear(&theta, &small, 0.95).unwrap();
+        for (r, (e, l)) in ens.iter().zip(&lin_small).enumerate() {
+            let w = l[3] - l[2];
+            if w == 0.0 { continue; } // a point that does not depend on the parameters has no band
+            assert!(((e[2] - e[1]) - w).abs() < 0.08 * w, "width {r}: ensemble {} vs linear {w}", e[2] - e[1]);
+            assert!((e[0] - l[0]).abs() < 0.05 * w, "median {r}");
+        }
+        // errors: unknown condition, wrong covariance size
+        assert!(Prediction::new(&def, &[], &[PredPoint { condition: "nope".into(), preeq: String::new(), output: "A".into(), time: 1.0 }], 1e-8, 1e-12).is_err());
+        assert!(pr.linear(&theta, &[1.0], 0.95).is_err());
     }
 
     #[test]

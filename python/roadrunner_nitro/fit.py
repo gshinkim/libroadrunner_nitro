@@ -280,6 +280,23 @@ class Problem:
             df[name] = t[:, k + 1]
         return df
 
+    def prediction_bands(self, theta, outputs, times, condition, preequilibration=None, method='linear', level=0.95,
+                         cov=None, ensemble=None):
+        """Confidence bands of model outputs at theta: each output (an observable id, or a formula over model
+        symbols such as 'S1' or 'S1 + S2') at each time (inf: the steady state) in a condition, optionally started from
+        the steady state of a pre-equilibration condition. method 'linear': from a covariance of theta (cov; default
+        the Fisher covariance at theta, least-squares problems), the output +/- z sd with sd from the output's exact
+        derivatives; fast, exact for a model linear in its parameters. method 'ensemble': the outputs simulated at
+        each parameter vector of `ensemble` (a BootstrapResult, whose converged replicates are used, or an array
+        members x parameters on the parameter scales), with their median and percentile interval; valid for
+        nonlinear models. Bands of the model output, without measurement noise. Computed by the library (C:
+        fitCreatePrediction). Returns PredictionBands."""
+        outputs = [outputs] if isinstance(outputs, str) else list(outputs)
+        times = np.atleast_1d(np.asarray(times, dtype=float))
+        points = [(condition, preequilibration or '', o, float(t)) for t in times for o in outputs]
+        return _bands(self, self._p.prediction(points), self._theta(theta), times, outputs, method, level, cov, ensemble,
+                      'time')
+
     def plot_residuals(self, theta, standardized=True, kind='time', ax=None):
         """Plot the residuals at theta, one colour per observable: kind 'time' (against time; steady-state
         measurements are left out), 'fitted' (against the simulated value) or 'qq' (normal quantile plot of all
@@ -845,6 +862,75 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
                          sbml=sbml, x_values=times, x=x, data=cols, k=k_ic, aic=aic, aicc=aicc, bic=bic, profile=prof)
 
 
+def _bands(problem, pred, theta, xs, outputs, method, level, cov, ensemble, xlabel):
+    """PredictionBands from a core prediction whose points are every output at every x (x-major)."""
+    nx, no = len(xs), len(outputs)
+    if method == 'linear':
+        if cov is None:
+            if not problem.least_squares:
+                raise ValueError("method='linear' needs a covariance: give cov=, or use an ensemble (method='ensemble' "
+                                 "with a bootstrap)")
+            cov = problem.fisher(theta, level).cov
+        cov = np.ascontiguousarray(cov, dtype=float)
+        b = np.asarray(pred.linear(theta, cov.ravel(), float(level))).reshape(nx, no, 4)
+        return PredictionBands(x=np.asarray(xs), outputs=outputs, value=b[:, :, 0], lower=b[:, :, 2], upper=b[:, :, 3],
+                               sd=b[:, :, 1], method='linear', level=level, xlabel=xlabel)
+    if method in ('ensemble', 'bootstrap'):
+        if ensemble is None:
+            raise ValueError("method='ensemble' needs ensemble= (a BootstrapResult or an array of parameter vectors)")
+        if isinstance(ensemble, BootstrapResult):
+            members = np.asarray(ensemble.x)[np.asarray(ensemble.converged, dtype=bool)]
+        else:
+            members = np.atleast_2d(np.asarray(ensemble, dtype=float))
+        b, failed = pred.ensemble(np.ascontiguousarray(members).ravel(), float(level))
+        b = np.asarray(b).reshape(nx, no, 3)
+        return PredictionBands(x=np.asarray(xs), outputs=outputs, value=b[:, :, 0], lower=b[:, :, 1], upper=b[:, :, 2],
+                               method='ensemble', level=level, n_failed=int(failed), n_members=len(members), xlabel=xlabel)
+    raise ValueError(f"method: {method!r} (use 'linear' or 'ensemble')")
+
+
+@dataclass(repr=False)
+class PredictionBands:
+    """Confidence bands of model outputs: x (the times, or the values of the independent variable), outputs (their
+    names), and value, lower, upper as arrays [len(x), outputs]. value is the output at the fit (method 'linear') or
+    the ensemble's median (method 'ensemble'); sd the linearized standard deviation (None for an ensemble);
+    n_members and n_failed the ensemble's size and the members that failed to simulate. Bands of the model output,
+    not intervals for new measurements."""
+    x: np.ndarray
+    outputs: list
+    value: np.ndarray
+    lower: np.ndarray
+    upper: np.ndarray
+    method: str
+    level: float
+    sd: object = None
+    n_members: int = 0
+    n_failed: int = 0
+    xlabel: str = 'time'
+
+    def __getitem__(self, output):
+        """(value, lower, upper) of one output."""
+        k = self.outputs.index(output)
+        return self.value[:, k], self.lower[:, k], self.upper[:, k]
+
+    def plot(self, ax=None):
+        """Each output as a line with its band shaded. Needs matplotlib."""
+        import matplotlib.pyplot as plt
+        if ax is None:
+            _, ax = plt.subplots(figsize=(6, 4))
+        for k, name in enumerate(self.outputs):
+            c = f'C{k % 10}'
+            ax.fill_between(self.x, self.lower[:, k], self.upper[:, k], color=c, alpha=0.2, lw=0)
+            ax.plot(self.x, self.value[:, k], '-', color=c, label=name)
+        ax.set_xlabel(self.xlabel)
+        ax.legend()
+        return ax
+
+    def __repr__(self):
+        how = 'linearized' if self.method == 'linear' else f'ensemble of {self.n_members} ({self.n_failed} failed)'
+        return (f'<PredictionBands: {len(self.outputs)} output(s) at {len(self.x)} points, {self.level:.0%}, {how}>')
+
+
 def _plot_residuals(groups, kind, standardized, xlabel, ax):
     """Residual plot of groups [(label, x, fitted, residual)]: kind 'time' (against x), 'fitted' or 'qq'."""
     import matplotlib.pyplot as plt
@@ -915,6 +1001,7 @@ class ModelFit:
     profile: object = None
     sigma_joint: bool = False
     x: str = 'time'
+    bootstrap_result: object = None  # the bootstrap behind prediction_bands(method='bootstrap'), once made
 
     @property
     def times(self):
@@ -975,19 +1062,63 @@ class ModelFit:
             rows.append([v] + [rr.getValue(c) for c in sels])
         return NamedArray(np.array(rows), colnames=[self.x] + sels)
 
-    def plot(self, ax=None):
-        """Data (points) and the fitted model (lines), one colour per measured quantity. Needs matplotlib."""
+    def plot(self, ax=None, bands=None):
+        """Data (points) and the fitted model (lines), one colour per measured quantity. bands: None, 'linear' or
+        'bootstrap' (prediction_bands with that method and its defaults), or a PredictionBands to draw: the band is
+        shaded around each curve. Needs matplotlib."""
         import matplotlib.pyplot as plt
         if ax is None:
             _, ax = plt.subplots(figsize=(6, 4))
+        if isinstance(bands, str):
+            bands = self.prediction_bands(method=bands)
         sim = np.asarray(self.simulate())
         for q, (name, vals) in enumerate(self.data.items()):
             c = f'C{q % 10}'
+            if bands is not None and name in bands.outputs:
+                _, lo, hi = bands[name]
+                ax.fill_between(bands.x, lo, hi, color=c, alpha=0.2, lw=0)
             ax.plot(self.x_values, vals, 'o', color=c, label=f'{name} data')
             ax.plot(sim[:, 0], sim[:, q + 1], '-', color=c, label=f'{name} fit')
         ax.set_xlabel(self.x)
         ax.legend()
         return ax
+
+    def prediction_bands(self, method='linear', level=None, points=201, end=None, n_bootstrap=1000, seed=0):
+        """Confidence bands of the fitted curves (every measured quantity) at `points` values of x from 0 (time) or
+        the smallest x in the data to `end` (default: the largest). method 'linear' (default): from the Fisher
+        covariance of the fit, fast; 'bootstrap': from a parametric bootstrap of n_bootstrap replicates (kept in
+        result.bootstrap_result and reused), the percentile band of the replicates' curves; slower, valid for
+        nonlinear models. level: default the fit's. Computed by the library. Returns PredictionBands."""
+        level = self.level if level is None else level
+        best = self.result.best
+        names = list(self.data)
+        if self.x == 'time':
+            hi = float(np.max(self.x_values)) if end is None else float(end)
+            xs = np.linspace(0.0, hi, points)
+            pred = self.problem._p.prediction([('data', '', n, float(t)) for t in xs for n in names])
+        else:
+            hi = float(np.max(self.x_values)) if end is None else float(end)
+            xs = np.linspace(float(np.min(self.x_values)), hi, points)
+            from .roadrunner import RoadRunner
+            rr = RoadRunner(self.sbml)
+            stateful = bool(rr.model.getFloatingSpeciesIds()) or bool(rr.getRateRuleIds())
+            t_read = float('inf') if stateful else 0.0
+            sym = _symbol(self.x)
+            conds = [(f'__band{i}', [(sym, float(v))]) for i, v in enumerate(xs)]
+            pred = self.problem._p.prediction([(f'__band{i}', '', n, t_read) for i in range(len(xs)) for n in names],
+                                              conds)
+        if method == 'linear':
+            if self.fisher is None:
+                raise ValueError("this fit's intervals are profile intervals (no Fisher covariance): use "
+                                 "method='bootstrap'")
+            return _bands(self.problem, pred, best, xs, names, 'linear', level, self.fisher.cov, None, self.x)
+        if method == 'bootstrap':
+            b = self.bootstrap_result
+            if b is None or len(b.x) != n_bootstrap:
+                b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level)
+                self.bootstrap_result = b
+            return _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
+        raise ValueError(f"method: {method!r} (use 'linear' or 'bootstrap')")
 
     def residuals(self, standardized=False):
         """{measured quantity: residuals}, data minus fit, laid out as `data` (NaN where a value is missing), so

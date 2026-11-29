@@ -4,7 +4,7 @@ use crate::api::{inst, run, st};
 use crate::types::*;
 use libc::{c_char, c_int, c_void};
 use roadrunner_nitro::fit::trf::Status;
-use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Prior, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Prior, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value, PredPoint, Prediction};
 use std::ptr::null_mut;
 
 type R<T> = Result<T, String>;
@@ -14,6 +14,7 @@ pub type FitOptionsHandle = *mut c_void;
 pub type FitResultHandle = *mut c_void;
 pub type FitProfileHandle = *mut c_void;
 pub type FitBootstrapHandle = *mut c_void;
+pub type FitPredictionHandle = *mut c_void;
 pub type FitProgressCallback = Option<unsafe extern "C" fn(c_int, c_int, f64, *mut c_void) -> c_int>;
 
 /// A problem: its definition, compiled on first use and again after a change.
@@ -564,6 +565,76 @@ pub unsafe extern "C" fn fitFreeBootstrap(h: FitBootstrapHandle) -> bool {
     run(false, || { if !h.is_null() { drop(Box::from_raw(h as *mut Bootstrap)); } Ok(true) })
 }
 
+// ---------------------------------------------------------------- predictions and bands
+
+/// A prediction over a grid: every output at every time, time-major (point = time index * outputs + output index).
+struct Pred { p: Prediction, times: Vec<f64>, nout: usize }
+
+unsafe fn pred<'a>(h: FitPredictionHandle) -> R<&'a Pred> { (h as *const Pred).as_ref().ok_or_else(|| "NULL prediction handle".to_string()) }
+
+#[no_mangle]
+pub unsafe extern "C" fn fitCreatePrediction(p: FitProblemHandle, conditionId: *const c_char, preequilibrationId: *const c_char,
+                                             nOutputs: c_int, outputs: *const *const c_char, nTimes: c_int, times: *const f64) -> FitPredictionHandle {
+    run(null_mut(), || {
+        let pr = prob(p)?;
+        let cond = st(conditionId)?;
+        let pre = opt_st(preequilibrationId);
+        if nOutputs <= 0 || nTimes <= 0 { return Err("a prediction needs at least one output and one time".into()); }
+        if outputs.is_null() { return Err("NULL outputs".into()); }
+        let outs: Vec<String> = (0..nOutputs as usize).map(|k| st(*outputs.add(k))).collect::<R<_>>()?;
+        let ts = doubles(times, nTimes)?;
+        let points: Vec<PredPoint> = ts.iter().flat_map(|&t| outs.iter().map(move |o| (t, o)))
+            .map(|(time, o)| PredPoint { condition: cond.clone(), preeq: pre.clone(), output: o.clone(), time }).collect();
+        let p = Prediction::new(&pr.def, &[], &points, pr.tol.0, pr.tol.1)?;
+        Ok(boxed(Pred { p, times: ts, nout: outs.len() }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetPredictionValues(h: FitPredictionHandle, theta_: *const f64, n: c_int) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let h = pred(h)?;
+        let y = h.p.values(&theta(&h.p.problem, theta_, n)?)?;
+        let data: Vec<f64> = h.times.iter().enumerate()
+            .flat_map(|(i, &t)| std::iter::once(t).chain(y[i * h.nout..(i + 1) * h.nout].iter().copied())).collect();
+        Ok(matrix(h.times.len(), h.nout + 1, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetPredictionBandsLinear(h: FitPredictionHandle, theta_: *const f64, n: c_int, cov: *const f64,
+                                                     level: f64) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let h = pred(h)?;
+        let t = theta(&h.p.problem, theta_, n)?;
+        let c = doubles(cov, n.saturating_mul(n))?;
+        let b = h.p.linear(&t, &c, level)?;
+        let data: Vec<f64> = b.iter().enumerate()
+            .flat_map(|(k, r)| [h.times[k / h.nout], (k % h.nout) as f64, r[0], r[1], r[2], r[3]]).collect();
+        Ok(matrix(b.len(), 6, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitGetPredictionBandsEnsemble(h: FitPredictionHandle, thetas: *const f64, members: c_int, n: c_int,
+                                                       level: f64, numFailed: *mut c_int) -> *mut RRDoubleMatrix {
+    run(null_mut(), || {
+        let h = pred(h)?;
+        if n as usize != h.p.n_free() { return Err(format!("expected {} parameter values per member, got {n}", h.p.n_free())); }
+        let t = doubles(thetas, members.saturating_mul(n))?;
+        let (b, failed) = h.p.ensemble(&t, level)?;
+        if !numFailed.is_null() { *numFailed = failed as c_int; }
+        let data: Vec<f64> = b.iter().enumerate()
+            .flat_map(|(k, r)| [h.times[k / h.nout], (k % h.nout) as f64, r[0], r[1], r[2]]).collect();
+        Ok(matrix(b.len(), 5, &data))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitFreePrediction(h: FitPredictionHandle) -> bool {
+    run(false, || { if !h.is_null() { drop(Box::from_raw(h as *mut Pred)); } Ok(true) })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn fitFreeProfile(h: FitProfileHandle) -> bool {
     run(false, || { if !h.is_null() { drop(Box::from_raw(h as *mut Profiles)); } Ok(true) })
@@ -730,6 +801,37 @@ mod tests {
             let (fr, fc, fi) = mat_of(fitFisherIntervals(p, x.as_ptr(), 4, 0.95));
             assert_eq!((fr, fc), (4, 5));
             for k in 0..4 { assert!(fi[k * 5 + 2] < x[k] && x[k] < fi[k * 5 + 3] && fi[k * 5 + 4] == 1.0); }
+
+            // predictions: an observable and a formula at three times in condition c2, values and bands
+            let (oa, of) = (c("A"), c("S1 + S2"));
+            let pt = [1.0, 4.0, 8.0];
+            let ph = fitCreatePrediction(p, c("c2").as_ptr(), std::ptr::null(), 2, [oa.as_ptr(), of.as_ptr()].as_ptr(), 3, pt.as_ptr());
+            assert!(!ph.is_null(), "{}", err());
+            let (vr, vc, vals) = mat_of(fitGetPredictionValues(ph, x.as_ptr(), 4));
+            assert_eq!((vr, vc), (3, 3));
+            let (s10, k1) = (x[3], 10f64.powf(x[0]));
+            for i in 0..3 {
+                assert_eq!(vals[i * 3], pt[i]);
+                assert!((vals[i * 3 + 1] - s10 * (-k1 * pt[i]).exp()).abs() < 1e-5 * s10, "{i}: {}", vals[i * 3 + 1]);
+            }
+            let (_, _, cov) = mat_of(fitFisherCovariance(p, x.as_ptr(), 4));
+            let (lr, lc, lin) = mat_of(fitGetPredictionBandsLinear(ph, x.as_ptr(), 4, cov.as_ptr(), 0.95));
+            assert_eq!((lr, lc), (6, 6));
+            for k in 0..6 {
+                let row = &lin[k * 6..k * 6 + 6];
+                assert_eq!((row[0], row[1]), (pt[k / 2], (k % 2) as f64));
+                assert_eq!(row[2], vals[(k / 2) * 3 + 1 + k % 2]);
+                assert!(row[3] > 0.0 && row[4] < row[2] && row[2] < row[5], "{row:?}");
+            }
+            // an ensemble of the fit three times: zero-width bands at the values
+            let ens: Vec<f64> = [x.clone(), x.clone(), x.clone()].concat();
+            let mut nf = -1;
+            let (er, ec, eb) = mat_of(fitGetPredictionBandsEnsemble(ph, ens.as_ptr(), 3, 4, 0.95, &mut nf));
+            assert_eq!((er, ec, nf), (6, 5, 0));
+            for k in 0..6 { assert!((eb[k * 5 + 3] - eb[k * 5 + 2]).abs() < 1e-12 && (eb[k * 5 + 4] - lin[k * 6 + 2]).abs() < 1e-9); }
+            assert!(fitGetPredictionBandsLinear(ph, x.as_ptr(), 4, cov.as_ptr(), 1.5).is_null());
+            assert!(fitCreatePrediction(p, c("nope").as_ptr(), std::ptr::null(), 1, [oa.as_ptr()].as_ptr(), 1, pt.as_ptr()).is_null());
+            assert!(fitFreePrediction(ph));
 
             // a global method, then polishing
             let og = fitCreateOptions();
