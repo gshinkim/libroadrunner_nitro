@@ -268,10 +268,12 @@ pub struct Work {
 pub struct SensSetup {
     pub ks: Vec<usize>, pub(crate) tape: Tape, pub(crate) at: Vec<(u32, u32)>,
     pub(crate) sw: Tape, pub(crate) sw_at: Vec<(u32, u32)>,
-    /// events: (event, assignment index among its state assignments, what) of each derivative of an assigned value
+    /// events: (event, assignment index (in the event's assignments), what) of each derivative of an assigned value
     /// on the switch tape after the comparisons' (what: a state index, nx + a direction parameter index, or
     /// u32::MAX for time)
     pub(crate) ev_at: Vec<(u32, u32, u32)>,
+    /// some event assigns a direction parameter: the coefficients c jump there, and are recorded at output times
+    pub(crate) c_moves: bool,
 }
 
 /// Forward sensitivities along `nd` directions, integrated with the state by its BDF steps (the staggered direct
@@ -283,10 +285,14 @@ pub struct SensState {
     pub nd: usize,
     /// nd x nx: s(t0) on entry, the current sensitivities during a run
     pub s: Vec<f64>,
-    /// nd x len(ks): the direction coefficients
+    /// nd x len(ks): the direction coefficients d p_{ks[q]} / d theta_f, set before a run; an event that assigns
+    /// parameter ks[q] changes its column during the run (piecewise constant)
     pub c: Vec<f64>,
     /// after a run: s at every output time, len(times) x nd x nx
     pub out: Vec<f64>,
+    /// after a run in which c can move (an event assigns a direction parameter): c at every output time,
+    /// len(times) x nd x len(ks); empty otherwise
+    pub out_c: Vec<f64>,
     nk: usize,
     ds: Vec<f64>, // nd x (BDF_MAX + 3) x nx: BDF differences per direction
     pt: Vec<f64>, // parameter-tape registers
@@ -331,12 +337,20 @@ impl SensState {
     fn record_current(&mut self, q: usize) {
         let n = self.s.len();
         self.out[q * n..(q + 1) * n].copy_from_slice(&self.s);
+        self.record_c(q);
     }
     fn record_interp(&mut self, b: &Bdf, nx: usize, q: usize, te: f64) {
         let n = self.s.len();
         let mut o = std::mem::take(&mut self.out);
         for f in 0..self.nd { self.interp(b, nx, f, te, &mut o[q * n + f * nx..q * n + (f + 1) * nx]); }
         self.out = o;
+        self.record_c(q);
+    }
+    /// c at output q (piecewise constant: its current value), when it can move
+    fn record_c(&mut self, q: usize) {
+        if !self.setup.c_moves { return; }
+        let n = self.c.len();
+        self.out_c[q * n..(q + 1) * n].copy_from_slice(&self.c);
     }
     fn interp_into_s(&mut self, b: &Bdf, nx: usize, te: f64) {
         let mut s = std::mem::take(&mut self.s);
@@ -1645,19 +1659,25 @@ impl Model {
                 self.aux_at(hist, ra, s, t);
                 for (&(i, r), &v0) in ev.rescale.iter().zip(&vold) { s[i as usize] *= v0 / ra[r as usize]; }
             }
-            // sensitivities jump: assigned states s+ = h_x (s- + f- dtau) + h_p c + (h_t - f+) dtau, the others
-            // s+ = s- + (f- - f+) dtau, with dtau the shift of the event time when a crossing triggered it here
-            // (0 for an event at a fixed time). Only states are assigned here (events_sens_support).
+            // sensitivities jump: assigned states s+ = h_x (s- + f- dtau) + h_p c- + (h_t - f+) dtau, the other
+            // states s+ = s- + (f- - f+) dtau, with dtau the shift of the event time when a crossing triggered it
+            // here (0 for an event at a fixed time). An assigned direction parameter ks[q] (constant until the
+            // next event, so no f+ term) takes c+[q] = h_x (s- + f- dtau) + h_p c- + h_t dtau. Every new value is
+            // computed from the values before the event, then written (SBML: assignments see the old values).
             if let (Some(d), Some(st)) = (jump, sens.as_deref_mut()) {
                 self.rates_at(hist, rr, v, s, t);
                 self.rhs(v, dy);
-                let targets: Vec<usize> = ev.asg.iter().map(|&(tg, _)| tg as usize).collect();
+                // each target: Ok(state index) or Err(its column q in c; None if not a direction parameter)
+                let targets: Vec<Result<usize, Option<usize>>> = ev.asg.iter().map(|&(tg, _)| {
+                    let tg = tg as usize;
+                    if tg < nx { Ok(tg) } else { Err(st.setup.ks.iter().position(|&k| k == tg - nx)) }
+                }).collect();
                 let use_dt = st.dtau_t == t;
                 let mut nv = vec![0.0; targets.len()];
                 for f in 0..st.nd {
                     let dtau = if use_dt { st.dtau[f] } else { 0.0 };
                     let base = f * nx;
-                    for (a, &tg) in targets.iter().enumerate() { nv[a] = -dy[tg] * dtau; }
+                    for (a, tg) in targets.iter().enumerate() { nv[a] = match tg { Ok(i) => -dy[*i] * dtau, Err(_) => 0.0 }; }
                     for &(a, what, dv) in &d {
                         nv[a as usize] += match what {
                             u32::MAX => dv * dtau,
@@ -1666,7 +1686,15 @@ impl Model {
                         };
                     }
                     if dtau != 0.0 { for j in 0..nx { st.s[base + j] += (f0[j] - dy[j]) * dtau; } }
-                    for (a, &tg) in targets.iter().enumerate() { st.s[base + tg] = nv[a]; }
+                    for (a, tg) in targets.iter().enumerate() {
+                        match tg {
+                            Ok(i) => st.s[base + i] = nv[a],
+                            Err(Some(q)) => st.c[f * st.nk + q] = nv[a],
+                            // a parameter outside the directions whose new value depends on them: its derivative
+                            // cannot be carried (the directions must include every assigned parameter)
+                            Err(None) => if nv[a] != 0.0 { st.failed = true; },
+                        }
+                    }
                 }
             }
             fired = true;
@@ -2638,7 +2666,7 @@ impl Model {
         setup.tape.prep(&mut pt);
         let mut swr = setup.sw.regs();
         setup.sw.prep(&mut swr);
-        SensState { setup, nd, s: z(nd * nx), c: z(nd * nk), out: vec![], nk, ds: z(nd * (BDF_MAX + 3) * nx), pt,
+        SensState { setup, nd, s: z(nd * nx), c: z(nd * nk), out: vec![], out_c: vec![], nk, ds: z(nd * (BDF_MAX + 3) * nx), pt,
                     jf: z(nx * nx), piv: vec![0; nx], lo: vec![], up: vec![], yp: z(nd * nx), psi: z(nd * nx), r: z(nd * nx),
                     b: z(nd * nx), wv: z(nd * self.nv), tmp: z(BDF_MAX + 3),
                     swr, gx: z(nx), gp: z(nk), dtau: z(nd), dtau_t: f64::NAN, failed: false }
@@ -2655,8 +2683,12 @@ impl Model {
         st.dtau_t = f64::NAN;
         let n = times.len() * st.nd * nx;
         if st.out.len() != n { st.out.resize(n, 0.0); }
+        let nc = if st.setup.c_moves { times.len() * st.nd * st.nk } else { 0 };
+        if st.out_c.len() != nc { st.out_c.resize(nc, 0.0); }
         if nx == 0 {
-            // no state: nothing to integrate for the sensitivities (outputs depend on parameters and time only)
+            // no state: nothing to integrate for the sensitivities (outputs depend on parameters and time only).
+            // Events assigning direction parameters would need the jumps of c: not done without states
+            if st.setup.c_moves { return false; }
             let sv = w.sens.take();
             let ok = self.simulate(w, times, rtol, atol, outs, out);
             w.sens = sv;
@@ -2862,21 +2894,33 @@ impl Model {
     /// Aux registers of every comparison watched as a switch (in triggers and rate laws, rules they use included).
     pub fn watched_comparisons(&self) -> &[u32] { &self.comps }
 
-    /// Every event's assignments to states: (state index, aux register of the value, aux register it is divided by
-    /// (an amount from a concentration) if any). Assignments to parameters are left out (`events_sens_support`).
-    pub(crate) fn event_state_assignments(&self) -> Vec<Vec<(u32, u32, Option<u32>)>> {
-        self.events.iter().map(|ev| ev.asg.iter().zip(&ev.div).filter(|((tg, _), _)| (*tg as usize) < self.nx)
-            .map(|(&(tg, r), &dv)| (tg, r, dv)).collect()).collect()
+    /// Every event's assignments, in order: (target register: a state index, or nx + k for parameter k; aux
+    /// register of the value; aux register it is divided by (an amount from a concentration) if any).
+    pub(crate) fn event_assignments(&self) -> Vec<Vec<(u32, u32, Option<u32>)>> {
+        self.events.iter().map(|ev| ev.asg.iter().zip(&ev.div).map(|(&(tg, r), &dv)| (tg, r, dv)).collect()).collect()
     }
 
+    /// The parameters some event assigns (indices into pnames), ascending: their values and sensitivities are
+    /// piecewise constant, jumping at those events.
+    pub fn event_param_targets(&self) -> Vec<usize> {
+        let mut k: Vec<usize> = self.events.iter().flat_map(|ev| ev.asg.iter())
+            .filter(|&&(tg, _)| tg as usize >= self.nx).map(|&(tg, _)| tg as usize - self.nx).collect();
+        k.sort_unstable();
+        k.dedup();
+        k
+    }
+
+    /// The current value of parameter k in w (after any event that assigned it).
+    pub fn param_value(&self, w: &Work, k: usize) -> f64 { w.rr[self.nx + k] }
+
     /// Whether forward sensitivities can run through this model's events: events that execute at once and assign
-    /// to states. Delayed events and assignments to parameters or compartments are not supported yet.
+    /// to states or parameters. Delayed events and resizing a compartment that holds species are not supported yet.
     pub fn events_sens_support(&self) -> Result<(), String> {
         if self.events.iter().any(|ev| ev.delay.is_some()) {
             return Err("events with a delay are not supported with sensitivities yet".into());
         }
-        if self.events.iter().any(|ev| ev.asg.iter().any(|&(tg, _)| tg as usize >= self.nx) || !ev.rescale.is_empty()) {
-            return Err("events that assign to a parameter or a compartment are not supported with sensitivities yet".into());
+        if self.events.iter().any(|ev| !ev.rescale.is_empty()) {
+            return Err("events that resize a compartment holding species are not supported with sensitivities yet".into());
         }
         Ok(())
     }

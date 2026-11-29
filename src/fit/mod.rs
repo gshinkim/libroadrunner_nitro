@@ -441,8 +441,8 @@ mod tests {
                 }
             }
         }
-        // unsupported: a delayed event, an event assigning to a parameter
-        for (ev, why) in [("E1: at 1 after (time >= T): x = x + d", "delay"), ("E1: at (time >= T): k = 1", "parameter")] {
+        // unsupported: a delayed event, an event resizing a compartment that holds species
+        for (ev, why) in [("E1: at 1 after (time >= T): x = x + d", "delay"), ("E1: at (time >= T): C = 2", "compartment")] {
             let m = a.replace("E1: at (time >= T): x = x + d", ev);
             let def = ProblemDef { sbml: sbml(&m), params: vec![par("k", Scale::Lin, 0.1, 1.0, 0.3, true)],
                 conditions: vec![("c".into(), vec![])], observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
@@ -450,6 +450,123 @@ mod tests {
             let e = Problem::new(def).err().unwrap();
             assert!(e.contains(why), "{e}");
         }
+    }
+
+    /// A problem for `ant` with observables (id, formula), measured at `times` (one condition), the parameters
+    /// `est` estimated on a linear scale.
+    fn event_param_problem(ant: &str, est: &[(&str, f64)], obs_f: &[(&str, &str)], times: &[f64]) -> Problem {
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: est.iter().map(|&(id, v)| par(id, Scale::Lin, v / 10.0, v * 10.0, v, true)).collect(),
+            conditions: vec![("c".into(), vec![])],
+            observables: obs_f.iter().map(|&(id, f)| obs(id, f, "1", Noise::Normal, Scale::Lin)).collect(),
+            measurements: times.iter().flat_map(|&t| obs_f.iter().map(move |&(id, _)| Measurement { condition: "c".into(),
+                observable: id.into(), time: t, value: 1.0, ..Default::default() })).collect(),
+        };
+        let mut p = Problem::new(def).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        p
+    }
+
+    #[test]
+    fn event_parameter_assignments() {
+        // C: x' = -k x; at time >= T: k = k2. After T, x = 10 e^{-k T - k2 (t - T)}; the observable k*x reads the
+        // assigned k (k before T, k2 after)
+        let c = "model c
+            compartment C = 1
+            species x in C
+            J1: x -> ; k*x
+            x = 10; k = 0.3; k2 = 0.1; T = 2
+            E1: at (time >= T): k = k2
+        end";
+        let (k, k2, tt) = (0.3f64, 0.1f64, 2.0f64);
+        let times = [1.0, 3.0, 6.0];
+        let p = event_param_problem(c, &[("k", k), ("k2", k2), ("T", tt)], &[("ox", "x"), ("okx", "k*x")], &times);
+        let (y, dy) = p.predict_sens(&[k, k2, tt]).unwrap();
+        for (i, &t) in times.iter().enumerate() {
+            let after = t > tt;
+            let x = if after { 10.0 * (-k * tt - k2 * (t - tt)).exp() } else { 10.0 * (-k * t).exp() };
+            let dx = if after { [-tt * x, -(t - tt) * x, (k2 - k) * x] } else { [-t * x, 0.0, 0.0] };
+            let kk = if after { k2 } else { k };
+            let dkk = if after { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+            let (rx, rkx) = (2 * i, 2 * i + 1);
+            assert!((y[rx] - x).abs() < 1e-8 * x, "C: x({t}) = {} vs {x}", y[rx]);
+            assert!((y[rkx] - kk * x).abs() < 1e-8 * x, "C: k x({t}) = {} vs {}", y[rkx], kk * x);
+            for f in 0..3 {
+                let want_kx = dkk[f] * x + kk * dx[f];
+                assert!((dy[3 * rx + f] - dx[f]).abs() < 1e-6 * dx[f].abs().max(1.0), "C: dx({t})/dp{f}: {} vs {}", dy[3 * rx + f], dx[f]);
+                assert!((dy[3 * rkx + f] - want_kx).abs() < 1e-6 * want_kx.abs().max(1.0), "C: d(kx)({t})/dp{f}: {} vs {want_kx}", dy[3 * rkx + f]);
+            }
+        }
+        fd_check(&p, &[k, k2, tt], 1e-5);
+
+        // D: a state-triggered assignment depending on the state, to a parameter that is not estimated: x' = -k x;
+        // when x < c: p = x + q; u' = p (p = 0 before). The event time tau = ln(10/c)/k, x(tau) = c, so p = c + q
+        // after it and u = (c + q)(t - tau)
+        let d = "model d
+            compartment C = 1
+            species x in C, u in C
+            J1: x -> ; k*x
+            J2: -> u; p
+            x = 10; u = 0; k = 0.5; c = 2; q = 1; p = 0
+            E1: at (x < c): p = x + q
+        end";
+        let (k, cc, q) = (0.5f64, 2.0f64, 1.0f64);
+        let times = [2.0, 5.0, 8.0];
+        let p = event_param_problem(d, &[("k", k), ("c", cc), ("q", q)], &[("ou", "u"), ("op", "p")], &times);
+        let (y, dy) = p.predict_sens(&[k, cc, q]).unwrap();
+        let tau = (10.0 / cc).ln() / k;
+        let (dtau_k, dtau_c) = (-(10.0f64 / cc).ln() / (k * k), -1.0 / (cc * k));
+        for (i, &t) in times.iter().enumerate() {
+            let after = t > tau;
+            let (u, du, pv, dp) = if after {
+                ((cc + q) * (t - tau), [-(cc + q) * dtau_k, (t - tau) - (cc + q) * dtau_c, t - tau], cc + q, [0.0, 1.0, 1.0])
+            } else { (0.0, [0.0; 3], 0.0, [0.0; 3]) };
+            let (ru, rp) = (2 * i, 2 * i + 1);
+            assert!((y[ru] - u).abs() < 1e-7 && (y[rp] - pv).abs() < 1e-7, "D values at {t}: {} {}", y[ru], y[rp]);
+            for f in 0..3 {
+                assert!((dy[3 * ru + f] - du[f]).abs() < 1e-5 * du[f].abs().max(1.0), "D: du({t})/dp{f}: {} vs {}", dy[3 * ru + f], du[f]);
+                assert!((dy[3 * rp + f] - dp[f]).abs() < 1e-5, "D: dp({t})/dp{f}: {} vs {}", dy[3 * rp + f], dp[f]);
+            }
+        }
+        fd_check(&p, &[k, cc, q], 1e-5);
+
+        // E: two assignments in one event see the values before it (a swap), and a second event whose trigger
+        // reads an assigned parameter: x' = a - b x; at time >= T: a = b, b = a; at time >= 2*a: x = x + 1
+        let e = "model e
+            compartment C = 1
+            species x in C
+            J1: -> x; a
+            J2: x -> ; b*x
+            x = 0; a = 3; b = 1.5; T = 1
+            E1: at (time >= T): a = b, b = a
+            E2: at (time >= 2*a + 0.5): x = x + 1
+        end";
+        let th = [3.0, 1.5, 1.0];
+        let p = event_param_problem(e, &[("a", 3.0), ("b", 1.5), ("T", 1.0)], &[("ox", "x"), ("oa", "a"), ("ob", "b")], &[0.5, 2.0, 4.0, 6.0]);
+        let (y, dy) = p.predict_sens(&th).unwrap();
+        // at t = 2 (after the swap): a = 1.5, b = 3, and da/db = 1, db/da = 1
+        assert!((y[4] - 1.5).abs() < 1e-12 && (y[5] - 3.0).abs() < 1e-12, "E swap values: {} {}", y[4], y[5]);
+        assert_eq!((&dy[12..15], &dy[15..18]), (&[0.0, 1.0, 0.0][..], &[1.0, 0.0, 0.0][..]));
+        fd_check(&p, &th, 1e-5);
+
+        // F: measured at steady state (time = inf) after an assignment: x' = p - x; at time >= T: p = 2*p. Then
+        // x_ss = 2 p and the observable p reads 2 p
+        let f = "model f
+            compartment C = 1
+            species x in C
+            J1: -> x; p
+            J2: x -> ; x
+            x = 0; p = 1; T = 1
+            E1: at (time >= T): p = 2*p
+        end";
+        // (the steady state is reached from the last finite time, 2, after the event)
+        let p = event_param_problem(f, &[("p", 1.0), ("T", 1.0)], &[("ox", "x"), ("op", "p")], &[0.5, 2.0, f64::INFINITY]);
+        let (y, dy) = p.predict_sens(&[1.0, 1.0]).unwrap();
+        assert!((y[4] - 2.0).abs() < 1e-6 && (y[5] - 2.0).abs() < 1e-12, "F steady state: {} {}", y[4], y[5]);
+        assert!((dy[8] - 2.0).abs() < 1e-5 && dy[9].abs() < 1e-5 && (dy[10] - 2.0).abs() < 1e-12 && dy[11] == 0.0, "F: {:?}", &dy[8..12]);
+        fd_check(&p, &[1.0, 1.0], 1e-5);
     }
 
     #[test]

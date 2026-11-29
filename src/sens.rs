@@ -226,9 +226,10 @@ pub fn sens_setup(m: &Model, ks: &[usize]) -> crate::model::SensSetup {
             if d2.val(d) != Some(0.0) { sw_at.push((q as u32, u32::MAX)); gders.push(d); }
         }
     }
-    // events: derivatives of each value assigned to a state (divided by its compartment for an amount)
+    // events: derivatives of each assigned value, to a state (divided by its compartment for an amount) or to a
+    // parameter
     let (mut eders, mut ev_at) = (vec![], vec![]);
-    for (e, asg) in m.event_state_assignments().iter().enumerate() {
+    for (e, asg) in m.event_assignments().iter().enumerate() {
         for (a, &(_, r, dv)) in asg.iter().enumerate() {
             let mut h = node[r as usize];
             if let Some(dv) = dv { h = d2.mk(Op::Div(h, node[dv as usize])); }
@@ -248,7 +249,9 @@ pub fn sens_setup(m: &Model, ks: &[usize]) -> crate::model::SensSetup {
     }
     let all: Vec<N> = groots.into_iter().chain(gders).chain(eders).collect();
     let sw = Tape::new(&d2, &all, nl, 0);
-    crate::model::SensSetup { ks: ks.to_vec(), tape, at, sw, sw_at, ev_at }
+    // c moves during a run when an event assigns a direction parameter: it is then recorded at output times
+    let c_moves = m.event_param_targets().iter().any(|k| ks.contains(k));
+    crate::model::SensSetup { ks: ks.to_vec(), tape, at, sw, sw_at, ev_at, c_moves }
 }
 
 /// Augmented model for directional sensitivities, compiled once for many directions: states [x | s] with

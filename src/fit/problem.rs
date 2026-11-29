@@ -386,7 +386,7 @@ struct CondScratch {
     dpre: Vec<f64>,   // d [p_eff | x0] / d theta, (np + nx) x nf
     pvals: Vec<f64>,  // vals and dpre of the pre-equilibration condition (empty without one)
     pdpre: Vec<f64>,
-    x: Vec<f64>,      // states at the output times, nt x nx
+    x: Vec<f64>,      // at the output times: states, then the event-assigned parameters, nt x (nx + na)
     oregs: Vec<f64>,  // observable-tape registers
     dleaf: Vec<(usize, usize, f64)>,
     dextra: Vec<(usize, usize, f64)>,
@@ -445,6 +445,10 @@ pub struct Problem {
     /// per measurement: (condition, place among the condition's measurements)
     loc: Vec<(usize, usize)>,
     state_outs: Vec<u32>,
+    /// parameters some event assigns (piecewise constant in a run): (model parameter, its column in dir_ks)
+    asg: Vec<(usize, usize)>,
+    /// outputs of a condition's simulation: the states, then the event-assigned parameters (registers nx + k)
+    sim_outs: Vec<u32>,
     pool: Mutex<Vec<Scratch>>,
 }
 
@@ -907,7 +911,12 @@ impl Problem {
                 }
             }
         }
+        // and every parameter an event assigns: its derivative can become nonzero at the event (p := x)
+        for k in m.event_param_targets() { dep[k] = true; }
         let dir_ks: Vec<usize> = (0..np).filter(|&k| dep[k]).collect();
+        let asg: Vec<(usize, usize)> = m.event_param_targets().into_iter()
+            .map(|k| (k, dir_ks.iter().position(|&d| d == k).unwrap())).collect();
+        let sim_outs: Vec<u32> = (0..nx as u32).chain(asg.iter().map(|&(k, _)| (nx + k) as u32)).collect();
         // least squares: normal noise, noise depending on no state and no free parameter, and priors that are normal
         // (residuals) or uniform (constant)
         let priors: Vec<(usize, Prior)> = free.iter().enumerate().filter_map(|(f, &j)| def.params[j].prior.map(|p| (f, p))).collect();
@@ -948,7 +957,7 @@ impl Problem {
             params: def.params, free, observables: def.observables, measurements: def.measurements, least_squares, priors,
             rtol: 1e-8, atol: 1e-12, extras, pre, pre_d, cexprs: cexprs.into_inner(), obs, obs_d, ph_base, obs_time: ph_base + nph, ph, tconds, conds, base_keys, dir_ks,
             sens: (0..=compartment_models.len()).map(|_| OnceLock::new()).collect(), compartment_models,
-            fpos, loc, state_outs: (0..nx as u32).collect(), pool: Mutex::new(vec![]), model,
+            fpos, loc, state_outs: (0..nx as u32).collect(), asg, sim_outs, pool: Mutex::new(vec![]), model,
         })
     }
 
@@ -976,10 +985,11 @@ impl Problem {
         let m = &self.model;
         let (nx, np, nf) = (m.nx, m.pnames.len(), self.free.len());
         let nl = np + nx;
+        let nw = nx + self.asg.len();
         let conds = self.conds.iter().map(|c| {
             let nt = c.times.len();
             CondScratch {
-                w: self.model_of(c.model).work(), regs: self.pre.regs(), vals: vec![0.0; nl], dpre: vec![0.0; nl * nf], x: vec![0.0; nt * nx],
+                w: self.model_of(c.model).work(), regs: self.pre.regs(), vals: vec![0.0; nl], dpre: vec![0.0; nl * nf], x: vec![0.0; nt * nw],
                 pvals: if c.pre.is_some() { vec![0.0; nl] } else { vec![] }, pdpre: if c.pre.is_some() { vec![0.0; nl * nf] } else { vec![] },
                 oregs: self.obs.regs(), dleaf: Vec::with_capacity(nl), dextra: Vec::with_capacity(self.extras.len()),
                 st: None,
@@ -1137,32 +1147,43 @@ impl Problem {
         // the model, with the sensitivities of every free parameter integrated alongside it if `grad`
         m.load(w, &self.base_keys, vals);
         let fin = &c.times[..c.nfin];
+        // rows of x: the states, then the event-assigned parameters (their values at each output time)
+        let (na, nw) = (self.asg.len(), nx + self.asg.len());
         let ok = if grad {
             let sv = st.as_deref_mut().unwrap();
             seed(sv, dpre);
             w.sens = st.take();
-            let ok = m.simulate_sens(w, fin, self.rtol, self.atol, &self.state_outs, &mut x[..c.nfin * nx]);
+            let ok = m.simulate_sens(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw]);
             *st = w.sens.take();
             ok
         } else {
-            m.simulate(w, fin, self.rtol, self.atol, &self.state_outs, &mut x[..c.nfin * nx])
+            m.simulate(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw])
         };
         if !ok { return Err(format!("simulation failed in condition '{}'", c.id)); }
         // steady-state measurements: the steady state reached from the last finite time
         if c.nfin < c.times.len() {
             let last = c.nfin - 1;
-            w.s.copy_from_slice(&x[last * nx..c.nfin * nx]);
+            w.s.copy_from_slice(&x[last * nw..last * nw + nx]);
             if let Some(sv) = st.as_deref_mut() {
                 if grad { let n = nf * nx; sv.s.copy_from_slice(&sv.out[last * n..c.nfin * n]); }
             }
             if !steady(w, st, ss0, xss) { return Err(format!("no steady state in condition '{}'", c.id)); }
-            x[c.nfin * nx..].copy_from_slice(&w.s);
+            for ti in c.nfin..c.times.len() {
+                x[ti * nw..ti * nw + nx].copy_from_slice(&w.s);
+                for (a, &(k, _)) in self.asg.iter().enumerate() { x[ti * nw + nx + a] = m.param_value(w, k); }
+            }
             if let Some(sv) = st.as_deref_mut() {
                 if grad {
                     let n = nf * nx;
                     sv.out.resize(c.times.len() * n, 0.0);
                     let (o, s) = (&mut sv.out, &sv.s);
-                    o[c.nfin * n..].copy_from_slice(s);
+                    for ti in c.nfin..c.times.len() { o[ti * n..(ti + 1) * n].copy_from_slice(s); }
+                    if !sv.out_c.is_empty() {
+                        let n = sv.c.len();
+                        sv.out_c.resize(c.times.len() * n, 0.0);
+                        let (o, cc) = (&mut sv.out_c, &sv.c);
+                        for ti in c.nfin..c.times.len() { o[ti * n..(ti + 1) * n].copy_from_slice(cc); }
+                    }
                 }
             }
         }
@@ -1176,7 +1197,12 @@ impl Problem {
         self.obs.prep(oregs);
         let stride = 2 + 2 * nf;
         for (k, &(ti, o, q)) in c.meas.iter().enumerate() {
-            oregs[..nx].copy_from_slice(&x[ti * nx..(ti + 1) * nx]);
+            oregs[..nx].copy_from_slice(&x[ti * nw..ti * nw + nx]);
+            if na > 0 {
+                // event-assigned parameters at this output time (their values may differ from the start's)
+                for (a, &(kk, _)) in self.asg.iter().enumerate() { oregs[nx + kk] = x[ti * nw + nx + a]; }
+                self.obs.prep(oregs);
+            }
             oregs[self.obs_time] = c.times[ti];
             for &(l, sl) in &self.ph[q] {
                 oregs[self.ph_base + l as usize] = match sl { Slot::Const(v) => v, Slot::Par(j, f) => f * pv[j], Slot::Expr(..) => f64::NAN };
@@ -1197,7 +1223,14 @@ impl Problem {
                     if let Some(sv) = st.as_deref() { for f in 0..nf { acc[f] += d * sv.out[(ti * nf + f) * nx + l]; } }
                 } else if l < nx + np {
                     let kk = l - nx;
-                    for f in 0..nf { acc[f] += d * dpre[kk * nf + f]; }
+                    match (self.asg.iter().find(|e| e.0 == kk), st.as_deref()) {
+                        // an event-assigned parameter: its derivative at this output time (c recorded there)
+                        (Some(&(_, qc)), Some(sv)) if !sv.out_c.is_empty() => {
+                            let nk = sv.c.len() / nf;
+                            for f in 0..nf { acc[f] += d * sv.out_c[(ti * nf + f) * nk + qc]; }
+                        }
+                        _ => for f in 0..nf { acc[f] += d * dpre[kk * nf + f]; },
+                    }
                 } else if l < self.ph_base {
                     for &(e, f, de) in dextra.iter() { if e == l - nx - np { acc[f] += d * de; } }
                 } else if let Some(&(_, Slot::Par(j, fac))) = self.ph[q].iter().find(|e| e.0 as usize == l - self.ph_base) {
