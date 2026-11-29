@@ -13,6 +13,7 @@ pub mod global;
 pub mod lbfgsb;
 pub mod optimize;
 pub mod petab;
+pub mod petab2;
 pub mod predict;
 pub mod problem;
 pub mod profile;

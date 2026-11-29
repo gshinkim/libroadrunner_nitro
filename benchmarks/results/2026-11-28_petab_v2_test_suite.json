@@ -1,0 +1,645 @@
+{
+ "python": "3.12.10",
+ "cases": [
+  {
+   "case": "0001",
+   "checks": {
+    "llh": {
+     "ours": -0.8475016984482749,
+     "expected": -0.84750169713188,
+     "diff": 1.316394993011727e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.7918379863176402,
+     "expected": 0.79183798368486,
+     "diff": 2.632780216060837e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0002",
+   "checks": {
+    "llh": {
+     "ours": -7.607062891925002,
+     "expected": -7.60706289161541,
+     "diff": 3.0959235175487265e-10,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 4.186863385393935,
+     "expected": 4.18686338477474,
+     "diff": 6.191953616507817e-10,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 9.338700923677834e-10,
+     "expected": 0.0,
+     "diff": 9.338700923677834e-10,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0003",
+   "checks": {
+    "llh": {
+     "ours": -15.87199288203512,
+     "expected": -15.87199287779978,
+     "diff": 4.235339190472587e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 30.84082035349133,
+     "expected": 30.84082034502065,
+     "diff": 8.470681933658852e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 5.008007342155452e-10,
+     "expected": 0.0,
+     "diff": 5.008007342155452e-10,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0004",
+   "checks": {
+    "llh": {
+     "ours": -5.692979610595762,
+     "expected": -5.69297960953693,
+     "diff": 1.0588321330828876e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 7.710205088372833,
+     "expected": 7.71020508625516,
+     "diff": 2.117673147949972e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 5.008007342155452e-10,
+     "expected": 0.0,
+     "diff": 5.008007342155452e-10,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0005",
+   "checks": {
+    "llh": {
+     "ours": -1.9179793725155256,
+     "expected": -1.91797937195749,
+     "diff": 5.58035617714836e-10,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.16020461221236065,
+     "expected": 0.16020461109629,
+     "diff": 1.116070652562584e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016010243418805e-09,
+     "expected": 0.0,
+     "diff": 1.0016010243418805e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0006",
+   "checks": {
+    "llh": {
+     "ours": -49.02317027245613,
+     "expected": -49.02317026632281,
+     "diff": 6.133319629952894e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 89.51925894947063,
+     "expected": 89.51925893720399,
+     "diff": 1.2266639259905787e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.5024014032860578e-08,
+     "expected": 0.0,
+     "diff": 1.5024014032860578e-08,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0007",
+   "checks": {
+    "llh": {
+     "ours": -0.6724927847712164,
+     "expected": -0.67249278221721,
+     "diff": 2.554006450772306e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.5234641480040334,
+     "expected": 0.52346414289603,
+     "diff": 5.1080033536266e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0008",
+   "checks": {
+    "llh": {
+     "ours": -1.1777832823589034,
+     "expected": -1.17778328012676,
+     "diff": 2.2321433590377637e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 1.0008184488494423,
+     "expected": 1.00081844438516,
+     "diff": 4.464282277183429e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0009",
+   "checks": {
+    "llh": {
+     "ours": -0.7579966714526551,
+     "expected": -0.75799668259765,
+     "diff": 1.11449948159148e-08,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.6128279323264005,
+     "expected": 0.6128279546164,
+     "diff": 2.2289999512814518e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.4428110317599163e-08,
+     "expected": 0.0,
+     "diff": 1.4428110317599163e-08,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0010",
+   "checks": {
+    "llh": {
+     "ours": -1.2062894201208147,
+     "expected": -1.20628941926143,
+     "diff": 8.593847855564718e-10,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 1.50941342966272,
+     "expected": 1.50941342794395,
+     "diff": 1.7187700152021534e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 2.515699426552942e-08,
+     "expected": 0.0,
+     "diff": 2.515699426552942e-08,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0011",
+   "checks": {
+    "llh": {
+     "ours": -3.4434183048478166,
+     "expected": -3.44341831317718,
+     "diff": 8.329363421211156e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 5.983671199116724,
+     "expected": 5.98367121577545,
+     "diff": 1.665872595424389e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.7561914145147739e-09,
+     "expected": 0.0,
+     "diff": 1.7561914145147739e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0012",
+   "checks": {
+    "llh": {
+     "ours": -46.16847827551457,
+     "expected": -46.16847821919806,
+     "diff": 5.631651589510511e-08,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 90.53062572987133,
+     "expected": 90.53062561723831,
+     "diff": 1.1263301757935551e-07,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 4.002187914409205e-09,
+     "expected": 0.0,
+     "diff": 4.002187914409205e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0013",
+   "checks": {
+    "llh": {
+     "ours": -22.79033123641642,
+     "expected": -22.79033132827511,
+     "diff": 9.18586877673988e-08,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 44.677497062253934,
+     "expected": 44.67749724597132,
+     "diff": 1.8371738264022497e-07,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 6.899262050552579e-09,
+     "expected": 0.0,
+     "diff": 6.899262050552579e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0014",
+   "checks": {
+    "llh": {
+     "ours": -3.6862952898840087,
+     "expected": -3.68629528983135,
+     "diff": 5.2658766236390875e-11,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.031673519452705606,
+     "expected": 0.03167351934739,
+     "diff": 1.0531560346027646e-10,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0015",
+   "checks": {
+    "llh": {
+     "ours": -5.060712081209134,
+     "expected": -5.06071208119597,
+     "diff": 1.3164580536795256e-11,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.007918379863176402,
+     "expected": 0.00791837983685,
+     "diff": 2.6326401128540233e-11,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0016",
+   "status": "refused",
+   "message": "experiment 'experiment1': condition changes during an experiment (periods after the first) are not supported yet"
+  },
+  {
+   "case": "0017",
+   "checks": {
+    "llh": {
+     "ours": -5.407777853438566,
+     "expected": -5.40777783708852,
+     "diff": 1.635004664990447e-08,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 9.009224885719313,
+     "expected": 9.00922485301921,
+     "diff": 3.270010218159314e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 4.347105331259371e-08,
+     "expected": 0.0,
+     "diff": 4.347105331259371e-08,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0018",
+   "status": "refused",
+   "message": "experiment 'e0': starts at time 10: start times other than 0 are not supported yet"
+  },
+  {
+   "case": "0020",
+   "checks": {
+    "llh": {
+     "ours": -38.41336982533498,
+     "expected": -38.41336983161109,
+     "diff": 6.276110298131243e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 75.02040882951215,
+     "expected": 75.02040884206437,
+     "diff": 1.2552220596262487e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 2.196636206264202e-09,
+     "expected": 0.0,
+     "diff": 2.196636206264202e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0021",
+   "checks": {
+    "llh": {
+     "ours": -4.223011705437424,
+     "expected": -4.22301170308364,
+     "diff": 2.3537838345077944e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.02711112701134204,
+     "expected": 0.0271111269779,
+     "diff": 3.344204080324431e-11,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0022",
+   "status": "refused",
+   "message": "experiment 'experiment1': condition changes during an experiment (periods after the first) are not supported yet"
+  },
+  {
+   "case": "0023",
+   "status": "refused",
+   "message": "experiment 'experiment1': an experiment of only a pre-equilibration period is not supported yet"
+  },
+  {
+   "case": "0024",
+   "checks": {
+    "llh": {
+     "ours": -0.918938533204674,
+     "expected": -0.91893853320467,
+     "diff": 3.9968028886505635e-15,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.0,
+     "expected": 0.0,
+     "diff": 0.0,
+     "tol": 0.001
+    },
+    "log_prior": {
+     "ours": -24.19269320049756,
+     "expected": -24.19269320049757,
+     "diff": 1.0658141036401503e-14,
+     "tol": 1e-12
+    },
+    "unnorm_log_posterior": {
+     "ours": -25.111631733702232,
+     "expected": -25.111631733702236,
+     "diff": 3.552713678800501e-15,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 0.0,
+     "expected": 0.0,
+     "diff": 0.0,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0025",
+   "checks": {
+    "llh": {
+     "ours": -0.918938533204674,
+     "expected": -0.91893853320467,
+     "diff": 3.9968028886505635e-15,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.0,
+     "expected": 0.0,
+     "diff": 0.0,
+     "tol": 0.001
+    },
+    "log_prior": {
+     "ours": -29.93492018894098,
+     "expected": -29.934920188941,
+     "diff": 2.1316282072803006e-14,
+     "tol": 1e-12
+    },
+    "unnorm_log_posterior": {
+     "ours": -30.853858722145652,
+     "expected": -30.85385872214566,
+     "diff": 7.105427357601002e-15,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 0.0,
+     "expected": 0.0,
+     "diff": 0.0,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0026",
+   "checks": {
+    "llh": {
+     "ours": -38.41336982533498,
+     "expected": -38.41336983161109,
+     "diff": 6.276110298131243e-09,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 75.02040882951215,
+     "expected": 75.02040884206437,
+     "diff": 1.2552220596262487e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 2.196636206264202e-09,
+     "expected": 0.0,
+     "diff": 2.196636206264202e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0027",
+   "checks": {
+    "llh": {
+     "ours": -1.9179793725155256,
+     "expected": -1.91797937195749,
+     "diff": 5.58035617714836e-10,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.16020461221236065,
+     "expected": 0.16020461109629,
+     "diff": 1.116070652562584e-09,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016010243418805e-09,
+     "expected": 0.0,
+     "diff": 1.0016010243418805e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0028",
+   "status": "refused",
+   "message": "experiment 'experiment1': condition changes during an experiment (periods after the first) are not supported yet"
+  },
+  {
+   "case": "0029",
+   "status": "refused",
+   "message": "experiment 'e1': starts at time 5: start times other than 0 are not supported yet"
+  },
+  {
+   "case": "0030",
+   "status": "refused",
+   "message": "experiment 'experiment1': condition changes during an experiment (periods after the first) are not supported yet"
+  },
+  {
+   "case": "0031",
+   "status": "refused",
+   "message": "experiment 'experiment1': condition changes during an experiment (periods after the first) are not supported yet"
+  },
+  {
+   "case": "0032",
+   "checks": {
+    "llh": {
+     "ours": -81.15622603544669,
+     "expected": -81.1562260241497,
+     "diff": 1.1296990010123409e-08,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 160.50612124973557,
+     "expected": 160.50612122714156,
+     "diff": 2.2594008441956248e-08,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 2.196636650353412e-09,
+     "expected": 0.0,
+     "diff": 2.196636650353412e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  },
+  {
+   "case": "0033",
+   "checks": {
+    "llh": {
+     "ours": -1.9368568146990504,
+     "expected": -1.93685681436995,
+     "diff": 3.291003025651662e-10,
+     "tol": 0.001
+    },
+    "chi2": {
+     "ours": 0.19795949657941006,
+     "expected": 0.19795949592121,
+     "diff": 6.582000500188201e-10,
+     "tol": 0.001
+    },
+    "simulations": {
+     "ours": 1.0016009688307292e-09,
+     "expected": 0.0,
+     "diff": 1.0016009688307292e-09,
+     "tol": 0.001
+    }
+   },
+   "status": "pass"
+  }
+ ]
+}

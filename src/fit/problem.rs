@@ -70,16 +70,20 @@ impl Noise {
 #[derive(Clone, Debug)]
 pub struct ParamDef { pub id: String, pub scale: Scale, pub lb: f64, pub ub: f64, pub nominal: f64, pub estimate: bool, pub prior: Option<Prior> }
 
-/// PEtab's prior distributions (objectivePriorType). The plain kinds are densities of the parameter's linear value
-/// x, the parameterScale kinds of its value on its scale; logNormal and logLaplace are of ln x.
+/// PEtab's prior distributions. v1 (objectivePriorType): the plain kinds are densities of the parameter's linear
+/// value x, the parameterScale kinds of its value on its scale; logNormal and logLaplace are of ln x. v2
+/// (priorDistribution) adds cauchy, chisquare, exponential, gamma, log-uniform and rayleigh, all of x.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PriorKind { Uniform, Normal, Laplace, LogNormal, LogLaplace, ParameterScaleUniform, ParameterScaleNormal, ParameterScaleLaplace }
+pub enum PriorKind { Uniform, Normal, Laplace, LogNormal, LogLaplace, ParameterScaleUniform, ParameterScaleNormal, ParameterScaleLaplace,
+                     Cauchy, ChiSquare, Exponential, Gamma, LogUniform, Rayleigh }
 
-/// A prior on an estimated parameter: kind and its two parameters (uniform: lower, upper; normal and logNormal:
-/// mean, standard deviation; laplace and logLaplace: location, scale). Its negative log density is added to the
-/// objective (which becomes the negative log posterior, up to a constant).
+/// A prior on an estimated parameter: kind and its parameters (uniform and log-uniform: lower, upper; normal and
+/// logNormal: mean, standard deviation; laplace and logLaplace: location, scale; cauchy: location, scale;
+/// chisquare: degrees of freedom; exponential: scale; gamma: shape, scale; rayleigh: scale). Its negative log density
+/// is added to the objective (which becomes the negative log posterior). `ln_z`: the log of the probability the
+/// untruncated prior gives the parameter's bounds (PEtab v2 truncates priors to the bounds; 0: untruncated).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Prior { pub kind: PriorKind, pub a: f64, pub b: f64 }
+pub struct Prior { pub kind: PriorKind, pub a: f64, pub b: f64, pub ln_z: f64 }
 
 impl Prior {
     /// From PEtab's objectivePriorType and objectivePriorParameters ("a;b"). An empty type: no prior.
@@ -99,13 +103,66 @@ impl Prior {
         Prior::new(kind, a, b).map(Some)
     }
 
+    /// From PEtab v2's priorDistribution and priorParameters (numbers separated by ';'), truncated to [lb, ub]. An
+    /// empty distribution: no prior.
+    pub fn parse_v2(kind: &str, params: &str, lb: f64, ub: f64) -> Result<Option<Prior>, String> {
+        use PriorKind::*;
+        let (kind, n) = match kind.trim() {
+            "" => return Ok(None),
+            "uniform" => (Uniform, 2), "normal" => (Normal, 2), "laplace" => (Laplace, 2), "log-normal" => (LogNormal, 2),
+            "log-laplace" => (LogLaplace, 2), "cauchy" => (Cauchy, 2), "chisquare" => (ChiSquare, 1), "exponential" => (Exponential, 1),
+            "gamma" => (Gamma, 2), "log-uniform" => (LogUniform, 2), "rayleigh" => (Rayleigh, 1),
+            k => return Err(format!("unknown prior distribution '{k}' (cauchy, chisquare, exponential, gamma, laplace, log-laplace, log-normal, log-uniform, normal, rayleigh, uniform)")),
+        };
+        let v: Vec<f64> = params.split(';').map(|s| s.trim().parse::<f64>()).collect::<Result<_, _>>()
+            .map_err(|_| format!("prior parameters '{params}': {n} number(s) separated by ';'"))?;
+        if v.len() != n { return Err(format!("prior parameters '{params}': this distribution takes {n} number(s)")); }
+        let p = Prior::new(kind, v[0], if n == 2 { v[1] } else { 1.0 })?;
+        Ok(Some(p.truncated(lb, ub)?))
+    }
+
+    /// The prior truncated to [lb, ub]: its density divided by the probability of that interval.
+    pub fn truncated(mut self, lb: f64, ub: f64) -> Result<Prior, String> {
+        let z = self.cdf(ub) - self.cdf(lb);
+        if !(z > 0.0) { return Err(format!("prior {:?}({}, {}) gives the bounds [{lb}, {ub}] no probability", self.kind, self.a, self.b)); }
+        self.ln_z = z.ln();
+        Ok(self)
+    }
+
+    /// Cumulative distribution at a linear value x.
+    fn cdf(&self, x: f64) -> f64 {
+        use PriorKind::*;
+        let (a, b) = (self.a, self.b);
+        if x == f64::INFINITY { return 1.0; }
+        if x == f64::NEG_INFINITY { return 0.0; }
+        let norm = |z: f64| 0.5 * super::optimize::erfc(-z / std::f64::consts::SQRT_2);
+        let lap = |z: f64| if z < 0.0 { 0.5 * z.exp() } else { 1.0 - 0.5 * (-z).exp() };
+        match self.kind {
+            Uniform | ParameterScaleUniform => ((x - a) / (b - a)).clamp(0.0, 1.0),
+            Normal | ParameterScaleNormal => norm((x - a) / b),
+            Laplace | ParameterScaleLaplace => lap((x - a) / b),
+            LogNormal => if x > 0.0 { norm((x.ln() - a) / b) } else { 0.0 },
+            LogLaplace => if x > 0.0 { lap((x.ln() - a) / b) } else { 0.0 },
+            Cauchy => 0.5 + ((x - a) / b).atan() / PI,
+            ChiSquare => if x > 0.0 { gamma_p(0.5 * a, 0.5 * x) } else { 0.0 },
+            Exponential => if x > 0.0 { 1.0 - (-x / a).exp() } else { 0.0 },
+            Gamma => if x > 0.0 { gamma_p(a, x / b) } else { 0.0 },
+            LogUniform => if x <= a { 0.0 } else if x >= b { 1.0 } else { (x.ln() - a.ln()) / (b.ln() - a.ln()) },
+            Rayleigh => if x > 0.0 { 1.0 - (-x * x / (2.0 * a * a)).exp() } else { 0.0 },
+        }
+    }
+
     pub fn new(kind: PriorKind, a: f64, b: f64) -> Result<Prior, String> {
         if !(a.is_finite() && b.is_finite()) { return Err("prior parameters must be finite".into()); }
         match kind {
             PriorKind::Uniform | PriorKind::ParameterScaleUniform if !(a < b) => Err("uniform prior: lower < upper needed".into()),
-            PriorKind::Uniform | PriorKind::ParameterScaleUniform => Ok(Prior { kind, a, b }),
+            PriorKind::Uniform | PriorKind::ParameterScaleUniform => Ok(Prior { kind, a, b, ln_z: 0.0 }),
+            PriorKind::LogUniform if !(a > 0.0 && a < b) => Err("log-uniform prior: 0 < lower < upper needed".into()),
+            PriorKind::LogUniform => Ok(Prior { kind, a, b, ln_z: 0.0 }),
+            PriorKind::ChiSquare | PriorKind::Exponential | PriorKind::Rayleigh if !(a > 0.0) => Err("prior: its parameter must be > 0".into()),
+            PriorKind::Gamma if !(a > 0.0) => Err("gamma prior: the shape must be > 0".into()),
             _ if !(b > 0.0) => Err("prior: the standard deviation or scale must be > 0".into()),
-            _ => Ok(Prior { kind, a, b }),
+            _ => Ok(Prior { kind, a, b, ln_z: 0.0 }),
         }
     }
 
@@ -121,8 +178,14 @@ impl Prior {
         }
     }
 
-    /// Negative log density at theta and its derivative with respect to theta (infinity outside the support).
+    /// Negative log density at theta and its derivative with respect to theta (infinity outside the support),
+    /// truncated to the bounds when ln_z is set.
     pub fn nlp(&self, scale: Scale, theta: f64) -> (f64, f64) {
+        let (f, d) = self.nlp_untruncated(scale, theta);
+        (f + self.ln_z, d)
+    }
+
+    fn nlp_untruncated(&self, scale: Scale, theta: f64) -> (f64, f64) {
         let (v, dv) = self.arg(scale, theta);
         let (a, b) = (self.a, self.b);
         let ln2pi = (2.0 * PI).ln();
@@ -145,13 +208,90 @@ impl Prior {
                 let l = v.ln();
                 ((2.0 * b).ln() + l + (l - a).abs() / b, (1.0 / v + (l - a).signum() / (b * v)) * dv)
             }
+            PriorKind::Cauchy => {
+                let z = (v - a) / b;
+                ((PI * b).ln() + (1.0 + z * z).ln(), 2.0 * z / (b * (1.0 + z * z)) * dv)
+            }
+            PriorKind::ChiSquare => {
+                if !(v > 0.0) { return (f64::INFINITY, 0.0); }
+                let h = 0.5 * a;
+                (-(h - 1.0) * v.ln() + 0.5 * v + h * 2f64.ln() + ln_gamma(h), (-(h - 1.0) / v + 0.5) * dv)
+            }
+            PriorKind::Exponential => {
+                if !(v >= 0.0) { return (f64::INFINITY, 0.0); }
+                (a.ln() + v / a, dv / a)
+            }
+            PriorKind::Gamma => {
+                if !(v > 0.0) { return (f64::INFINITY, 0.0); }
+                (-(a - 1.0) * v.ln() + v / b + ln_gamma(a) + a * b.ln(), (-(a - 1.0) / v + 1.0 / b) * dv)
+            }
+            PriorKind::LogUniform => {
+                if v >= a && v <= b { (v.ln() + (b.ln() - a.ln()).ln(), dv / v) } else { (f64::INFINITY, 0.0) }
+            }
+            PriorKind::Rayleigh => {
+                if !(v > 0.0) { return (f64::INFINITY, 0.0); }
+                (-v.ln() + 2.0 * a.ln() + v * v / (2.0 * a * a), (-1.0 / v + v / (a * a)) * dv)
+            }
         }
     }
 }
 
-/// A condition-table entry: a number, or a parameter-table id.
+/// ln Gamma(x) for x > 0 (Lanczos, g = 7, n = 9; ~1e-15 relative).
+fn ln_gamma(x: f64) -> f64 {
+    const C: [f64; 9] = [0.999_999_999_999_809_9, 676.520_368_121_885_1, -1_259.139_216_722_402_8, 771.323_428_777_653_1,
+                         -176.615_029_162_140_6, 12.507_343_278_686_905, -0.138_571_095_265_720_12, 9.984_369_578_019_572e-6,
+                         1.505_632_735_149_311_6e-7];
+    if x < 0.5 { return (PI / (PI * x).sin()).ln() - ln_gamma(1.0 - x); }
+    let x = x - 1.0;
+    let mut s = C[0];
+    for (i, &c) in C.iter().enumerate().skip(1) { s += c / (x + i as f64); }
+    let t = x + 7.5;
+    0.5 * (2.0 * PI).ln() + (x + 0.5) * t.ln() - t + s.ln()
+}
+
+/// Regularized lower incomplete gamma function P(a, x) = gamma(a, x) / Gamma(a): the series below a + 1, a continued
+/// fraction (Lentz) above.
+fn gamma_p(a: f64, x: f64) -> f64 {
+    if !(x > 0.0) { return 0.0; }
+    let lpre = -x + a * x.ln() - ln_gamma(a);
+    if x < a + 1.0 {
+        let (mut sum, mut term, mut n) = (1.0 / a, 1.0 / a, a);
+        for _ in 0..10_000 {
+            n += 1.0;
+            term *= x / n;
+            sum += term;
+            if term.abs() < sum.abs() * 1e-16 { break; }
+        }
+        (sum.ln() + lpre).exp()
+    } else {
+        let tiny = 1e-300;
+        let mut b = x + 1.0 - a;
+        let mut c = 1.0 / tiny;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..10_000 {
+            let an = -(i as f64) * (i as f64 - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < tiny { d = tiny; }
+            c = b + an / c;
+            if c.abs() < tiny { c = tiny; }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-16 { break; }
+        }
+        1.0 - lpre.exp() * h
+    }
+}
+
+/// A condition-table entry: a number, a parameter-table id, or (PEtab v2) a formula over parameter-table ids.
 #[derive(Clone, Debug)]
-pub enum Value { Num(f64), Par(String) }
+pub enum Value { Num(f64), Par(String), Expr(String) }
+
+/// A condition value given by a formula: its tape over the parameter-table rows it uses (leaf l = row leaves[l]),
+/// with the formula's value as output 0 and its derivative with respect to leaf l as output 1 + m for at[m] = l.
+struct CExpr { tape: Tape, leaves: Vec<usize>, at: Vec<u32> }
 
 #[derive(Clone, Debug)]
 pub struct ObservableDef { pub id: String, pub formula: String, pub noise_formula: String, pub noise: Noise, pub transform: Scale }
@@ -186,7 +326,7 @@ pub struct ProblemDef {
 
 /// Where an input of a condition comes from: a constant, or a parameter-table row (its value times `f`).
 #[derive(Clone, Copy, Debug)]
-enum Slot { Const(f64), Par(usize, f64) }
+enum Slot { Const(f64), Par(usize, f64), Expr(usize, f64) }
 
 /// A row of the condition table, compiled.
 struct TCond {
@@ -285,6 +425,8 @@ pub struct Problem {
     extras: Vec<usize>,
     pre: Tape,
     pre_d: Vec<(u32, u32)>, // (row in [p_eff | x0], leaf) of each derivative output after the np + nx values
+    /// condition values given by formulas (Slot::Expr)
+    cexprs: Vec<CExpr>,
     obs: Tape,
     obs_d: Vec<Vec<(bool, u32, u32)>>, // per observable: (is sigma, leaf in [x | p_eff | extras | placeholders], tape output)
     /// first placeholder leaf of the observable tape (nx + np + ne) and its time register (after the placeholders)
@@ -581,11 +723,30 @@ impl Problem {
         // conditions
         let oidx: HashMap<&str, usize> = def.observables.iter().enumerate().map(|(i, o)| (o.id.as_str(), i)).collect();
         if oidx.len() != no { return Err("observable table: duplicate observableId".into()); }
+        let cexprs: std::cell::RefCell<Vec<CExpr>> = std::cell::RefCell::new(vec![]);
         let slot_of = |v: &Value, f: f64, what: &str| -> Result<Option<Slot>, String> {
             Ok(match v {
                 Value::Num(x) if x.is_nan() => None,
                 Value::Num(x) => Some(Slot::Const(x * f)),
                 Value::Par(id) => Some(Slot::Par(*pidx.get(id.as_str()).ok_or(format!("{what}: '{id}' is not in the parameter table"))?, f)),
+                Value::Expr(src) => {
+                    // a formula over parameter-table ids (and numbers), compiled with its derivatives
+                    let mut dag = Dag::default();
+                    let mut leaves: Vec<usize> = vec![];
+                    let mut unknown = None;
+                    let root = parse(src, &mut dag, |n| match pidx.get(n) {
+                        Some(&j) => {
+                            let l = leaves.iter().position(|&x| x == j).unwrap_or_else(|| { leaves.push(j); leaves.len() - 1 });
+                            Some(Op::Var(l as u32))
+                        }
+                        None => { unknown.get_or_insert(n.to_string()); Some(Op::Const(0)) }
+                    }).map_err(|e| format!("{what}: '{src}': {e}"))?;
+                    if let Some(n) = unknown { return Err(format!("{what}: '{src}': '{n}' is not in the parameter table (a condition formula may use parameter-table ids and numbers)")); }
+                    let (tape, at) = with_derivs(dag, &[root], leaves.len());
+                    let mut ce = cexprs.borrow_mut();
+                    ce.push(CExpr { tape, leaves, at: at.into_iter().map(|(_, l)| l).collect() });
+                    Some(Slot::Expr(ce.len() - 1, f))
+                }
             })
         };
         // compartment sizes: known values only (a size is compiled into the model); a fixed parameter-table row
@@ -594,6 +755,7 @@ impl Problem {
             match v {
                 Value::Num(x) if x.is_nan() => Ok(None),
                 Value::Num(x) => Ok(Some(*x)),
+                Value::Expr(src) => Err(format!("{what}: '{src}': a compartment size must be a number or a fixed parameter")),
                 Value::Par(id) => {
                     let j = *pidx.get(id.as_str()).ok_or(format!("{what}: '{id}' is not in the parameter table"))?;
                     if def.params[j].estimate { return Err(format!("{what}: compartment sizes holding species cannot be estimated")); }
@@ -784,7 +946,7 @@ impl Problem {
         }
         Ok(Problem {
             params: def.params, free, observables: def.observables, measurements: def.measurements, least_squares, priors,
-            rtol: 1e-8, atol: 1e-12, extras, pre, pre_d, obs, obs_d, ph_base, obs_time: ph_base + nph, ph, tconds, conds, base_keys, dir_ks,
+            rtol: 1e-8, atol: 1e-12, extras, pre, pre_d, cexprs: cexprs.into_inner(), obs, obs_d, ph_base, obs_time: ph_base + nph, ph, tconds, conds, base_keys, dir_ks,
             sens: (0..=compartment_models.len()).map(|_| OnceLock::new()).collect(), compartment_models,
             fpos, loc, state_outs: (0..nx as u32).collect(), pool: Mutex::new(vec![]), model,
         })
@@ -852,6 +1014,17 @@ impl Problem {
                 Slot::Par(j, f) => {
                     if let Some(q) = self.fpos[j] { dleaf.push((l, q, f * dpv[j])); }
                     f * pv[j]
+                }
+                Slot::Expr(k, f) => {
+                    let ce = &self.cexprs[k];
+                    let mut r = ce.tape.regs(); // ponytail: allocates (formula conditions only, a few per evaluation)
+                    for (i, &j) in ce.leaves.iter().enumerate() { r[i] = pv[j]; }
+                    ce.tape.run_all(&mut r);
+                    for (m, &i) in ce.at.iter().enumerate() {
+                        let j = ce.leaves[i as usize];
+                        if let Some(q) = self.fpos[j] { dleaf.push((l, q, f * r[ce.tape.outs[1 + m] as usize] * dpv[j])); }
+                    }
+                    f * r[ce.tape.outs[0] as usize]
                 }
             };
         }
@@ -1006,7 +1179,7 @@ impl Problem {
             oregs[..nx].copy_from_slice(&x[ti * nx..(ti + 1) * nx]);
             oregs[self.obs_time] = c.times[ti];
             for &(l, sl) in &self.ph[q] {
-                oregs[self.ph_base + l as usize] = match sl { Slot::Const(v) => v, Slot::Par(j, f) => f * pv[j] };
+                oregs[self.ph_base + l as usize] = match sl { Slot::Const(v) => v, Slot::Par(j, f) => f * pv[j], Slot::Expr(..) => f64::NAN };
             }
             self.obs.run(oregs);
             let p = &mut pred[k * stride..(k + 1) * stride];
