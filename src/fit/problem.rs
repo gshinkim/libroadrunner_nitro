@@ -345,7 +345,7 @@ impl Problem {
     pub fn new(mut def: ProblemDef) -> Result<Problem, String> {
         let (model, info) = crate::sbml::from_sbml(&def.sbml).map_err(|e| format!("model: {e}"))?;
         let m = &model;
-        if m.has_events() { return Err("model: events are not supported yet".into()); }
+        m.events_sens_support().map_err(|e| format!("model: {e}"))?;
         // a parameter-table row without a nominal value that names a model symbol takes the model's value (its SBML
         // value: the amount of a species with only substance units)
         for p in def.params.iter_mut().filter(|p| p.nominal.is_nan()) {
@@ -382,6 +382,20 @@ impl Problem {
 
         // pre-tape: leaves [model parameters | initial states (concentrations)] -> [p_eff (np) | x0 (nx)]
         let ia: HashMap<&str, &str> = info.ia.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        // a parameter with an initial assignment that a condition sets takes the condition's value instead, also
+        // where other initial assignments use it (PEtab: V = u_2 sees the condition's u_2). One switch leaf per
+        // such parameter, after [p | x0], set per condition (1: it sets the parameter)
+        let mut flags: HashMap<usize, u32> = HashMap::new();
+        for (_, entries) in &def.conditions {
+            for (target, v) in entries {
+                if state_comps.contains(target.as_str()) || !ia.contains_key(target.as_str()) { continue; }
+                if matches!(v, Value::Num(x) if x.is_nan()) { continue; }
+                if let Some(Key::Par(k)) = key_of(target) {
+                    let n = (np + nx + flags.len()) as u32;
+                    flags.entry(k).or_insert(n);
+                }
+            }
+        }
         let mut dag = Dag::default();
         let mut memo: HashMap<String, N> = HashMap::new();
         /// Volume of species i: its compartment's parameter (so a compartment size set by a condition applies), or the
@@ -392,8 +406,8 @@ impl Problem {
                 _ => dag.cst(m.vol[i]),
             }
         }
-        fn ia_node(id: &str, m: &Model, ia: &HashMap<&str, &str>, info: &crate::sbml::Info, dag: &mut Dag,
-                   memo: &mut HashMap<String, N>, depth: usize) -> Result<N, String> {
+        fn ia_node(id: &str, m: &Model, ia: &HashMap<&str, &str>, info: &crate::sbml::Info, flags: &HashMap<usize, u32>,
+                   dag: &mut Dag, memo: &mut HashMap<String, N>, depth: usize) -> Result<N, String> {
             if let Some(&n) = memo.get(id) { return Ok(n); }
             if depth > 100 { return Err(format!("initial assignments: cycle through '{id}'")); }
             let np = m.pnames.len();
@@ -406,7 +420,7 @@ impl Problem {
                 let mut sub: HashMap<String, N> = HashMap::new();
                 for nm in names {
                     if nm == "time" || nm == "__time__" { continue; }
-                    match ia_node(&nm, m, ia, info, dag, memo, depth + 1) {
+                    match ia_node(&nm, m, ia, info, flags, dag, memo, depth + 1) {
                         Ok(x) => {
                             // the formula sees SBML values: amounts for hasOnlySubstanceUnits species
                             let x = match m.resolve(&[nm.clone()]).ok().map(|k| k[0]) {
@@ -431,27 +445,35 @@ impl Problem {
                     Some(Key::Par(k)) => dag.mk(Op::Var(k as u32)),
                     // an assignment-rule variable: its rule at time 0, through the compiled rules
                     None => match m.outputs.iter().find(|o| o.0 == id) {
-                        Some(&(_, r)) => aux_node(r, m, ia, info, dag, memo, depth + 1)?,
+                        Some(&(_, r)) => aux_node(r, m, ia, info, flags, dag, memo, depth + 1)?,
                         None => return Err(format!("initial assignments: unknown symbol '{id}'")),
                     },
                 }
+            };
+            // a parameter a condition may set: its leaf when the condition's switch is on, else its assignment
+            let n = match key {
+                Some(Key::Par(k)) if ia.contains_key(id) => match flags.get(&k) {
+                    Some(&f) => { let (c, x) = (dag.mk(Op::Var(f)), dag.mk(Op::Var(k as u32))); dag.mk(Op::Sel(c, x, n)) }
+                    None => n,
+                },
+                _ => n,
             };
             memo.insert(id.to_string(), n);
             Ok(n)
         }
         /// Register r of the aux tape at time 0, built backwards from r: states and parameters by their initial
         /// values (initial assignments included), only the registers r needs.
-        fn aux_node(r: u32, m: &Model, ia: &HashMap<&str, &str>, info: &crate::sbml::Info, dag: &mut Dag,
-                    memo: &mut HashMap<String, N>, depth: usize) -> Result<N, String> {
+        fn aux_node(r: u32, m: &Model, ia: &HashMap<&str, &str>, info: &crate::sbml::Info, flags: &HashMap<usize, u32>,
+                    dag: &mut Dag, memo: &mut HashMap<String, N>, depth: usize) -> Result<N, String> {
             let key = format!("#aux{r}");
             if let Some(&n) = memo.get(&key) { return Ok(n); }
             if depth > 400 { return Err("initial assignments: assignment rules nested too deeply".into()); }
             let (nx, np, t) = (m.nx, m.pnames.len(), m.aux_tape());
             let ru = r as usize;
             let n = if ru < nx {
-                ia_node(&m.state_ids[ru], m, ia, info, dag, memo, depth + 1)?
+                ia_node(&m.state_ids[ru], m, ia, info, flags, dag, memo, depth + 1)?
             } else if ru < nx + np {
-                ia_node(&m.pnames[ru - nx], m, ia, info, dag, memo, depth + 1)?
+                ia_node(&m.pnames[ru - nx], m, ia, info, flags, dag, memo, depth + 1)?
             } else if ru == nx + np {
                 dag.cst(0.0) // time
             } else if let Some(&(_, x)) = t.consts.iter().find(|c| c.0 == r) {
@@ -461,7 +483,7 @@ impl Problem {
                     .ok_or_else(|| format!("initial assignments: rule register {r} not found"))?;
                 let mut kids: HashMap<N, N> = HashMap::new();
                 for c in crate::expr::children(&op).iter().flatten() {
-                    if !kids.contains_key(c) { let x = aux_node(*c, m, ia, info, dag, memo, depth + 1)?; kids.insert(*c, x); }
+                    if !kids.contains_key(c) { let x = aux_node(*c, m, ia, info, flags, dag, memo, depth + 1)?; kids.insert(*c, x); }
                 }
                 dag.mk(remap(op, |c| kids[&c]))
             };
@@ -472,13 +494,13 @@ impl Problem {
         for k in 0..np {
             let id = &m.pnames[k];
             let is_state = matches!(key_of(id), Some(Key::Spec(_)));
-            roots.push(if ia.contains_key(id.as_str()) && !is_state { ia_node(id, m, &ia, &info, &mut dag, &mut memo, 0)? } else { dag.mk(Op::Var(k as u32)) });
+            roots.push(if ia.contains_key(id.as_str()) && !is_state { ia_node(id, m, &ia, &info, &flags, &mut dag, &mut memo, 0)? } else { dag.mk(Op::Var(k as u32)) });
         }
         for i in 0..nx {
             let id = &m.state_ids[i];
-            roots.push(if ia.contains_key(id.as_str()) { ia_node(id, m, &ia, &info, &mut dag, &mut memo, 0)? } else { dag.mk(Op::Var((np + i) as u32)) });
+            roots.push(if ia.contains_key(id.as_str()) { ia_node(id, m, &ia, &info, &flags, &mut dag, &mut memo, 0)? } else { dag.mk(Op::Var((np + i) as u32)) });
         }
-        let (pre, pre_d) = with_derivs(dag, &roots, np + nx);
+        let (pre, pre_d) = with_derivs(dag, &roots, np + nx + flags.len());
 
         // observable tape: leaves [x (nx) | p_eff (np) | extras (ne)], time
         let mut dag = Dag::default();
@@ -642,6 +664,15 @@ impl Problem {
                     None => return Err(format!("{what}: not a parameter, species or compartment of the model")),
                 }
             }
+            // switch leaves: on for the parameters with an initial assignment this condition sets
+            let mut sw = vec![Slot::Const(0.0); flags.len()];
+            for (target, v) in entries {
+                if matches!(v, Value::Num(x) if x.is_nan()) { continue; }
+                if let Some(Key::Par(k)) = key_of(target) {
+                    if let Some(&f) = flags.get(&k) { sw[f as usize - np - nx] = Slot::Const(1.0); }
+                }
+            }
+            leaf.extend(sw);
             tconds.push(TCond { id: cid.clone(), leaf, fixed_init, fixed_par, model: mi });
         }
         // simulations: one per (pre-equilibration condition, simulation condition) pair measured

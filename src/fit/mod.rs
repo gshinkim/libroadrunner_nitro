@@ -346,6 +346,111 @@ mod tests {
         assert!(pr.linear(&theta, &[1.0], 0.95).is_err());
     }
 
+    /// A prediction of `outs` at `times` for a model with events, every parameter estimated on a linear scale.
+    fn event_prediction(ant: &str, params: &[(&str, f64)], outs: &[&str], times: &[f64]) -> Prediction {
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: params.iter().map(|&(id, v)| par(id, Scale::Lin, v / 10.0, v * 10.0, v, true)).collect(),
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
+            measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }],
+        };
+        let pts: Vec<PredPoint> = times.iter().flat_map(|&t| outs.iter().map(move |o| PredPoint {
+            condition: "c".into(), preeq: String::new(), output: o.to_string(), time: t })).collect();
+        Prediction::new(&def, &[], &pts, 1e-11, 1e-14).unwrap()
+    }
+
+    #[test]
+    fn condition_replaces_initial_assignment() {
+        // u has an initial assignment (u = 5) and V = u: a condition setting u = 0 gives V(0) = 0 (PEtab, as AMICI;
+        // Liu_IFACPapersOnLine2025's control), a condition setting nothing keeps V(0) = 5, and a condition setting u
+        // to an estimated parameter passes its derivative through to V
+        // V = u is an initial assignment in Antimony; u's own (u = 5) is added to the SBML
+        let ant = "model m
+            compartment C = 1
+            species V in C
+            J1: V -> ; k*V
+            u = 1; k = 0.1
+            V = u
+        end";
+        let sb = sbml(ant).replace("</listOfInitialAssignments>", "<initialAssignment symbol=\"u\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><cn> 5 </cn></math></initialAssignment></listOfInitialAssignments>");
+        assert!(sb.contains("symbol=\"u\""), "the test model needs u's initial assignment");
+        let def = ProblemDef {
+            sbml: sb,
+            params: vec![par("k", Scale::Lin, 0.01, 1.0, 0.1, false), par("u0", Scale::Lin, 0.1, 10.0, 2.0, true)],
+            conditions: vec![("keep".into(), vec![]), ("zero".into(), vec![("u".into(), Value::Num(0.0))]),
+                             ("est".into(), vec![("u".into(), Value::Par("u0".into()))])],
+            observables: vec![obs("o", "V", "1", Noise::Normal, Scale::Lin)],
+            measurements: ["keep", "zero", "est"].iter().map(|c| Measurement { condition: c.to_string(), observable: "o".into(),
+                time: 0.0, value: 1.0, ..Default::default() }).collect(),
+        };
+        let p = Problem::new(def).unwrap();
+        let (y, dy) = p.predict_sens(&[2.0]).unwrap();
+        assert_eq!(y, vec![5.0, 0.0, 2.0]);
+        assert_eq!(dy, vec![0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn event_sensitivities_match_analytic_solution() {
+        // A: x' = -k x; at time >= T: x = x + d. After T, x = x0 e^{-kt} + d e^{-k(t-T)}: the assignment's
+        // derivative, a parameter in the assignment, and an event time that moves with T
+        let a = "model a
+            compartment C = 1
+            species x in C
+            J1: x -> ; k*x
+            x = 10; k = 0.3; T = 2; d = 4
+            E1: at (time >= T): x = x + d
+        end";
+        let (k, tt, d) = (0.3f64, 2.0f64, 4.0f64);
+        let times = [1.0, 3.0, 6.0];
+        let pr = event_prediction(a, &[("k", k), ("T", tt), ("d", d)], &["x"], &times);
+        let (y, dy) = pr.values_sens(&[k, tt, d]).unwrap();
+        for (q, &t) in times.iter().enumerate() {
+            let (e1, e2) = ((-k * t).exp(), if t > tt { (-k * (t - tt)).exp() } else { 0.0 });
+            let x = 10.0 * e1 + d * e2;
+            let dk = -t * 10.0 * e1 - d * (t - tt) * e2;
+            let (dt, dd) = (d * k * e2, e2);
+            assert!((y[q] - x).abs() < 1e-8 * x, "x({t}) = {} vs {x}", y[q]);
+            for (f, want) in [dk, dt, dd].into_iter().enumerate() {
+                assert!((dy[3 * q + f] - want).abs() < 1e-6 * want.abs().max(1.0), "A: d x({t}) / d p{f}: {} vs {want}", dy[3 * q + f]);
+            }
+        }
+        // B: x' = -k x; when x < c: q = 1, y = time; u' = q. The event time tau = ln(x0/c)/k moves with k and c:
+        // after it y = tau (an assignment depending on time) and u = t - tau (an unassigned state whose rate jumps)
+        let b = "model b
+            compartment C = 1
+            species x in C, q in C, u in C, y in C
+            J1: x -> ; k*x
+            J2: -> u; q
+            x = 10; q = 0; u = 0; y = 0; k = 0.5; c = 2
+            E1: at (x < c): q = 1, y = time
+        end";
+        let (k, c) = (0.5f64, 2.0f64);
+        let times = [5.0, 8.0];
+        let pr = event_prediction(b, &[("k", k), ("c", c)], &["y", "u"], &times);
+        let (vals, dy) = pr.values_sens(&[k, c]).unwrap();
+        let tau = (10.0f64 / c).ln() / k;
+        let (dtau_k, dtau_c) = (-(10.0f64 / c).ln() / (k * k), -1.0 / (c * k));
+        for (q, &t) in times.iter().enumerate() {
+            let (iy, iu) = (2 * q, 2 * q + 1);
+            assert!((vals[iy] - tau).abs() < 1e-7 && (vals[iu] - (t - tau)).abs() < 1e-7, "B values at {t}: {} {}", vals[iy], vals[iu]);
+            for (row, want) in [(iy, [dtau_k, dtau_c]), (iu, [-dtau_k, -dtau_c])] {
+                for f in 0..2 {
+                    assert!((dy[2 * row + f] - want[f]).abs() < 1e-5 * want[f].abs().max(1.0), "B: row {row} p{f}: {} vs {}", dy[2 * row + f], want[f]);
+                }
+            }
+        }
+        // unsupported: a delayed event, an event assigning to a parameter
+        for (ev, why) in [("E1: at 1 after (time >= T): x = x + d", "delay"), ("E1: at (time >= T): k = 1", "parameter")] {
+            let m = a.replace("E1: at (time >= T): x = x + d", ev);
+            let def = ProblemDef { sbml: sbml(&m), params: vec![par("k", Scale::Lin, 0.1, 1.0, 0.3, true)],
+                conditions: vec![("c".into(), vec![])], observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
+                measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }] };
+            let e = Problem::new(def).err().unwrap();
+            assert!(e.contains(why), "{e}");
+        }
+    }
+
     #[test]
     fn profile_matches_exact() {
         // the profile of k is exact here: for each k the best A0 is linear least squares,
