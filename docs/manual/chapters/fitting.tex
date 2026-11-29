@@ -714,8 +714,10 @@ p.add_measurements('stimulated', 'pERK', times, values,
 The model is brought to its steady state with the values of \code{'unstimulated'}, and the simulation of
 \code{'stimulated'} starts from that state. States that \code{'stimulated'} itself sets keep the values it sets.
 The steady state is searched from the model's initial state at every evaluation, so the result never depends on
-earlier evaluations. It is found by the engine's steady-state solver, as \code{steadyState()}
-(chapter~\ref{ch:simulation}); where it finds none, the evaluation fails with ``no steady state in
+earlier evaluations. It is found by Newton's method, together with its sensitivities. Where Newton's method fails,
+as it does when the Jacobian at the steady state is singular, the state and its sensitivities are integrated
+instead, over decades of time up to $t = 10^8$, until neither changes over a decade and the rates are zero to
+the tolerances, as AMICI does. Where neither finds one, the evaluation fails with ``no steady state in
 pre-equilibration for condition \ldots'', and the optimizers treat that point as rejected.
 
 A measurement at time \code{inf} is taken at the steady state reached from the last finite measurement time. Both
@@ -1028,6 +1030,12 @@ and \code{k\_imp\_homo} to its upper bound: the data do not bound them on those 
 \code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. On the open side the profile stays
 below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
 well: the parameter is not identifiable on that side, and an interval there would be misleading.
+
+These profiles agree with those Boehm et al.\ published, computed with Data2Dynamics (their Supplementary
+Figure S5C): the seven parameters profiled there are identifiable in both, and the 14 interval ends agree to
+within 0.010 log10 units, about one line width of the published figure. The comparison and its script are in
+the repository (\code{benchmarks/boehm\_profiles.py},
+\code{benchmarks/results/2026-11-28\_boehm\_profiles\_vs\_published.json}).
 
 \paragraph{Why a side stops.} Each side of a profile ends for one of five reasons, shown in the output for an
 open side:
