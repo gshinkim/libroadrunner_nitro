@@ -3,7 +3,7 @@
 Models the Python tests need, so that `pytest` runs from this repository alone.
 
 - `sosbench/`: copied from Tellurium Nitro's `benchmarks/sosbench`
-  (https://github.com/gshinkim/tellurium-nitro). The numbered cases are SBML Test Suite semantic cases
+  (https://github.com/gshinkimchi/tellurium-nitro). The numbered cases are SBML Test Suite semantic cases
   (https://github.com/sbmlteam/sbml-test-suite); `repressilator` is the repressilator model.
 - `bigmodel/synthetic_1000_species.ant`: copied from Tellurium Nitro's `benchmarks/bigmodel`.
 - `sbml-test-suite/` (not committed): the SBML Test Suite semantic cases at commit `bbcbc80`, used by

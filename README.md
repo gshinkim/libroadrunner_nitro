@@ -11,7 +11,7 @@ You can use it two ways:
 | Python | the Python package `roadrunner_nitro` | [Use it from Python](#use-it-from-python) |
 | C, C++, MATLAB, Julia, C#, R, or anything that can load a C library | the C library `libroadrunner_nitro_c_api`, which has all 350 functions of libroadrunner's C API | [Use it from C and other languages](#use-it-from-c-and-other-languages-the-c-library) |
 
-It is the engine inside [Tellurium Nitro](https://github.com/gshinkim/tellurium-nitro). If you want the full
+It is the engine inside [Tellurium Nitro](https://github.com/gshinkimchi/tellurium-nitro). If you want the full
 tellurium experience in Python (`te.loada(...)`, plotting, SED-ML, COMBINE archives), install Tellurium Nitro
 instead; it includes this engine.
 
@@ -49,7 +49,7 @@ Open a terminal (macOS: the Terminal app; Windows: PowerShell) and check each of
 ## Step 2: Download it
 
 ```bash
-git clone https://github.com/gshinkim/libroadrunner_nitro.git
+git clone https://github.com/gshinkimchi/libroadrunner_nitro.git
 cd libroadrunner_nitro
 ```
 
@@ -80,7 +80,7 @@ python -c "import roadrunner_nitro; print('ok')"
 Each time you open a new terminal, run `source .venv/bin/activate` again before using it.
 
 You can also skip the download and install straight from GitHub (Rust is still needed):
-`pip install git+https://github.com/gshinkim/libroadrunner_nitro.git`
+`pip install git+https://github.com/gshinkimchi/libroadrunner_nitro.git`
 
 ### Your first simulation
 
@@ -325,7 +325,7 @@ Only where libroadrunner's behaves wrongly:
   on their own (21 tests, including a C program checked for memory leaks).
 - **Python package**: the tests in `tests/` compare results with stored libroadrunner results
   (`tests/reference/*.npz`). They also need `antimony` and files from
-  [Tellurium Nitro](https://github.com/gshinkim/tellurium-nitro), so run them from Tellurium Nitro's `rrs/`
+  [Tellurium Nitro](https://github.com/gshinkimchi/tellurium-nitro), so run them from Tellurium Nitro's `rrs/`
   folder, which holds this same code. `tests/test_sbml_conversion.py` reads the SBML Test Suite from the folder
   named in the `SBML_SEMANTIC_DIR` environment variable.
 

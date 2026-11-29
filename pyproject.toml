@@ -21,7 +21,7 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/gshinkim/libroadrunner_nitro"
+Repository = "https://github.com/gshinkimchi/libroadrunner_nitro"
 
 [project.optional-dependencies]
 plot = ["matplotlib"]
