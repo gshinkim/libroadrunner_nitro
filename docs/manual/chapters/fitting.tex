@@ -50,6 +50,14 @@ Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
   AIC 27.2125, AICc 31.2125, BIC 28.1202
 \end{lstlisting}
 
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{first_fit}
+\caption{\code{result.plot()} for the first fit: the measurements of \code{S1} as points and the fitted model as
+a line.}
+\label{fig:firstfit}
+\end{figure}
+
 The data were made with $k_1 = 0.5$ and $k_2 = 0.2$ plus noise, and the fit comes out close to those values.
 The values $k_1 = k_2 = 1$ in the model are only where the search starts. The output reads as follows.
 
@@ -61,7 +69,7 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
   \item[95\% interval] The range of values consistent with the data, at 95\% confidence. It is computed from
         the curvature of the fit (Fisher intervals, section~\ref{sec:intervals}), which is fast and usually
         good. Rate constants are fitted on a log scale, so the interval is not symmetric about the value. A
-        parameter the data do not determine is reported as ``not identifiable from these data'' instead of
+        parameter that cannot be estimated from the data is reported as ``not identifiable from these data'' instead of
         with an interval.
   \item[+0.047/-0.043] How far the 95\% interval reaches above and below the value, for reading the
         uncertainty at a glance. When the two sides are equal it is written \code{+/- 0.0048}. It is the
@@ -295,8 +303,8 @@ Fit of 2 parameters to 10 data points (10 of 10 starts reached the best fit)
   AIC 27.2583, AICc 31.2583, BIC 28.1661
 \end{lstlisting}
 
-The prior pulls $k_1$ from 0.4700 (section~\ref{sec:timecourse}) a little towards 0.5: the data already
-determine $k_1$ well, so a prior this wide moves it only slightly. The measurement error, 0.70 against 0.78
+The prior pulls $k_1$ from 0.4700 (section~\ref{sec:timecourse}) a little towards 0.5: $k_1$ can already be
+estimated well from the data, so a prior this wide moves it only slightly. The measurement error, 0.70 against 0.78
 without the prior, is now the maximum-likelihood value, as explained below.
 
 The priors are a dictionary for some or all of the estimated parameters, with the types of
@@ -313,8 +321,8 @@ parameter that is not estimated is an error. Three things change when priors are
         \code{result.fisher} is then \code{None}. With \code{sigma} given and normal or uniform priors they are
         Fisher intervals, as without priors.
   \item \textbf{What the intervals mean.} They combine the data with the priors, so a parameter with a tight
-        prior looks well determined even when the data say little about it. Fit without the prior as well to
-        see what the data alone determine.
+        prior looks precisely estimated even when the data say little about it. Fit without the prior as well to
+        see what can be estimated from the data alone.
 \end{itemize}
 
 \subsection{Several measured quantities}
@@ -344,6 +352,14 @@ Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
   measurement error estimated from the scatter of the data: 0.2431
   AIC 4.96327, AICc 7.46327, BIC 9.14136
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{two_species}
+\caption{\code{result.plot()} with two measured species: each has its own colour, data as points and fit as a
+line. \code{S2} at time 9 was not measured.}
+\label{fig:twospecies}
+\end{figure}
 
 The data were made with $k_1 = 0.5$, $k_2 = 0.3$, $k_3 = 0.1$ and noise of standard deviation 0.3. The
 \code{nan} marks a value that was not measured: \code{S2} at time 9 is skipped. \code{result.plot()} draws both
@@ -377,7 +393,7 @@ The result holds:
 
 \begin{itemize}
   \item \code{values} and \code{intervals}: dictionaries by parameter id (an interval end is \code{None} where a
-        profile interval is open); \code{identifiable}: whether the data determine each parameter.
+        profile interval is open); \code{identifiable}: whether each parameter can be estimated from the data.
   \item \code{stderr}: one standard error per parameter, on the linear scale, as lmfit reports after +/-.
         It comes from the Fisher information, so it is NaN when the intervals are profile intervals.
   \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
@@ -385,6 +401,10 @@ The result holds:
   \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time);
         with \code{x=}, the fitted model at \code{points} values of x across the data.
   \item \code{plot()}: the data as points and the fit as lines, against time or x.
+  \item \code{residuals(standardized=False)} and \code{plot\_residuals(kind, standardized)}: the data minus the
+        fit, and plots of them (section~\ref{sec:residuals}).
+  \item \code{prediction\_bands(method)} and \code{plot(bands=...)}: how uncertain the fitted curves are
+        (section~\ref{sec:bands}); \code{bootstrap\_result}, the bootstrap behind \code{method='bootstrap'}.
   \item \code{x} and \code{x\_values}: the independent variable and its values in the data.
   \item \code{aic}, \code{aicc} and \code{bic}, and \code{k}, the number of parameters they count
         (section~\ref{sec:aic}).
@@ -405,6 +425,132 @@ print(p.profile(result.result.best))
 
 When the measurement error was estimated, \code{result.problem} carries the estimate, so profiles, the bootstrap
 and Fisher intervals computed from it use the same error as the intervals \code{fit\_model} printed.
+
+\subsection{Checking the fit: residuals}
+\label{sec:residuals}
+
+The residuals are the data minus the fit, one per measurement. A good fit leaves residuals that scatter evenly
+about zero with no pattern. A run of residuals on the same side, or a trend over time, means the model misses
+something in the data, however narrow the intervals are. For the first fit:
+
+\begin{lstlisting}[language=Python]
+r = result.residuals()          # {'S1': data minus fit, one per data point}
+print(r['S1'])
+result.plot_residuals()         # against time (needs matplotlib)
+result.plot_residuals(kind='qq', standardized=True)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+[ 0.    -0.851  0.735  0.201  0.127  0.152 -1.034 -0.276 -0.648  1.405]
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{residuals}
+\caption{Residuals of the first fit. Left: \code{result.plot\_residuals()}, the data minus the fit against time.
+Right: \code{result.plot\_residuals(kind='qq', standardized=True)}, the standardized residuals in order against
+the values expected for normal errors.}
+\label{fig:residuals}
+\end{figure}
+
+\code{residuals()} returns one array per measured quantity, laid out like the data: \code{r['S1'][i]} belongs to
+\code{data['time'][i]}, and a value missing in the data (\code{nan}) is \code{nan} here too. The residual at
+time 0 is exactly 0 because both the data and the model start at 0. The others show no clear trend
+(figure~\ref{fig:residuals}); the short runs on one side, from time 4 to 10 and from 15 to 25, are of the kind
+ten noisy points often show by chance. The data are consistent with this model, as they should be: they were
+made from it.
+
+\paragraph{Standardized residuals.} With \code{standardized=True} each residual is divided by the measurement
+error (the one given, or the estimated one). They then have no units, so quantities measured on different scales
+can be compared, and when model and error fit the data they scatter about 0 with a standard deviation of about 1:
+roughly 95\% fall between $-2$ and 2, the dashed lines that \code{plot\_residuals(standardized=True)} draws
+against time or against the fitted value. For an observable on a log scale (a PEtab
+\code{log} or \code{log10} transformation) the standardized residual is taken on that scale.
+
+\paragraph{The plots.} \code{plot\_residuals(kind=...)} draws one colour per measured quantity:
+
+\begin{itemize}
+  \item \code{'x'} (the default): against time, or against x for a fit with \code{x=}
+        (section~\ref{sec:xvar}). Look for trends and runs.
+  \item \code{'fitted'}: against the fitted value. A spread that grows with the value suggests an error
+        proportional to the value rather than a constant one; fitting on a log scale may then suit better.
+  \item \code{'qq'}: a normal quantile plot of all residuals, sorted, against the values expected for normal
+        errors. With normal errors the points lie near the line; points bending away at the ends mean heavier
+        tails than normal (outliers).
+\end{itemize}
+
+\code{ax=} draws into existing matplotlib axes, as with \code{plot()}. Ten points, as here, say little about
+the shape of the error distribution; the plots become informative with more data.
+
+\paragraph{Where the residuals come from.} The library computes them (data minus model, and the standardized
+form), so every host gets the same numbers: from \code{Problem.residual\_table} in Python
+(section~\ref{sec:problem}) or \code{fitGetResidualTable} in C (chapter~\ref{ch:capi}). Python only adds the
+plots.
+
+\subsection{How sure is the fitted curve: prediction bands}
+\label{sec:bands}
+
+The intervals say how precisely each parameter can be estimated from the data. A \emph{prediction band} carries that uncertainty
+over to the model's output: at each time, the range the fitted curve could take given what the data say about
+the parameters. It answers questions the intervals cannot answer directly, such as how well the model predicts
+\code{S1} at a time where nothing was measured. For the first fit:
+
+\begin{lstlisting}[language=Python]
+bands = result.prediction_bands()   # 95% bands of each measured quantity
+print(bands)
+value, lower, upper = bands['S1']   # one value per point of bands.x
+i = 100                             # bands.x[100] is time 15
+print(f'{lower[i]:.3f} {value[i]:.3f} {upper[i]:.3f}')
+result.plot(bands='linear')         # data, fit, and the band shaded
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<PredictionBands: 1 output(s) at 201 points, 95%, linearized>
+23.133 23.734 24.335
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{bands}
+\caption{\code{result.plot(bands='linear')} for the first fit: the data, the fitted curve, and its 95\%
+prediction band shaded.}
+\label{fig:bands}
+\end{figure}
+
+At time 15 the fitted \code{S1} is 23.73, and with 95\% confidence the true curve lies between 23.13 and 24.34
+there. The band is narrowest where the data pin the curve down and has no width at time 0, where \code{S1} is 0
+whatever the parameters are (figure~\ref{fig:bands}).
+
+\paragraph{Two ways to compute a band.} \code{prediction\_bands(method=...)}:
+\begin{itemize}
+  \item \code{'linear'} (the default): from the parameters' covariance (the Fisher information of the fit,
+        section~\ref{sec:intervals}) and the exact derivatives of the output with respect to the parameters. It
+        takes about a millisecond. It is exact for a model linear in its parameters and a good approximation when
+        the parameters are precisely estimated.
+  \item \code{'bootstrap'}: a parametric bootstrap (section~\ref{sec:intervals}) refits the model to 1000
+        simulated data sets (\code{n\_bootstrap}); the band is the middle 95\% of the 1000 fitted curves at each
+        point, and \code{value} their median. It takes longer (0.3 seconds here) and stays valid when the model is
+        far from linear in its parameters, or a parameter is poorly estimated. The bootstrap is kept in
+        \code{result.bootstrap\_result} and used again by later calls.
+\end{itemize}
+
+For the first fit the two agree: at time 15 the bootstrap band is 23.16 to 24.37 (median 23.73). When they
+disagree, trust the bootstrap.
+
+\paragraph{The result.} \code{prediction\_bands} returns a \code{PredictionBands}: \code{x} (the times, or the
+values of x for a fit with \code{x=}), \code{outputs} (the measured quantities), and \code{value},
+\code{lower} and \code{upper}, arrays with one row per point of \code{x} and one column per output;
+\code{bands['S1']} gives the three columns of one output. \code{plot()} draws each output with its band.
+Options: \code{level} (default the fit's, 0.95), \code{points} (default 201) and \code{end} (default the last
+data time or largest x). With \code{x=} (section~\ref{sec:xvar}) the band runs over x.
+
+\paragraph{What a band is not.} It is a band for the model's curve, not for new measurements: a new measurement
+also carries its own noise, so it scatters more widely than the band. And it is only as good as the model: if the
+residuals show a pattern (section~\ref{sec:residuals}), the band of a wrong model is narrow around the wrong
+curve.
+
+\paragraph{When the error is estimated,} as in this fit, the band is slightly too narrow with few data points,
+because it treats the estimated error as exact (as the intervals do; section~\ref{sec:sigma}). In a test over
+1000 simulated data sets like this one (10 points, 2 parameters), 95\% bands held the true curve 95.1\% of the
+time when the error was known and 91.5\% when it was estimated.
 
 \section{Fitting a function}
 \label{sec:function}
@@ -465,6 +611,13 @@ Fit of 3 parameters to 100 data points (5 of 10 starts reached the best fit)
   AIC -522.749, AICc -522.328, BIC -512.329
 \end{lstlisting}
 
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{damped_cosine}
+\caption{The damped cosine fitted as a model: 100 noisy points and the fitted function.}
+\label{fig:dampedcos}
+\end{figure}
+
 The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02), and
 the estimates are lmfit's. So are the standard errors: \code{result.stderr} gives 0.0036, 0.0053 and 0.0031, as
 lmfit prints. The printout's +/- is the half-width of the 95\% interval instead, about twice as large. The AIC
@@ -487,6 +640,8 @@ lmfit & roadrunner\_nitro \\
 \code{result.aic}, \code{result.bic} & \code{result.aic}, \code{result.bic} (same differences between models;
   section~\ref{sec:aic}) \\
 \code{result.plot\_fit()} & \code{result.plot()} \\
+\code{result.residual}, \code{result.plot\_residuals()} & \code{result.residuals()},
+  \code{result.plot\_residuals()} (section~\ref{sec:residuals}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -505,6 +660,8 @@ lmfit & roadrunner\_nitro \\
   \item lmfit runs one local fit from the starting values; here ten starts are spread over the bounds. Functions
         like this one, periodic in a parameter, have many local minima: only 5 of the 10 starts reached the best
         fit. A global search finds it from every start: with \code{global\_method='de'} all 10 agree.
+  \item Residuals here are the data minus the fit, the usual sign for residual plots; lmfit's
+        \code{result.residual} is the model minus the data (times the weights).
 \end{itemize}
 
 \paragraph{Several functions.} Several assignment rules can be fitted at once, one data column each, for
@@ -563,6 +720,14 @@ Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
   measurement error estimated from the scatter of the data: 0.05053
   AIC -21.3604, AICc -15.3604, BIC -21.122
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{against_x}
+\caption{\code{result.plot()} against x for the two examples of this section: the Michaelis-Menten rate
+against the substrate concentration, and the steady state of \code{P} against the ligand dose.}
+\label{fig:againstx}
+\end{figure}
 
 The steady state is $P = (V_m/k_d)\,L/(K + L)$, and the data were made with $V_m = 4$, $K = 2$, $k_d = 0.5$
 and noise of standard deviation about 0.05. Only the ratio $V_m/k_d$ shows in a steady state, so $k_d$ is held at its
@@ -664,6 +829,35 @@ r = p.fit()                           # section 4.4
 t = p.measurement_table(r.best)       # columns include time, measurement, simulation
 \end{lstlisting}
 
+\code{residual\_table(theta)} goes one step further: the measurement table with the columns \code{simulation},
+\code{sigma}, \code{residual} (measurement minus simulation) and \code{standardized\_residual}
+((h(measurement) $-$ h(simulation))/sigma, h the observable's transformation). It works for every problem, not
+only least squares. \code{plot\_residuals(theta, standardized=True, kind='time')} plots them, one colour per
+observable, against time, the simulated value (\code{kind='fitted'}) or as a normal quantile plot
+(\code{kind='qq'}); standardized by default, since observables often differ in scale. Steady-state measurements
+(time \code{inf}) are left out of the plot against time. Section~\ref{sec:residuals} explains what to look for.
+
+\begin{lstlisting}[language=Python]
+rt = p.residual_table(r.best)
+p.plot_residuals(r.best)              # standardized residuals against time
+\end{lstlisting}
+
+\code{prediction\_bands(theta, outputs, times, condition)} gives prediction bands (section~\ref{sec:bands}) for
+any output in any condition: an output is an observable id or a formula over model symbols, such as
+\code{'S1 + S2'}; a time \code{inf} is the steady state, and \code{preequilibration=} starts from the steady state
+of another condition. \code{method='linear'} (the default) uses the Fisher covariance at theta, or \code{cov=};
+\code{method='ensemble'} takes \code{ensemble=}, a bootstrap result (its converged replicates) or an array of
+parameter vectors:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+t = np.linspace(0, 30, 101)
+b = p.prediction_bands(r.best, ['S1_obs', '2*S1'], t, 'half')    # an observable and a formula
+boot = p.bootstrap(r.best)
+b2 = p.prediction_bands(r.best, 'S1_obs', t, 'half', method='ensemble', ensemble=boot)
+b2.plot()
+\end{lstlisting}
+
 \code{to\_linear(theta)} turns parameters on their scales into a dictionary of linear values, and
 \code{to\_scale(values)} does the reverse, from such a dictionary or a list in \code{free\_ids} order.
 
@@ -683,8 +877,10 @@ p.add_measurements('stimulated', 'pERK', times, values,
 The model is brought to its steady state with the values of \code{'unstimulated'}, and the simulation of
 \code{'stimulated'} starts from that state. States that \code{'stimulated'} itself sets keep the values it sets.
 The steady state is searched from the model's initial state at every evaluation, so the result never depends on
-earlier evaluations. It is found by the engine's steady-state solver, as \code{steadyState()}
-(chapter~\ref{ch:simulation}); where it finds none, the evaluation fails with ``no steady state in
+earlier evaluations. It is found by Newton's method, together with its sensitivities. Where Newton's method fails,
+as it does when the Jacobian at the steady state is singular, the state and its sensitivities are integrated
+instead, over decades of time up to $t = 10^8$, until neither changes over a decade and the rates are zero to
+the tolerances, as AMICI does. Where neither finds one, the evaluation fails with ``no steady state in
 pre-equilibration for condition \ldots'', and the optimizers treat that point as rejected.
 
 A measurement at time \code{inf} is taken at the steady state reached from the last finite measurement time. Both
@@ -745,8 +941,8 @@ does the same as setting the bounds to its range, which is simpler.
 
 \paragraph{What the intervals then mean.} With priors the objective is the negative log posterior, and profiles
 and the bootstrap use it whole. Profile intervals then combine the data with the priors, so a parameter with a
-tight prior looks identifiable even when the data say nothing about it. To see what the data alone determine,
-profile the problem without the priors as well. The bootstrap fits every replicate with the priors in place, so
+tight prior looks identifiable even when the data say nothing about it. To see what can be estimated from the
+data alone, profile the problem without the priors as well. The bootstrap fits every replicate with the priors in place, so
 each replicate's estimate is drawn towards the prior too; parametric replicates resample the data, not the
 priors.
 
@@ -781,6 +977,7 @@ algebraic rules. Estimated parameters need both bounds. What is not supported is
 the table, row and column, never silently ignored.
 
 \section{The objective and its gradient}
+\label{sec:objective}
 
 The objective is the negative log-likelihood of the data, as in PEtab, including its constant terms. For a
 measurement $m$ with simulated observable $y$, transformation $h$ and standard deviation $\sigma$, normal noise
@@ -806,7 +1003,7 @@ theta = p.nominal                  # parameters on their scales: log10 here, cho
 p.objective(theta)
 p.objective_parts(theta)           # (likelihood part, prior part); they add up to the objective
 f, g = p.gradient(theta)           # objective and its gradient
-res = p.residuals(theta)           # least-squares problems only
+res = p.residuals(theta)           # (model - data) / sigma, for the optimizer; least squares only
 res, J = p.residual_jacobian(theta)
 p.simulate(theta)                  # the simulated observable of every measurement
 p.to_linear(theta)                 # {'k1': ..., 'k2': ...} on the linear scale
@@ -950,7 +1147,7 @@ multistart fit do not agree, try a global method, and on a hard problem try more
 \label{sec:intervals}
 
 There are three kinds of interval. Profile likelihood is the most reliable of the three for nonlinear models, and
-shows which parameters the data determine. The bootstrap gives the distribution of the estimates over replicate data
+shows which parameters can be estimated from the data. The bootstrap gives the distribution of the estimates over replicate data
 sets. Fisher intervals are an instant approximation.
 
 \subsection{Profile likelihood}
@@ -983,10 +1180,26 @@ print(p.profile(r.best))            # all 9 parameters: 2.4 s on 10 cores
   sd_rSTAT5A_rel: [2.2794, 4.74902]
 \end{lstlisting}
 
-\paragraph{Reading the output.} Seven parameters have closed intervals: the data determine them. The data bound
-\code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. On the open side the profile stays
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{profiles}
+\caption{\code{p.profile(r.best).plot()} for the Boehm problem: the rise of the objective as each parameter is
+moved from the optimum, with the others re-fitted, against the threshold of 1.92 (dashed). Where a profile
+crosses the threshold the interval ends. \code{k\_exp\_hetero} stays below it all the way to its lower bound,
+and \code{k\_imp\_homo} to its upper bound: the data do not bound them on those sides.}
+\label{fig:profiles}
+\end{figure}
+
+\paragraph{Reading the output.} Seven parameters have closed intervals: they can be estimated from the data.
+\code{k\_exp\_hetero} can be bounded only from above, and \code{k\_imp\_homo} only from below. On the open side the profile stays
 below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
 well: the parameter is not identifiable on that side, and an interval there would be misleading.
+
+These profiles agree with those Boehm et al.\ published, computed with Data2Dynamics (their Supplementary
+Figure S5C): the seven parameters profiled there are identifiable in both, and the 14 interval ends agree to
+within 0.010 log10 units, about one line width of the published figure. The comparison and its script are in
+the repository (\code{benchmarks/boehm\_profiles.py},
+\code{benchmarks/results/2026-11-28\_boehm\_profiles\_vs\_published.json}).
 
 \paragraph{Why a side stops.} Each side of a profile ends for one of five reasons, shown in the output for an
 open side:
@@ -997,7 +1210,7 @@ open side:
 Reason & Meaning \\
 \midrule
 threshold crossed & the interval is closed on this side (the normal case) \\
-bound reached below the threshold & open: the data do not determine the parameter on this side \\
+bound reached below the threshold & open: the parameter cannot be estimated from the data on this side \\
 point budget used up below the threshold & open only because the profile stopped after \code{max\_points}
   steps; profile again with a larger \code{max\_points} before drawing conclusions \\
 re-fit failed & the other parameters could not be re-fitted at the next step, even with the smallest step \\
@@ -1007,7 +1220,7 @@ cancelled & the callback cancelled the profile \\
 \end{center}
 
 A parameter is reported as identifiable only when both sides crossed the threshold, so for a parameter reported
-as not identifiable, check the reason before concluding that the data do not determine it.
+as not identifiable, check the reason before concluding that it cannot be estimated from the data.
 
 \paragraph{When the fit was not the optimum.} \code{theta} must be the optimum, normally \code{r.best}. If a
 profile meets a point with a lower objective than \code{theta}, the fit had not found the optimum: the printed
@@ -1070,6 +1283,15 @@ print(b)
   sd_pSTAT5B_rel: [3.89267, 8.8142]
   sd_rSTAT5A_rel: [1.92389, 4.16275]
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{bootstrap}
+\caption{\code{b.plot()}: histograms of the 1000 bootstrap estimates of each parameter, with the fit (solid)
+and the 95\% interval (dashed). \code{k\_exp\_hetero} and \code{k\_imp\_homo} pile up at their bounds, where the
+fit sits; their profiles in figure~\ref{fig:profiles} show the data do not bound them there.}
+\label{fig:bootstrap}
+\end{figure}
 
 \paragraph{Two kinds of replicate.} \code{kind} chooses how the replicate data sets are made:
 
@@ -1169,8 +1391,8 @@ that must be positive. Use them for a quick look, and confirm with the profile.
 
 \paragraph{Not identifiable.} A parameter involved in a direction along which the objective has essentially no
 curvature (an eigenvalue of $J^\mathsf{T} J$ below $10^{-10}$ of the largest) is reported as not identifiable:
-its standard deviation and interval are infinite and the printout says ``(not identifiable)''. A parameter the
-data determine only weakly is not flagged: it gets a finite but very wide interval, which may be far from the
+its standard deviation and interval are infinite and the printout says ``(not identifiable)''. A parameter that
+can be estimated only poorly from the data is not flagged: it gets a finite but very wide interval, which may be far from the
 truth. The profile shows such parameters reliably.
 
 \paragraph{The result} holds:
@@ -1193,8 +1415,9 @@ truth. The profile shows such parameters reliably.
 Interval & Cost & Use \\
 \midrule
 Fisher & instant & a first look, least-squares problems only; misleading for strongly nonlinear models and
-  weakly determined parameters \\
-Profile likelihood & seconds to minutes & the intervals to report; shows which parameters the data determine and
+  poorly estimated parameters \\
+Profile likelihood & seconds to minutes & the intervals to report; shows which parameters can be estimated from
+  the data and
   on which side \\
 Bootstrap & minutes & the distribution of the estimates; check a parameter at a bound with its profile \\
 \bottomrule
@@ -1235,6 +1458,14 @@ Fit of 3 parameters to 10 data points (10 of 10 starts reached the best fit)
   measurement error estimated from the scatter of the data: 0.83
   AIC 29.0846, AICc 37.0846, BIC 30.2949
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{compare_models}
+\caption{The first fit's data with both models fitted. The two curves are almost the same; the information
+criteria decide that the extra parameter of the Michaelis-Menten model is not worth it.}
+\label{fig:compare}
+\end{figure}
 
 The first-order model scored AIC 27.2 and AICc 31.2; the Michaelis--Menten model scores 29.1 and 37.1. The
 extra parameter does not pay for itself, and the intervals show why: with $K_m$ far above the concentrations of

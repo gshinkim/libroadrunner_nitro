@@ -75,11 +75,27 @@ print(result)
 \paragraph{Amounts and concentrations.} As in libroadrunner, a species id on its own, \code{'S1'}, is the
 species' \emph{amount}, and \code{'[S1]'} its \emph{concentration}, the amount divided by the size of its
 compartment. Here the compartment has size 1, so the two are the same; in a compartment of size 2, \code{'S1'}
-is twice \code{'[S1]'}. The default selections are concentrations.
+is twice \code{'[S1]'}. The default selections are concentrations. The attribute form, \code{r.S1}, is the
+exception: it is the concentration (section~\ref{sec:values}).
 
 \paragraph{Using the result.} A column is read by its name, \code{result['S1']}, and \code{result.colnames} lists
-the names. \code{r.plot()} plots the last time course with matplotlib, one line per column against the first,
-and \code{r.getSimulationData()} returns it again.
+the names. \code{r.plot()} plots the last time course with matplotlib, one line per column against the first
+(figure~\ref{fig:timecourse}), and \code{r.getSimulationData()} returns it again. A plot needs more points than
+the five above:
+
+\begin{lstlisting}[language=Python]
+r.reset()
+r.simulate(0, 30, 301, ['time', 'S1', 'S2'])
+r.plot()
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{time_course}
+\caption{\code{r.plot()} of the linear pathway: \code{S1} rises to its steady state of 25, and \code{S2}, made
+from it, to 12.5.}
+\label{fig:timecourse}
+\end{figure}
 
 \paragraph{Where a simulation starts.} The model is left at the end time: a second \code{simulate} continues from
 the state the first one ended in, unless you reset the model (below). This holds for
@@ -94,18 +110,46 @@ equality, such as \code{time == 20}, is true only at a single instant, so the ev
 time landed exactly on it; loading such a model gives a warning. Write \code{time >= 20} instead.
 
 \subsection{Reading and changing values}
+\label{sec:values}
 
-Values are read and set by id, as with a dictionary:
+Values are read and set by id. The simplest way, and the one we recommend, is to use the id as an attribute:
 
 \begin{lstlisting}[language=Python]
-r['S1']             # 24.542..., the current amount
-r['[S1]']           # the current concentration (the same here)
-r['k2'] = 0.3       # change a parameter
+r.k2 = 0.3          # change a parameter
+r.k2                # 0.3
+r.S1                # the current concentration of S1
+r.J2                # the current rate of reaction J2
 r.reset()           # back to the initial state; parameter changes are kept
 r.resetAll()        # initial state and the model's own parameter values
 \end{lstlisting}
 
-\code{getValue(id)} and \code{setValue(id, value)} do the same.
+The same values can be read and set as with a dictionary, which also takes ids that are not valid Python names,
+such as \code{'[S1]'}:
+
+\begin{lstlisting}[language=Python]
+r['k2'] = 0.3       # the same as r.k2 = 0.3
+r['S1']             # the current amount of S1
+r['[S1]']           # the current concentration of S1, the same as r.S1
+\end{lstlisting}
+
+\paragraph{Species: concentration or amount.} For a parameter, a compartment or a reaction, both forms give the
+same value. For a species they differ: \code{r.S1} is the concentration, and so is what \code{r.S1 = 5} sets,
+while \code{r['S1']} is the amount, the concentration times the size of the compartment. In this chapter's model
+the compartment has size 1, so the two are equal; in a compartment of size 2, \code{r['S1']} is twice
+\code{r.S1}. Use \code{r['[S1]']} for the concentration in the dictionary form.
+
+\paragraph{Misspelled names.} Assigning to an attribute that is neither an element of the model nor an
+attribute of \code{RoadRunner} is an error, with a suggestion, rather than silently creating a new attribute
+that changes nothing:
+
+\begin{lstlisting}[language=Python]
+r.k_2 = 0.4
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+AttributeError: 'k_2' is not an element of the model or an attribute of RoadRunner, so r.k_2 = ... would change nothing (did you mean 'k2'?)
+\end{lstlisting}
+
+\code{getValue(id)} and \code{setValue(id, value)} work as the dictionary form.
 
 \subsection{Many time courses at once}
 

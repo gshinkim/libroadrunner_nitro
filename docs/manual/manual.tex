@@ -9,6 +9,11 @@
 \usepackage{booktabs}
 \usepackage{tabularx}
 \usepackage{longtable}
+\usepackage{graphicx}
+\graphicspath{{figures/}}  % made by figures/make_figures.py
+\usepackage{tikz}         % the workflow diagram of the calibration chapter
+\usetikzlibrary{arrows.meta, positioning}
+\usepackage[round]{natbib}  % author-year citations, (Hadamard, 1902); the list is at the end of the document
 \usepackage{xcolor}
 \usepackage{textcomp}     % straight quotes in code (upquote below), so code copied from the PDF runs
 \usepackage{listings}
@@ -63,6 +68,7 @@
 \maketitle
 \tableofcontents
 
+\include{chapters/calibration}
 \include{chapters/introduction}
 \include{chapters/installation}
 \include{chapters/simulation}
@@ -73,5 +79,14 @@
 \appendix
 \include{chapters/troubleshooting}
 \include{chapters/biomodels}
+
+\cleardoublepage\phantomsection
+\addcontentsline{toc}{chapter}{Bibliography}
+\begin{thebibliography}{9}
+\bibitem[Hadamard(1902)]{hadamard1902}
+J.~Hadamard.
+\newblock Sur les probl\`emes aux d\'eriv\'ees partielles et leur signification physique.
+\newblock \emph{Princeton University Bulletin}, 13:49--52, 1902.
+\end{thebibliography}
 
 \end{document}

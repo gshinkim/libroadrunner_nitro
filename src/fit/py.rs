@@ -3,6 +3,7 @@
 use super::global::{Global, GlobalOptions};
 use super::optimize::{fisher, fit, FitOptions};
 use super::bootstrap::{bootstrap, BootstrapOptions, Kind};
+use super::predict::{PredPoint, Prediction};
 use super::profile::{profile, ProfileOptions};
 use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Prior, Problem, ProblemDef, Scale, Value};
 use super::trf::Status;
@@ -198,6 +199,16 @@ impl PyFitProblem {
         arr(py, y, &[m])
     }
 
+    /// Residual table [measurements, 5]: measurement, simulation, sigma, residual (measurement - simulation),
+    /// standardized residual ((h(measurement) - h(simulation)) / sigma), in measurement order.
+    fn residual_table<'py>(&mut self, py: Python<'py>, theta_: PyReadonlyArray1<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let p = self.get()?;
+        let t = theta(p, theta_)?;
+        let r = py.detach(|| p.residual_table(&t)).map_err(rerr)?;
+        let m = r.len();
+        arr(py, r.into_iter().flatten().collect(), &[m, 5])
+    }
+
     /// Multistart least squares, or a global method then local polishing. callback(finished, total, best) is
     /// called after each start, and during a global stage after each generation (evaluations, budget, best), from
     /// a worker thread holding the GIL; a true return value cancels. Returns a dict of per-start results, best first.
@@ -382,6 +393,76 @@ impl PyFitProblem {
         d.set_item("level", level)?;
         Ok(d)
     }
+
+    /// A prediction of this problem: points [(condition, preequilibration or "", output, time)], output an
+    /// observable id or a formula over model symbols; conditions: extra conditions [(id, [(target, value)])] the
+    /// points may use, values as add_condition's.
+    #[pyo3(signature = (points, conditions=vec![]))]
+    fn prediction(&mut self, py: Python<'_>, points: Vec<(String, String, String, f64)>,
+                  conditions: Vec<(String, Vec<(String, Option<Bound<'_, PyAny>>)>)>) -> PyResult<PyFitPrediction> {
+        let mut conds = vec![];
+        for (id, ov) in conditions {
+            let mut e = vec![];
+            for (t, v) in ov {
+                let v = match v {
+                    None => Value::Num(f64::NAN),
+                    Some(v) => match v.extract::<f64>() { Ok(x) => Value::Num(x), Err(_) => Value::Par(v.extract::<String>()?) },
+                };
+                e.push((t, v));
+            }
+            conds.push((id, e));
+        }
+        let pts: Vec<PredPoint> = points.into_iter().map(|(condition, preeq, output, time)| PredPoint { condition, preeq, output, time }).collect();
+        let (def, tol) = (self.def.clone(), self.tol);
+        let pr = py.detach(|| Prediction::new(&def, &conds, &pts, tol.0, tol.1)).map_err(verr)?;
+        Ok(PyFitPrediction { p: pr })
+    }
 }
 
-pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<PyFitProblem>() }
+/// A prediction made by FitProblem.prediction: its outputs at the requested points, and bands. Parameter vectors
+/// as the problem's.
+#[pyclass(name = "FitPrediction", module = "roadrunner_nitro.core")]
+pub struct PyFitPrediction { p: Prediction }
+
+#[pymethods]
+impl PyFitPrediction {
+    #[getter] fn n_points(&self) -> usize { self.p.points.len() }
+
+    fn values<'py>(&self, py: Python<'py>, theta_: PyReadonlyArray1<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let t = theta(&self.p.problem, theta_)?;
+        let y = py.detach(|| self.p.values(&t)).map_err(rerr)?;
+        let m = y.len();
+        arr(py, y, &[m])
+    }
+
+    /// (values, derivatives [points, free parameters]).
+    fn values_sens<'py>(&self, py: Python<'py>, theta_: PyReadonlyArray1<f64>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let t = theta(&self.p.problem, theta_)?;
+        let n = t.len();
+        let (y, dy) = py.detach(|| self.p.values_sens(&t)).map_err(rerr)?;
+        let m = y.len();
+        Ok((arr(py, y, &[m])?, arr(py, dy, &[m, n])?))
+    }
+
+    /// Linearized bands: [points, 4] of value, sd, lower, upper, from cov [n, n] (a covariance of theta).
+    fn linear<'py>(&self, py: Python<'py>, theta_: PyReadonlyArray1<f64>, cov: PyReadonlyArray1<f64>, level: f64) -> PyResult<Bound<'py, PyAny>> {
+        let t = theta(&self.p.problem, theta_)?;
+        let c: Vec<f64> = cov.as_array().iter().copied().collect();
+        let b = py.detach(|| self.p.linear(&t, &c, level)).map_err(verr)?;
+        let m = b.len();
+        arr(py, b.into_iter().flatten().collect(), &[m, 4])
+    }
+
+    /// Ensemble bands: ([points, 3] of median, lower, upper, members that failed), thetas flattened members x n.
+    fn ensemble<'py>(&self, py: Python<'py>, thetas: PyReadonlyArray1<f64>, level: f64) -> PyResult<(Bound<'py, PyAny>, usize)> {
+        let t: Vec<f64> = thetas.as_array().iter().copied().collect();
+        let (b, failed) = py.detach(|| self.p.ensemble(&t, level)).map_err(verr)?;
+        let m = b.len();
+        Ok((arr(py, b.into_iter().flatten().collect(), &[m, 3])?, failed))
+    }
+}
+
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyFitProblem>()?;
+    m.add_class::<PyFitPrediction>()
+}

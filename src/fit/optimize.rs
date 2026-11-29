@@ -344,7 +344,7 @@ pub fn normal_quantile(p: f64) -> f64 {
 }
 
 /// Complementary error function: the erf series below 2, a continued fraction (Lentz) above; ~1e-15 relative.
-fn erfc(x: f64) -> f64 {
+pub(crate) fn erfc(x: f64) -> f64 {
     let z = x.abs();
     let r = if z < 2.0 {
         // series for erf

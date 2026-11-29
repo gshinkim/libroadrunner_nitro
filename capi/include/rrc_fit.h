@@ -16,7 +16,7 @@
  * Covers: PEtab v1 tables or a problem built here; normal and Laplace noise; lin/log/log10 observable
  * transformations and parameter scales; condition overrides of parameters, initial values and compartment sizes
  * (sizes are fixed values, not estimated); observable and noise placeholders; pre-equilibration and steady-state
- * measurements (time INFINITY); objective, exact gradient, residuals and residual Jacobian; trust-region
+ * measurements (time INFINITY); objective, exact gradient, residuals, residual Jacobian and residual tables; trust-region
  * reflective least squares or L-BFGS-B from Latin hypercube multistart, or a global method (particle swarm,
  * differential evolution, SHADE) followed by local polishing; Fisher-information intervals. Features of later
  * stages (priors, events) are refused with an error, never ignored.
@@ -134,6 +134,21 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitResidualJacobian(FitProblemHandle p
 
 /** Simulated observable of every measurement at theta, in measurement order. */
 C_DECL_SPEC RRVectorPtr rrcCallConv fitSimulateMeasurements(FitProblemHandle p, const double* theta, int n);
+
+/** Residuals for diagnostics and plots at theta: one row per measurement, in measurement order, with columns
+ *  [time, measurement, simulation, sigma, residual, standardized residual]. residual = measurement - simulation;
+ *  standardized residual = (h(measurement) - h(simulation)) / sigma, h the observable's transformation (lin, log,
+ *  log10). Data minus model (the usual sign for residual plots; fitResiduals, for least squares, is model minus
+ *  data). Defined for every problem, not only least squares; when model and noise model fit the data, the
+ *  standardized residuals scatter as N(0, 1) (normal noise). Time INFINITY: a steady-state measurement. With
+ *  fitGetMeasurementObservableIds / fitGetMeasurementConditionIds to group the rows. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetResidualTable(FitProblemHandle p, const double* theta, int n);
+
+/** The observable of every measurement, in measurement order. */
+C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementObservableIds(FitProblemHandle p);
+
+/** The simulation condition of every measurement, in measurement order. */
+C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementConditionIds(FitProblemHandle p);
 
 /* ------------------------------------------------------------------ optimization */
 
@@ -260,6 +275,38 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetBootstrapReplicates(FitBootstrap
 C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetBootstrapIntervals(FitBootstrapHandle h, int* numFailed);
 
 C_DECL_SPEC bool rrcCallConv fitFreeBootstrap(FitBootstrapHandle h);
+
+/* ------------------------------------------------------------------ predictions and prediction bands */
+
+typedef void* FitPredictionHandle;  /*!< chosen outputs at chosen times, freed by fitFreePrediction */
+
+/** A prediction of problem p: each of nOutputs outputs at each of nTimes times in condition conditionId, started from
+ *  the steady state of preequilibrationId (NULL or "": none). An output is an observable id of the problem or a formula
+ *  over model symbols, e.g. "S1" or "S1 + 2*S2"; a time INFINITY is the steady state. Points run time-major:
+ *  point k is time k / nOutputs, output k % nOutputs. Parameter vectors as the problem's (its free parameters, on
+ *  their scales). The prediction is a copy: later changes to p do not affect it. NULL on error. */
+C_DECL_SPEC FitPredictionHandle rrcCallConv fitCreatePrediction(FitProblemHandle p, const char* conditionId,
+                                                                const char* preequilibrationId, int nOutputs,
+                                                                const char** outputs, int nTimes, const double* times);
+
+/** The outputs at theta: one row per time, [time, output 1, ..., output nOutputs]. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetPredictionValues(FitPredictionHandle h, const double* theta, int n);
+
+/** Linearized bands at theta from cov, a covariance of theta (n x n, row-major; usually fitFisherCovariance of the
+ *  fit): one row per point, [time, output index, value, standard deviation, lower, upper], with
+ *  sd = sqrt(g' cov g), g the derivatives of the output, and the band value +/- z sd at confidence level. Fast;
+ *  exact for a model linear in its parameters. Bands of the model output, without measurement noise. */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetPredictionBandsLinear(FitPredictionHandle h, const double* theta, int n,
+                                                                      const double* cov, double level);
+
+/** Ensemble bands: the outputs simulated at each of `members` parameter vectors (thetas: members x n, row-major,
+ *  e.g. the estimates of fitGetBootstrapReplicates); one row per point, [time, output index, median, lower, upper],
+ *  the percentile interval at confidence level. numFailed (may be NULL) receives how many members failed to
+ *  simulate (left out). */
+C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetPredictionBandsEnsemble(FitPredictionHandle h, const double* thetas,
+                                                                        int members, int n, double level, int* numFailed);
+
+C_DECL_SPEC bool rrcCallConv fitFreePrediction(FitPredictionHandle h);
 
 #if defined(__cplusplus)
 }   /* extern "C" */

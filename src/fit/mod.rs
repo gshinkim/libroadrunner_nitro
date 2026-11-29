@@ -7,11 +7,14 @@
 //! - `global`: particle swarm (SPSO-2011), differential evolution (DE/rand/1/bin) and SHADE.
 //! - `profile`: profile likelihood intervals and identifiability.
 //! - `bootstrap`: nonparametric and parametric bootstrap, percentile intervals.
+//! - `predict`: chosen outputs at chosen times, linearized and ensemble prediction bands.
 pub mod bootstrap;
 pub mod global;
 pub mod lbfgsb;
 pub mod optimize;
 pub mod petab;
+pub mod petab2;
+pub mod predict;
 pub mod problem;
 pub mod profile;
 #[cfg(feature = "python")]
@@ -20,6 +23,7 @@ pub mod trf;
 
 pub use bootstrap::{bootstrap, Bootstrap, BootstrapOptions, Kind, Replicate};
 pub use global::{Global, GlobalOptions, GlobalResult};
+pub use predict::{PredPoint, Prediction};
 pub use optimize::{fisher, fit, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
 pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
 pub use problem::{Data, Eval, Measurement, Prior, PriorKind, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
@@ -84,6 +88,41 @@ mod tests {
             ],
             observables: vec![obs("obsA", "S1", "sigma", Noise::Normal, Scale::Lin), obs("obsB", "scale*S2", "0.05", Noise::Normal, Scale::Log10)],
             measurements: meas,
+        }
+    }
+
+    #[test]
+    fn residual_table_matches_analytic_solution() {
+        // lin and log10 observables: data minus model, standardized on the transformed scale, the negative of the
+        // least-squares residuals
+        let mut p = Problem::new(decay_problem(0.02)).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let theta = [0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0];
+        let t = p.residual_table(&theta).unwrap();
+        let e = p.evaluate(&theta, false, true).unwrap();
+        assert_eq!(t.len(), p.measurements.len());
+        for (q, ms) in p.measurements.iter().enumerate() {
+            let (s10, k2) = match ms.condition.as_str() { "c2" => (12.0, 0.15), "c3" => (10.0, 0.3), _ => (10.0, 0.15) };
+            let (a, b) = decay(ms.time, s10, 0.6, k2);
+            let (y, sig) = if ms.observable == "obsA" { (a, 0.1) } else { (2.5 * b, 0.05) };
+            let [m, ys, s, r, z] = t[q];
+            assert_eq!(m, ms.value);
+            assert!((ys - y).abs() < 1e-7 * y.abs().max(1.0), "simulation {q}: {ys} vs {y}");
+            assert_eq!(s, sig);
+            assert!((r - (ms.value - ys)).abs() < 1e-15 * ms.value.abs().max(1.0));
+            assert!((z + e.res[q]).abs() < 1e-12 * z.abs().max(1.0), "standardized {q}: {z} vs {}", -e.res[q]);
+        }
+        // not least squares (sigma estimated): still defined, standardized by the estimated sigma
+        let mut def = decay_problem(0.02);
+        def.params[4].estimate = true;
+        let p = Problem::new(def).unwrap();
+        assert!(!p.least_squares);
+        let t = p.residual_table(&[0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0, 0.2]).unwrap();
+        for (q, ms) in p.measurements.iter().enumerate() {
+            if ms.observable == "obsA" {
+                assert_eq!(t[q][2], 0.2);
+                assert!((t[q][4] - t[q][3] / 0.2).abs() < 1e-12);
+            }
         }
     }
 
@@ -245,6 +284,171 @@ mod tests {
             measurements: TIMES[1..].iter().enumerate().map(|(q, &t)| Measurement {
                 condition: "c".into(), observable: "y".into(), time: t,
                 value: 5.0 * (-0.3 * t).exp() + 0.05 * ((q as f64) * 2.3).sin(), ..Default::default() }).collect(),
+        }
+    }
+
+    #[test]
+    fn prediction_matches_analytic_solution() {
+        // A(t) = A0 exp(-k t), theta = [A0 (lin), log10 k]: values, sensitivities, both bands
+        let def = exp_problem();
+        let times = [0.0, 1.0, 2.5, 6.0, 12.0];
+        let mut pts = vec![];
+        for &t in &times {
+            pts.push(PredPoint { condition: "c".into(), preeq: String::new(), output: "y".into(), time: t });
+            pts.push(PredPoint { condition: "c".into(), preeq: String::new(), output: "2*A + k".into(), time: t });
+        }
+        let pr = Prediction::new(&def, &[], &pts, 1e-11, 1e-14).unwrap();
+        let (a0, k) = (4.0f64, 0.25f64);
+        let theta = [a0, k.log10()];
+        let (y, dy) = pr.values_sens(&theta).unwrap();
+        let ln10 = std::f64::consts::LN_10;
+        for (q, &t) in times.iter().enumerate() {
+            let a = a0 * (-k * t).exp();
+            let (da0, dk) = ((-k * t).exp(), -t * a * k * ln10); // d/dA0, d/dlog10 k
+            for (i, (v, d0, d1)) in [(a, da0, dk), (2.0 * a + k, 2.0 * da0, 2.0 * dk + k * ln10)].into_iter().enumerate() {
+                let r = 2 * q + i;
+                assert!((y[r] - v).abs() < 1e-8 * v.abs().max(1.0), "value {r}: {} vs {v}", y[r]);
+                assert!((dy[2 * r] - d0).abs() < 1e-7 * d0.abs().max(1.0), "d/dA0 {r}: {} vs {d0}", dy[2 * r]);
+                assert!((dy[2 * r + 1] - d1).abs() < 1e-7 * d1.abs().max(1.0), "d/dlogk {r}: {} vs {d1}", dy[2 * r + 1]);
+            }
+        }
+        // linearized band: sd^2 = g' C g, band value +/- 1.96 sd at 95%
+        let cov = [0.04, -0.001, -0.001, 0.0009];
+        let lin = pr.linear(&theta, &cov, 0.95).unwrap();
+        for (r, b) in lin.iter().enumerate() {
+            let g = &dy[2 * r..2 * r + 2];
+            let sd = (g[0] * g[0] * cov[0] + 2.0 * g[0] * g[1] * cov[1] + g[1] * g[1] * cov[3]).sqrt();
+            assert!((b[1] - sd).abs() < 1e-12 * sd.max(1e-300) && (b[3] - b[0] - 1.959964 * sd).abs() < 1e-5 * sd.max(1e-12));
+        }
+        // ensemble of identical members: a band of zero width at the value
+        let (same, failed) = pr.ensemble(&[theta, theta, theta].concat(), 0.95).unwrap();
+        assert_eq!(failed, 0);
+        for (b, v) in same.iter().zip(&y) { assert!(b.iter().all(|x| (x - v).abs() < 1e-12 * v.abs().max(1.0))); }
+        // a Gaussian ensemble with a small covariance: close to the linearized band
+        let small: Vec<f64> = cov.iter().map(|c| c * 1e-4).collect();
+        let (l00, l10) = (small[0].sqrt(), small[1] / small[0].sqrt());
+        let l11 = (small[3] - l10 * l10).sqrt();
+        let mut rng = crate::model::Rng::new(5);
+        let gauss = |r: &mut crate::model::Rng| (-2.0 * r.unif().ln()).sqrt() * (2.0 * std::f64::consts::PI * r.unif()).cos();
+        let members: Vec<f64> = (0..4000).flat_map(|_| {
+            let (e0, e1) = (gauss(&mut rng), gauss(&mut rng));
+            [theta[0] + l00 * e0, theta[1] + l10 * e0 + l11 * e1]
+        }).collect();
+        let (ens, _) = pr.ensemble(&members, 0.95).unwrap();
+        let lin_small = pr.linear(&theta, &small, 0.95).unwrap();
+        for (r, (e, l)) in ens.iter().zip(&lin_small).enumerate() {
+            let w = l[3] - l[2];
+            if w == 0.0 { continue; } // a point that does not depend on the parameters has no band
+            assert!(((e[2] - e[1]) - w).abs() < 0.08 * w, "width {r}: ensemble {} vs linear {w}", e[2] - e[1]);
+            assert!((e[0] - l[0]).abs() < 0.05 * w, "median {r}");
+        }
+        // errors: unknown condition, wrong covariance size
+        assert!(Prediction::new(&def, &[], &[PredPoint { condition: "nope".into(), preeq: String::new(), output: "A".into(), time: 1.0 }], 1e-8, 1e-12).is_err());
+        assert!(pr.linear(&theta, &[1.0], 0.95).is_err());
+    }
+
+    /// A prediction of `outs` at `times` for a model with events, every parameter estimated on a linear scale.
+    fn event_prediction(ant: &str, params: &[(&str, f64)], outs: &[&str], times: &[f64]) -> Prediction {
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: params.iter().map(|&(id, v)| par(id, Scale::Lin, v / 10.0, v * 10.0, v, true)).collect(),
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
+            measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }],
+        };
+        let pts: Vec<PredPoint> = times.iter().flat_map(|&t| outs.iter().map(move |o| PredPoint {
+            condition: "c".into(), preeq: String::new(), output: o.to_string(), time: t })).collect();
+        Prediction::new(&def, &[], &pts, 1e-11, 1e-14).unwrap()
+    }
+
+    #[test]
+    fn condition_replaces_initial_assignment() {
+        // u has an initial assignment (u = 5) and V = u: a condition setting u = 0 gives V(0) = 0 (PEtab, as AMICI;
+        // Liu_IFACPapersOnLine2025's control), a condition setting nothing keeps V(0) = 5, and a condition setting u
+        // to an estimated parameter passes its derivative through to V
+        // V = u is an initial assignment in Antimony; u's own (u = 5) is added to the SBML
+        let ant = "model m
+            compartment C = 1
+            species V in C
+            J1: V -> ; k*V
+            u = 1; k = 0.1
+            V = u
+        end";
+        let sb = sbml(ant).replace("</listOfInitialAssignments>", "<initialAssignment symbol=\"u\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><cn> 5 </cn></math></initialAssignment></listOfInitialAssignments>");
+        assert!(sb.contains("symbol=\"u\""), "the test model needs u's initial assignment");
+        let def = ProblemDef {
+            sbml: sb,
+            params: vec![par("k", Scale::Lin, 0.01, 1.0, 0.1, false), par("u0", Scale::Lin, 0.1, 10.0, 2.0, true)],
+            conditions: vec![("keep".into(), vec![]), ("zero".into(), vec![("u".into(), Value::Num(0.0))]),
+                             ("est".into(), vec![("u".into(), Value::Par("u0".into()))])],
+            observables: vec![obs("o", "V", "1", Noise::Normal, Scale::Lin)],
+            measurements: ["keep", "zero", "est"].iter().map(|c| Measurement { condition: c.to_string(), observable: "o".into(),
+                time: 0.0, value: 1.0, ..Default::default() }).collect(),
+        };
+        let p = Problem::new(def).unwrap();
+        let (y, dy) = p.predict_sens(&[2.0]).unwrap();
+        assert_eq!(y, vec![5.0, 0.0, 2.0]);
+        assert_eq!(dy, vec![0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn event_sensitivities_match_analytic_solution() {
+        // A: x' = -k x; at time >= T: x = x + d. After T, x = x0 e^{-kt} + d e^{-k(t-T)}: the assignment's
+        // derivative, a parameter in the assignment, and an event time that moves with T
+        let a = "model a
+            compartment C = 1
+            species x in C
+            J1: x -> ; k*x
+            x = 10; k = 0.3; T = 2; d = 4
+            E1: at (time >= T): x = x + d
+        end";
+        let (k, tt, d) = (0.3f64, 2.0f64, 4.0f64);
+        let times = [1.0, 3.0, 6.0];
+        let pr = event_prediction(a, &[("k", k), ("T", tt), ("d", d)], &["x"], &times);
+        let (y, dy) = pr.values_sens(&[k, tt, d]).unwrap();
+        for (q, &t) in times.iter().enumerate() {
+            let (e1, e2) = ((-k * t).exp(), if t > tt { (-k * (t - tt)).exp() } else { 0.0 });
+            let x = 10.0 * e1 + d * e2;
+            let dk = -t * 10.0 * e1 - d * (t - tt) * e2;
+            let (dt, dd) = (d * k * e2, e2);
+            assert!((y[q] - x).abs() < 1e-8 * x, "x({t}) = {} vs {x}", y[q]);
+            for (f, want) in [dk, dt, dd].into_iter().enumerate() {
+                assert!((dy[3 * q + f] - want).abs() < 1e-6 * want.abs().max(1.0), "A: d x({t}) / d p{f}: {} vs {want}", dy[3 * q + f]);
+            }
+        }
+        // B: x' = -k x; when x < c: q = 1, y = time; u' = q. The event time tau = ln(x0/c)/k moves with k and c:
+        // after it y = tau (an assignment depending on time) and u = t - tau (an unassigned state whose rate jumps)
+        let b = "model b
+            compartment C = 1
+            species x in C, q in C, u in C, y in C
+            J1: x -> ; k*x
+            J2: -> u; q
+            x = 10; q = 0; u = 0; y = 0; k = 0.5; c = 2
+            E1: at (x < c): q = 1, y = time
+        end";
+        let (k, c) = (0.5f64, 2.0f64);
+        let times = [5.0, 8.0];
+        let pr = event_prediction(b, &[("k", k), ("c", c)], &["y", "u"], &times);
+        let (vals, dy) = pr.values_sens(&[k, c]).unwrap();
+        let tau = (10.0f64 / c).ln() / k;
+        let (dtau_k, dtau_c) = (-(10.0f64 / c).ln() / (k * k), -1.0 / (c * k));
+        for (q, &t) in times.iter().enumerate() {
+            let (iy, iu) = (2 * q, 2 * q + 1);
+            assert!((vals[iy] - tau).abs() < 1e-7 && (vals[iu] - (t - tau)).abs() < 1e-7, "B values at {t}: {} {}", vals[iy], vals[iu]);
+            for (row, want) in [(iy, [dtau_k, dtau_c]), (iu, [-dtau_k, -dtau_c])] {
+                for f in 0..2 {
+                    assert!((dy[2 * row + f] - want[f]).abs() < 1e-5 * want[f].abs().max(1.0), "B: row {row} p{f}: {} vs {}", dy[2 * row + f], want[f]);
+                }
+            }
+        }
+        // unsupported: a delayed event, an event assigning to a parameter
+        for (ev, why) in [("E1: at 1 after (time >= T): x = x + d", "delay"), ("E1: at (time >= T): k = 1", "parameter")] {
+            let m = a.replace("E1: at (time >= T): x = x + d", ev);
+            let def = ProblemDef { sbml: sbml(&m), params: vec![par("k", Scale::Lin, 0.1, 1.0, 0.3, true)],
+                conditions: vec![("c".into(), vec![])], observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
+                measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }] };
+            let e = Problem::new(def).err().unwrap();
+            assert!(e.contains(why), "{e}");
         }
     }
 

@@ -1,0 +1,194 @@
+\chapter{Introduction to model calibration}
+\label{ch:calibration}
+
+A model of a biochemical network has parameters: rate constants, binding constants, initial amounts. A few are
+measured directly; most are not. Calibration is the work of finding values for them that make the model agree
+with measurements, and of saying how precisely those values can be estimated from the measurements. This chapter sets out the
+ideas and the terminology the rest of the manual uses. 
+
+\section{Forward and inverse problems}
+
+When a kinetic model is fully specified with known reactions, rate laws, and parameter values, using it to simulate system behavior is known as the \emph{forward problem}.
+
+The \emph{inverse problem} is the opposite problem to the forward problem.  For example, we may know the reactions and rate laws and we have measured some of the
+model's output. The reverse problem asks what would be the parameter values of the model that would predict the measured value. The process of estimating the parameters is called model calibration, and it is much harder
+than simulation because the measurements are noisy (every value carries some error) and incomplete (only some
+species are measured, at a few times, under a few conditions). Inverse problems are usually \emph{ill-posed} \citep{hadamard1902}, in up to three ways:
+
+\begin{itemize}
+  \item \textbf{No solution may exist.} With noisy data no parameter values reproduce the measurements exactly.
+        Calibration therefore looks for the values that come closest, judged by a single number that measures
+        how far the model is from the data, such as the sum of the squared differences between them.
+  \item \textbf{The solution may not be unique.} Different parameter values can fit the data equally well. A
+        species made at a constant rate $k_p$ and degraded at the rate $k_d S$ settles at the steady state
+        $S = k_p/k_d$. Doubling both rates leaves $S$ unchanged, so from steady-state measurements of $S$ the
+        ratio $k_p/k_d$ can be estimated, but not $k_p$ and $k_d$ separately: a combination of the parameters,
+        not each one.
+  \item \textbf{The solution may not depend continuously on the data.} Repeat the experiment and the
+        measurements come out slightly different, because the experimental noise is different each time. That small change in
+        the data can move a parameter a long way. This is the practical face of non-uniqueness, and it is
+        what confidence intervals measure.
+\end{itemize}
+
+Calibration is therefore not only finding the best parameters. It is also finding out which parameters can be
+estimated from the data, and how precisely.
+
+\section{The calibration workflow}
+\label{sec:workflow}
+
+Calibration has seven steps, shown as a loop in figure~\ref{fig:workflow}. Each step is covered by a part of
+this manual:
+
+\begin{enumerate}
+  \item \textbf{Model}: the reactions, rate laws and parameters, as SBML or Antimony
+        (chapter~\ref{ch:simulation}).
+  \item \textbf{Observation model}: how the quantities the model computes relate to what the instrument
+        actually measures, and how large the measurement error is. A model computes concentrations, but an instrument may measure
+        a fluorescence reading which is proportional to a concentration with an unknown scale factor
+        (sections~\ref{sec:sigma} and~\ref{sec:problem}).
+  \item \textbf{Data}: the measurements, such as a fluorescence reading with the conditions under which each was made
+        (section~\ref{sec:data}).
+  \item \textbf{Objective}: one number that measures the disagreement between model and data. In this manual it will be the negative
+        log-likelihood (section~\ref{sec:objective}).
+  \item \textbf{Optimizer}: the search for the parameters that minimize the objective
+        (section~\ref{sec:optimizers}).
+  \item \textbf{Uncertainty analysis}: which parameters can be estimated from the data, and within what intervals
+        (section~\ref{sec:intervals}); and how uncertain the model's output is as a result, the range its
+        predictions could take given that uncertainty in the parameters (prediction bands,
+        section~\ref{sec:bands}).
+  \item \textbf{Validation}: checking whether the fitted model is consistent with the data. Calibration takes the
+        reactions and rate laws as given; validation looks for evidence that they are wrong. No check can show
+        that a model is right, only that it is adequate for the data at hand. There are three checks. The \emph{residuals}, the differences
+        between the data and the fitted model, should show no pattern (section~\ref{sec:residuals}). Other
+        models should not explain the data better, once their number of parameters is taken into account
+        (section~\ref{sec:aic}). And the model should predict new
+        experiments it was not fitted to.
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+    wfbox/.style={draw, rounded corners, align=center, minimum width=2.9cm, minimum height=1.05cm, fill=codebg},
+    flow/.style={-{Stealth[length=2.2mm]}, thick},
+    node distance=0.9cm and 0.75cm]
+  \node[wfbox] (model) {Model\\[-1pt]\footnotesize ch.~\ref{ch:simulation}};
+  \node[wfbox, right=of model] (obs) {Observation model\\[-1pt]\footnotesize \S\ref{sec:problem}};
+  \node[wfbox, right=of obs] (data) {Data\\[-1pt]\footnotesize \S\ref{sec:data}};
+  \node[wfbox, below=of data] (objective) {Objective\\[-1pt]\footnotesize \S\ref{sec:objective}};
+  \node[wfbox, below=of objective] (optimizer) {Optimizer\\[-1pt]\footnotesize \S\ref{sec:optimizers}};
+  \node[wfbox, left=of optimizer] (uncertainty) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}, \S\ref{sec:bands}};
+  \node[wfbox, left=of uncertainty] (validation) {Validation\\[-1pt]\footnotesize \S\ref{sec:residuals},
+    \S\ref{sec:aic}};
+  \draw[flow] (model) -- (obs);
+  \draw[flow] (obs) -- (data);
+  \draw[flow] (data) -- (objective);
+  \draw[flow] (objective) -- (optimizer);
+  \draw[flow] (optimizer) -- (uncertainty);
+  \draw[flow] (uncertainty) -- (validation);
+  \draw[flow, dashed] (validation) -- node[left, align=right, font=\footnotesize] {revise the model,\\
+    the observation model,\\or collect more data} (model);
+\end{tikzpicture}
+\caption{The calibration workflow. Each box names the part of this manual that covers the step. Validation
+often sends the work back to the start.}
+\label{fig:workflow}
+\end{figure}
+
+The loop matters. A fit is rarely final on the first pass: the residuals show a pattern the model cannot produce,
+or a parameter turns out not to be identifiable, and the model, the observation model or the experiments are
+changed and the loop run again.
+
+\section{Terminology}
+\label{sec:terms}
+
+The rest of the manual uses these terms, which are also those of PEtab, the standard file format for
+calibration problems (section~\ref{sec:problem}).
+
+\begin{description}[style=nextline]
+  \item[Dynamic parameters] The parameters in the model's equations: rate constants, binding constants,
+        initial amounts. They determine the time course of the state.
+  \item[Observation parameters] Parameters of the observation model, not of the network: a scale factor that
+        converts an amount into a measured intensity, an offset for background, and the noise parameters that
+        give the size of the measurement error. They are often unknown and estimated with the dynamic
+        parameters.
+  \item[State variables] The quantities whose time course the model computes, usually the amounts or
+        concentrations of the species.
+  \item[Observables] What is measured, written as a formula of the state and the parameters. An observable is
+        rarely a single state variable: a western blot measures \code{scale * (pERK + ppERK)}, a total in
+        arbitrary units, not the concentration of one species.
+  \item[Experimental condition] One set of inputs or perturbations under which an experiment was run: a dose, a
+        knockout, a different initial concentration. Every condition is a separate simulation of the same model.
+  \item[Measurement] One data point: the value of one observable at one time under one condition.
+\end{description}
+
+In the Python package these map directly onto the parts of a fitting problem: \code{add\_parameter} for dynamic
+and observation parameters, \code{add\_observable} for an observable and its noise, \code{add\_condition} for a
+condition, and \code{add\_measurements} for the data (section~\ref{sec:problem}). The short form,
+\code{fit\_model}, sets up the common case, one condition with observables that are model symbols, without
+naming any of them (section~\ref{sec:timecourse}).
+
+\section{What can go wrong}
+
+Calibration fails in a few typical ways. Each is taken up later.
+
+\begin{description}[style=nextline]
+  \item[Non-identifiability] A parameter cannot be estimated from the data: many values fit equally well. A narrow
+        confidence interval from the curvature at the optimum can hide it; the profile likelihood shows it, as a
+        profile that stays flat to a bound (section~\ref{sec:intervals}).
+  \item[Local minima] The objective has several valleys, and an optimizer started in the wrong one stops there.
+        Many starts that agree on the best value, or a global search, guard against it
+        (section~\ref{sec:optimizers}).
+  \item[Overfitting] A model with more parameters always fits at least as well, even when the extra
+        parameters only fit the noise. Information criteria weigh the fit against the number of parameters
+        (section~\ref{sec:aic}).
+  \item[A wrong noise model] Intervals and comparisons depend on the size and kind of the measurement error.
+        An error assumed constant when it grows with the signal, or estimated from too few points, gives
+        intervals that are too narrow or too wide. The residuals show it (sections~\ref{sec:residuals}
+        and~\ref{sec:sigma}).
+  \item[Integrator failures] Somewhere in the parameter range the model cannot be simulated: a rate overflows,
+        or the equations become too stiff. The optimizers reject such points and continue; when they reject
+        every start, the bounds or the model need attention (appendix~\ref{ch:troubleshooting}).
+\end{description}
+
+\section{The running example}
+\label{sec:running}
+
+To check whether a method works, it helps to know the answer. The running example is a model whose true
+parameters are known, with data simulated from it and noise of known size added.
+
+A species \code{S1} is made from a source \code{X0}, held fixed at 10, and converted to \code{S2}, which is
+degraded:
+\[
+  X_0 \xrightarrow{\;k_1 X_0\;} S_1 \xrightarrow{\;k_2 S_1\;} S_2 \xrightarrow{\;k_3 S_2\;}
+\]
+In Antimony:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 1; k2 = 1; k3 = 1
+"""
+\end{lstlisting}
+
+The true parameters are $k_1 = 0.5$, $k_2 = 0.3$ and $k_3 = 0.1$. Both species were measured every 3 time
+units from 0 to 30, and noise with standard deviation 0.3 was added to every value. One value, \code{S2}
+at time 9, is missing, as happens with real data:
+
+\begin{lstlisting}[language=Python]
+nan = float('nan')
+data = {'time': [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30],
+        'S1':   [0.04, 9.85, 14.1, 15.58, 16.05, 16.59,
+                 16.98, 16.92, 16.44, 16.28, 16.48],
+        'S2':   [0.01, 3.91, 12.91, nan, 27.87, 33.38,
+                 37.62, 40.99, 43.53, 44.93, 46.68]}
+\end{lstlisting}
+
+In the terms of section~\ref{sec:terms}, the example has three dynamic parameters, two observables (the
+concentrations of \code{S1} and \code{S2}), one experimental condition and 21 measurements; the noise
+standard deviation, 0.3, is an observation parameter that can be given or estimated. Its fit, the intervals,
+and how close they come to the true values are in section~\ref{sec:timecourse} (figure~\ref{fig:twospecies}),
+and the complete program is \code{examples/python/fit\_two\_species.py}. Chapter~\ref{ch:fitting} uses this
+example wherever several measured quantities matter. Where one is enough, it uses a simpler relative in which
+\code{S1} is degraded directly ($X_0 \to S_1 \to$, with true values $k_1 = 0.5$ and $k_2 = 0.2$), and other models
+where a point needs them.

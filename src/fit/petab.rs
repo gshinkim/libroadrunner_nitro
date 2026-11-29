@@ -1,4 +1,4 @@
-//! PEtab v1 import, in Rust (spec: "PEtab import"): the YAML problem file, the parameter, condition,
+//! PEtab v1 import (v2: petab2.rs), in Rust (spec: "PEtab import"): the YAML problem file, the parameter, condition,
 //! observable and measurement tables, and the SBML model, into a `ProblemDef`.
 //!
 //! Covers the core tables, placeholders, pre-equilibration and steady-state measurements (time inf). Features of
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// The PEtab YAML subset PEtab files use: top-level and list-item `key: value`, block lists (`- x`) and
 /// inline lists (`[a, b]`). Returns every key with its scalar values, in order.
-fn yaml_values(text: &str) -> HashMap<String, Vec<String>> {
+pub(crate) fn yaml_values(text: &str) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     let mut cur: Option<String> = None;
     let unq = |s: &str| s.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
@@ -37,10 +37,10 @@ fn yaml_values(text: &str) -> HashMap<String, Vec<String>> {
 }
 
 /// A tab-separated table: header and rows (cells trimmed; short rows padded with empty cells).
-struct Table { name: String, head: Vec<String>, rows: Vec<Vec<String>> }
+pub(crate) struct Table { pub(crate) name: String, pub(crate) head: Vec<String>, pub(crate) rows: Vec<Vec<String>> }
 
 impl Table {
-    fn read(path: &Path, name: &str) -> Result<Table, String> {
+    pub(crate) fn read(path: &Path, name: &str) -> Result<Table, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{name} table {}: {e}", path.display()))?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut lines = text.lines().filter(|l| !l.trim().is_empty());
@@ -52,9 +52,9 @@ impl Table {
         }).collect();
         Ok(Table { name: name.into(), head, rows })
     }
-    fn col(&self, c: &str) -> Option<usize> { self.head.iter().position(|h| h == c) }
-    fn need(&self, c: &str) -> Result<usize, String> { self.col(c).ok_or(format!("{} table: missing column '{c}'", self.name)) }
-    fn at(&self, row: usize, c: &str) -> String {
+    pub(crate) fn col(&self, c: &str) -> Option<usize> { self.head.iter().position(|h| h == c) }
+    pub(crate) fn need(&self, c: &str) -> Result<usize, String> { self.col(c).ok_or(format!("{} table: missing column '{c}'", self.name)) }
+    pub(crate) fn at(&self, row: usize, c: &str) -> String {
         format!("{} table, row {} (line {}), column '{c}'", self.name, row + 1, row + 2)
     }
     /// Refuse a column that must be empty in stage 1.
@@ -68,7 +68,7 @@ impl Table {
     }
 }
 
-fn num(s: &str, at: impl Fn() -> String) -> Result<f64, String> {
+pub(crate) fn num(s: &str, at: impl Fn() -> String) -> Result<f64, String> {
     match s.trim() {
         "" | "nan" | "NaN" | "NAN" => Ok(f64::NAN),
         "inf" | "Inf" | "INF" | "+inf" => Ok(f64::INFINITY),
@@ -77,14 +77,15 @@ fn num(s: &str, at: impl Fn() -> String) -> Result<f64, String> {
     }
 }
 
-/// Load a PEtab v1 problem from its YAML file.
+/// Load a PEtab problem (version 1 or 2) from its YAML file.
 pub fn load(yaml: &Path) -> Result<ProblemDef, String> {
     let text = std::fs::read_to_string(yaml).map_err(|e| format!("PEtab YAML {}: {e}", yaml.display()))?;
     let y = yaml_values(&text);
     let dir = yaml.parent().unwrap_or(Path::new("."));
     let ver = y.get("format_version").and_then(|v| v.first()).cloned().unwrap_or_default();
+    if ver == "2" || ver.starts_with("2.") { return super::petab2::load_v2(&y, dir); }
     if !(ver == "1" || ver.starts_with("1.")) {
-        return Err(format!("PEtab YAML: format_version '{ver}': only PEtab version 1 is supported (version 2 is not yet)"));
+        return Err(format!("PEtab YAML: format_version '{ver}': PEtab versions 1 and 2 are supported"));
     }
     let one = |k: &str| -> Result<PathBuf, String> {
         let v = y.get(k).filter(|v| !v.is_empty()).ok_or(format!("PEtab YAML: missing '{k}'"))?;
@@ -170,7 +171,7 @@ fn observables_of(t: &Table) -> Result<Vec<ObservableDef>, String> {
 }
 
 /// A placeholder cell: values separated by ';', each a number or a parameter id ("" or "nan": none).
-fn placeholder_values(cell: &str) -> Vec<Value> {
+pub(crate) fn placeholder_values(cell: &str) -> Vec<Value> {
     let c = cell.trim();
     if c.is_empty() || c.eq_ignore_ascii_case("nan") { return vec![]; }
     c.split(';').map(|v| { let v = v.trim(); v.parse::<f64>().map(Value::Num).unwrap_or_else(|_| Value::Par(v.to_string())) }).collect()

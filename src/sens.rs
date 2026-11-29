@@ -226,9 +226,29 @@ pub fn sens_setup(m: &Model, ks: &[usize]) -> crate::model::SensSetup {
             if d2.val(d) != Some(0.0) { sw_at.push((q as u32, u32::MAX)); gders.push(d); }
         }
     }
-    let all: Vec<N> = groots.into_iter().chain(gders).collect();
+    // events: derivatives of each value assigned to a state (divided by its compartment for an amount)
+    let (mut eders, mut ev_at) = (vec![], vec![]);
+    for (e, asg) in m.event_state_assignments().iter().enumerate() {
+        for (a, &(_, r, dv)) in asg.iter().enumerate() {
+            let mut h = node[r as usize];
+            if let Some(dv) = dv { h = d2.mk(Op::Div(h, node[dv as usize])); }
+            let mut has_t = false;
+            for v in d2.deps(h, &mut has_t) {
+                let v = v as usize;
+                let what = if v < nx { Some(v as u32) } else { ks.iter().position(|&k| nx + k == v).map(|q| (nx + q) as u32) };
+                let Some(what) = what else { continue };
+                let d = d2.diff(h, Op::Var(v as u32));
+                if d2.val(d) != Some(0.0) { ev_at.push((e as u32, a as u32, what)); eders.push(d); }
+            }
+            if has_t {
+                let d = d2.diff(h, Op::Time);
+                if d2.val(d) != Some(0.0) { ev_at.push((e as u32, a as u32, u32::MAX)); eders.push(d); }
+            }
+        }
+    }
+    let all: Vec<N> = groots.into_iter().chain(gders).chain(eders).collect();
     let sw = Tape::new(&d2, &all, nl, 0);
-    crate::model::SensSetup { ks: ks.to_vec(), tape, at, sw, sw_at }
+    crate::model::SensSetup { ks: ks.to_vec(), tape, at, sw, sw_at, ev_at }
 }
 
 /// Augmented model for directional sensitivities, compiled once for many directions: states [x | s] with
