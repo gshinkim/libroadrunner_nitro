@@ -119,7 +119,9 @@ pub struct Model {
     alg: Vec<bool>,       // per state: algebraic (mass 0)
     dly: Vec<(u32, u32, u32, u32)>, // per delay: (parameter index, tau, expr, expr-before-start registers) in dtape
     events: Vec<Event>,
-    comps: Vec<u32>, // aux registers of the comparisons inside triggers: a step is cut where any flips
+    comps: Vec<u32>, // aux registers of the comparisons inside triggers and rate laws: a step is cut where any flips
+    tbreak: Vec<u32>, // aux registers of time breakpoints in rate laws (`piecewise(x, time > t1, 0)`): steps stop there
+    eq_trig: bool,   // a trigger tests equality (`time == 20`): steps also stop at output times, as libroadrunner's
     col: Vec<Vec<(u32, f64)>>, // per reaction: (species, N_ij), for SSA
     jac: Vec<(u32, u32)>, // (rate j, state k) for each jacobian entry
     dt: Vec<u32>,         // reactions with explicit time dependence
@@ -240,6 +242,7 @@ pub struct Work {
     prevc: Vec<bool>, // value of each comparison inside the triggers at the current time
     pend: Vec<(f64, usize, Vec<f64>)>, // (execution time, event, values if fixed at trigger time)
     tmp: Vec<f64>,
+    sbak: Vec<f64>, // steady_state: the integrated state, restored when Newton fails from it
     amt: Vec<f64>, // SSA amounts
     bdf: Bdf,
     pub hist: Hist,
@@ -251,6 +254,88 @@ pub struct Work {
     pub ctl: Ctl,
     /// variable-step output (ctl.var): (times, rows of outs)
     pub rows: (Vec<f64>, Vec<f64>),
+    /// forward sensitivities integrated with the state (`simulate_sens`)
+    pub sens: Option<Box<SensState>>,
+    /// `locate`: the last time before the located change (the other end of the bracket)
+    loc_lo: f64,
+}
+
+/// Parameter derivatives of the rates, for forward sensitivities (crate::sens::sens_setup): one tape giving every
+/// nonzero d v_j / d p_{ks[q]} from registers [x | params | time]; `at[m]` = (j, q) of output m.
+/// `sw`: per watched comparison a < b (Model::watched_comparisons, in order), g = a - b and its nonzero derivatives,
+/// one tape over the same registers; `sw_at[m]` = (comparison, what) of each derivative output after the g values,
+/// what = state i, nx + q for parameter ks[q], or u32::MAX for time.
+pub struct SensSetup {
+    pub ks: Vec<usize>, pub(crate) tape: Tape, pub(crate) at: Vec<(u32, u32)>,
+    pub(crate) sw: Tape, pub(crate) sw_at: Vec<(u32, u32)>,
+}
+
+/// Forward sensitivities along `nd` directions, integrated with the state by its BDF steps (the staggered direct
+/// method, as CVODES): direction f solves ds/dt = J(x) s + sum_q c[f][q] df/dp_{ks[q]}, after each accepted state
+/// step with the same step size and order: one linear solve per direction with one factorization of
+/// (1/c) I - J(x_n) per step. The state's own steps are unchanged by it.
+pub struct SensState {
+    setup: std::sync::Arc<SensSetup>,
+    pub nd: usize,
+    /// nd x nx: s(t0) on entry, the current sensitivities during a run
+    pub s: Vec<f64>,
+    /// nd x len(ks): the direction coefficients
+    pub c: Vec<f64>,
+    /// after a run: s at every output time, len(times) x nd x nx
+    pub out: Vec<f64>,
+    nk: usize,
+    ds: Vec<f64>, // nd x (BDF_MAX + 3) x nx: BDF differences per direction
+    pt: Vec<f64>, // parameter-tape registers
+    jf: Vec<f64>, piv: Vec<usize>, lo: Vec<(u32, u32, f64)>, up: Vec<(u32, u32, f64)>,
+    // per direction: predictor, psi, right-hand side / correction (nd x nx each), rate derivatives (nd x nv)
+    yp: Vec<f64>, psi: Vec<f64>, r: Vec<f64>, b: Vec<f64>, wv: Vec<f64>, tmp: Vec<f64>,
+    // switches: switch-tape registers, g's derivatives (x, ks, t) of the flipped comparison
+    swr: Vec<f64>, gx: Vec<f64>, gp: Vec<f64>,
+    failed: bool,
+}
+
+/// Directions are worked in parallel when there is enough work per step (directions x Jacobian entries); below,
+/// one after another. Each direction's arithmetic is the same either way, so the results are identical.
+const SENS_PAR_WORK: usize = 20_000;
+
+/// Rescale BDF differences for a step size change by `fac` (the last correction scales as h^(k+1)).
+fn rescale_d(d: &mut [f64], tmp: &mut [f64], nx: usize, k: usize, fac: f64) {
+    bdf_change(d, tmp, nx, k, fac);
+    let s = fac.powi(k as i32 + 1);
+    for x in &mut d[(k + 1) * nx..(k + 2) * nx] { *x *= s; }
+}
+
+impl SensState {
+    fn stride(&self, nx: usize) -> usize { let _ = self; (BDF_MAX + 3) * nx }
+    fn rescale(&mut self, nx: usize, k: usize, fac: f64) {
+        let st = self.stride(nx);
+        for f in 0..self.nd { rescale_d(&mut self.ds[f * st..(f + 1) * st], &mut self.tmp, nx, k, fac); }
+    }
+    /// The BDF interpolant of direction f at te into out.
+    fn interp(&self, b: &Bdf, nx: usize, f: usize, te: f64, out: &mut [f64]) {
+        let d = &self.ds[f * self.stride(nx)..];
+        out.copy_from_slice(&d[..nx]);
+        let mut p = 1.0;
+        for j in 0..b.order {
+            p *= (te - (b.t - b.h * j as f64)) / (b.h * (j + 1) as f64);
+            for i in 0..nx { out[i] += d[(j + 1) * nx + i] * p; }
+        }
+    }
+    fn record_current(&mut self, q: usize) {
+        let n = self.s.len();
+        self.out[q * n..(q + 1) * n].copy_from_slice(&self.s);
+    }
+    fn record_interp(&mut self, b: &Bdf, nx: usize, q: usize, te: f64) {
+        let n = self.s.len();
+        let mut o = std::mem::take(&mut self.out);
+        for f in 0..self.nd { self.interp(b, nx, f, te, &mut o[q * n + f * nx..q * n + (f + 1) * nx]); }
+        self.out = o;
+    }
+    fn interp_into_s(&mut self, b: &Bdf, nx: usize, te: f64) {
+        let mut s = std::mem::take(&mut self.s);
+        for f in 0..self.nd { self.interp(b, nx, f, te, &mut s[f * nx..(f + 1) * nx]); }
+        self.s = s;
+    }
 }
 
 /// libroadrunner integrator settings the solvers honour (0 / false: unset, as upstream). CVODE:
@@ -653,7 +738,10 @@ impl Model {
         // every comparison inside a trigger is watched on its own (as CVODE root functions): a step
         // can cross a whole window (t >= a && t <= b) with the trigger false at both ends
         let mut cmp = vec![];
-        let mut stack: Vec<u32> = evs.iter().map(|e: &Event| aroots[e.trig as usize]).collect();
+        // So is every comparison inside a rate law (`piecewise(x, LECs + Capillaries < L, y)`), as libroadrunner's
+        // piecewise triggers: the step stops at the switch and the integrator restarts there. A step across the
+        // switch carries a jump h * df that the error test cannot pass when the state it feeds is near 0
+        let mut stack: Vec<u32> = evs.iter().map(|e: &Event| aroots[e.trig as usize]).chain(roots.iter().copied()).collect();
         let mut seen = std::collections::HashSet::new();
         while let Some(nd) = stack.pop() {
             if !seen.insert(nd) { continue; }
@@ -661,8 +749,39 @@ impl Model {
             if matches!(op, Op::Lt(..) | Op::Le(..) | Op::Eq(..) | Op::Ne(..)) { cmp.push(aroots.len() as u32); aroots.push(nd); }
             stack.extend(children(&op).iter().flatten());
         }
+        // time breakpoints: a comparison of time with an expression of parameters only, inside a rate law
+        // (or a rule it uses). A step can cross a short pulse (0.1 < time < 0.105) with the condition false
+        // at both ends; steps stop at each such time instead (the expression is re-evaluated, events may
+        // change parameters; never one with a random draw, which would consume the run's random stream)
+        let draws = |n: u32| {
+            let mut st = vec![n];
+            while let Some(i) = st.pop() {
+                let op = dag.nodes[i as usize];
+                if matches!(op, Op::Rand(..)) { return true; }
+                st.extend(children(&op).iter().flatten());
+            }
+            false
+        };
+        let mut tbk = vec![];
+        let mut stack: Vec<u32> = roots.clone();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(nd) = stack.pop() {
+            if !seen.insert(nd) { continue; }
+            let op = dag.nodes[nd as usize];
+            if let Op::Lt(a, b) | Op::Le(a, b) | Op::Eq(a, b) | Op::Ne(a, b) = op {
+                for (x, y) in [(a, b), (b, a)] {
+                    let mut ht = false;
+                    if matches!(dag.nodes[x as usize], Op::Time) && dag.deps(y, &mut ht).is_empty() && !ht && !draws(y) {
+                        tbk.push(aroots.len() as u32);
+                        aroots.push(y);
+                    }
+                }
+            }
+            stack.extend(children(&op).iter().flatten());
+        }
         let aux = Tape::new_dyn(&dag, &aroots, nx, np, &dynp);
         let comps: Vec<u32> = cmp.iter().map(|&i| aux.outs[i as usize]).collect();
+        let tbreak: Vec<u32> = tbk.iter().map(|&i| aux.outs[i as usize]).collect();
         let o = |i: u32| aux.outs[i as usize];
         for ev in &mut evs {
             ev.trig = o(ev.trig);
@@ -701,9 +820,15 @@ impl Model {
         let mut keymap: HashMap<String, Key> = pnames.iter().enumerate().map(|(i, p)| (p.clone(), Key::Par(i))).collect();
         keymap.extend(state_ids.iter().enumerate().map(|(i, p)| (p.clone(), Key::Spec(i))));
         let outmap = outputs.iter().cloned().collect();
+        // `time == 20` is true at one instant, which a step only meets by stopping there; libroadrunner integrates
+        // from output time to output time, so its equality triggers fire at output times (COPASI agrees)
+        let eq_trig = x.events.iter().any(|e| {
+            let t = e.trigger.as_bytes();
+            e.trigger.contains("==") || e.trigger.match_indices("eq(").any(|(i, _)| i == 0 || !(t[i - 1].is_ascii_alphanumeric() || t[i - 1] == b'_'))
+        });
         Ok(Model { event_src: x.events, species, reactions, pnames, state_ids, outputs, keymap, outmap, init, vol, pvals, stoich, ns, nr, nx, nv,
                    sp: SparseLu::new(nx, jfull.iter().map(|e| e.0 as usize)),
-                   rates: rates_tape, full, aux, dtape, dly, alg, events: evs, comps, col, jac, dt, nz, jfull, indep, dep, l0, lc, nzr, jred, mca_c })
+                   rates: rates_tape, full, aux, dtape, dly, alg, events: evs, comps, tbreak, eq_trig, col, jac, dt, nz, jfull, indep, dep, l0, lc, nzr, jred, mca_c })
     }
 
     pub fn ni(&self) -> usize { self.indep.len() }
@@ -719,6 +844,8 @@ impl Model {
     }
 
     pub fn has_events(&self) -> bool { !self.events.is_empty() }
+    /// Does an event trigger test equality (`time == 20`)?
+    pub fn has_equality_trigger(&self) -> bool { self.eq_trig }
 
     /// Any algebraic state (DAE): the SSA does not support these.
     pub fn has_algebraic(&self) -> bool { self.alg.contains(&true) }
@@ -733,7 +860,7 @@ impl Model {
             yn: z(nx), dy: z(nx), fx: z(nx), f0: z(nx), k: std::array::from_fn(|_| z(nx)), jf: z(nx * nx), pivf: vec![0; nx],
             lo: vec![], up: vec![], xm: z(ni * nr),
             ra: self.aux.regs(), y0: z(nx), d1: z(nx), d2: z(nx), prev: vec![false; self.events.len()], prevc: vec![false; self.comps.len()],
-            pend: vec![], tmp: vec![], amt: z(nx), atol_scale: vec![1.0; nx], stats: [0; 4], ctl: Ctl::default(), rows: (vec![], vec![]),
+            pend: vec![], tmp: vec![], sbak: z(nx), amt: z(nx), atol_scale: vec![1.0; nx], stats: [0; 4], ctl: Ctl::default(), rows: (vec![], vec![]), sens: None, loc_lo: 0.0,
             bdf: Bdf { d: z((BDF_MAX + 3) * nx), jev: z(self.jac.len() + self.dt.len()), sc: std::array::from_fn(|_| z(nx)), ..Default::default() },
             hist: Hist { rd: Mutex::new(self.dtape.regs()), yt: Mutex::new(z(nx)), ..Default::default() },
             rng: Rng::new(0x5eed_e7e7),
@@ -791,6 +918,25 @@ impl Model {
         self.full.run(regs);
         for (o, &r) in v.iter_mut().zip(&self.full.outs[..nv]) { *o = regs[r as usize]; }
         for (o, &r) in ev.iter_mut().zip(&self.full.outs[nv..]) { *o = regs[r as usize]; }
+    }
+
+    /// full_at for the solvers' Newton matrices: exact derivatives, except that a derivative which is not finite
+    /// while its rate is finite is set to 0. A fractional power such as x^0.2 has an infinite (or 0 * inf = NaN)
+    /// derivative only at x = 0, which the state leaves at once, and a single inf or NaN makes every step fail.
+    /// When the rate itself is NaN the state is invalid (x^1.4 at a slightly negative x in a trial step): the NaN
+    /// is kept, the factorization fails and the step shrinks. A large finite stand-in is worse than 0:
+    /// BDF keeps a Jacobian for many steps, and a huge entry shrinks every Newton correction for that state, so
+    /// the iteration passes its convergence test without converging (BIOMD0000000246, VIP^0.2 from VIP = 0).
+    /// The public `jacobian` stays exact.
+    fn full_at_solver(&self, hs: &Hist, regs: &mut [f64], v: &mut [f64], ev: &mut [f64], s: &[f64], t: f64) {
+        self.full_at(hs, regs, v, ev, s, t);
+        let nj = self.jac.len();
+        for (q, x) in ev.iter_mut().enumerate() {
+            if !x.is_finite() {
+                let j = if q < nj { self.jac[q].0 } else { self.dt[q - nj] } as usize;
+                if v[j].is_finite() { *x = 0.0; }
+            }
+        }
     }
 
     /// Aux tape (rules, rates, event expressions) at (s, t).
@@ -912,7 +1058,7 @@ impl Model {
         for _ in 0..o.max_iter {
             if !fn0.is_finite() { return false; }
             if done(fn0, sc) { return true; }
-            self.full_at(hist, rf, v, ev, s, 0.0);
+            self.full_at_solver(hist, rf, v, ev, s, 0.0);
             jr.fill(0.0);
             for &(d, e, c) in &self.jred { jr[d as usize] += c * ev[e as usize]; }
             for (d, &y) in dx.iter_mut().zip(f.iter()) { *d = -y; }
@@ -922,9 +1068,12 @@ impl Model {
                 // NLEQ2's rank strategy: the minimum-norm least-squares step
                 jr.fill(0.0);
                 for &(d, e, c) in &self.jred { jr[d as usize] += c * ev[e as usize]; }
+                if !jr.iter().all(|x| x.is_finite()) { return false; }
                 let j = nalgebra::DMatrix::from_row_slice(ni, ni, jr);
                 let eps = 1e-12 * inf_norm(jr).max(f64::MIN_POSITIVE);
-                let Ok(st) = j.svd(true, true).solve(&nalgebra::DVector::from_column_slice(dx), eps) else { return false };
+                // a bounded SVD: nalgebra's svd() iterates until it converges, which on some Jacobians is never
+                let Some(svd) = j.try_svd(true, true, f64::EPSILON, 1000) else { return false };
+                let Ok(st) = svd.solve(&nalgebra::DVector::from_column_slice(dx), eps) else { return false };
                 dx.copy_from_slice(st.as_slice());
             } else {
                 return false;
@@ -983,7 +1132,9 @@ impl Model {
     }
 
     /// Steady state from w.s (initial state, params loaded): Newton, else integrate towards it over
-    /// growing horizons. On success w.s, w.v, w.ev hold the solution.
+    /// growing horizons, with Newton from the integrated state after each. On success w.s, w.v, w.ev hold the
+    /// solution. Integration always continues from the integrated state, never from a failed Newton iterate
+    /// (which may be far off, or a negative steady state that was rejected).
     pub fn steady_state(&self, w: &mut Work) -> bool {
         self.totals(w);
         let o = NewtonOpts::default();
@@ -991,9 +1142,22 @@ impl Model {
         for horizon in [0.0, 1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6] {
             if horizon > 0.0 && !self.integrate(w, t, horizon, &mut h, 1e-6, 1e-12) { break; }
             t = horizon;
+            w.sbak.copy_from_slice(&w.s);
             if self.newton_from_s(w, &o) { return true; }
+            let Work { s, sbak, .. } = w;
+            s.copy_from_slice(sbak);
         }
         false
+    }
+
+    /// Whether x is a steady state at time t to the given tolerances (parameters loaded in w): every rate of the
+    /// full system |dx_i/dt| <= atol * scale_i + rtol * |x_i|. Accepts an integrated state where Newton cannot
+    /// confirm one (a singular Jacobian), as AMICI's steady-state check does.
+    pub fn rates_converged(&self, w: &mut Work, x: &[f64], t: f64, rtol: f64, atol: f64) -> bool {
+        let Work { rr, v, dy, atol_scale: asc, hist, .. } = w;
+        self.rates_at(hist, rr, v, x, t);
+        self.rhs(v, dy);
+        dy.iter().zip(x).zip(asc.iter()).all(|((&f, &xi), &a)| f.is_finite() && f.abs() <= atol * a + rtol * xi.abs())
     }
 
     // ------------------------------------------------------------ Rodas4 integrator
@@ -1016,7 +1180,7 @@ impl Model {
         let Work { rr, rf, v, ev, s: y, yn, dy, fx, f0, k, jf, pivf, y0, lo, up, atol_scale: asc, stats: w_stats, hist, ctl, .. } = w;
         if !(*h > 0.0) { *h = if ctl.h0 > 0.0 { ctl.h0 } else { (1e-6 * (t1 - t).abs()).max(1e-12) }; }
         *h = ctl.lim(*h);
-        self.full_at(hist, rf, v, ev, y, t);
+        self.full_at_solver(hist, rf, v, ev, y, t);
         self.rhs(v, f0);
         if !self.dt.is_empty() {
             fx.fill(0.0);
@@ -1125,7 +1289,8 @@ impl Model {
     /// Returns the new time.
     fn bdf_step(&self, w: &mut Work, t: f64, t1: f64, rtol: f64, atol: f64) -> Option<f64> {
         let nx = self.nx;
-        let Work { rr, rf, v, ev, s: y, jf, pivf, lo, up, tmp, bdf: b, atol_scale: asc, stats: w_stats, hist, ctl, .. } = w;
+        let np = self.pnames.len();
+        let Work { rr, rf, v, ev, s: y, jf, pivf, lo, up, tmp, bdf: b, atol_scale: asc, stats: w_stats, hist, ctl, sens, .. } = w;
         let max_order = if ctl.max_order > 0 { ctl.max_order.min(BDF_MAX) } else { BDF_MAX };
         let Bdf { d, order, h, t: bt, neq, lu: has_lu, lufac, crate_, jev, sc, nlu, jage, defer } = b;
         let [yp, psi, dd, yn, f, dy, wt] = sc; // wt: inverse error weights 1 / (atol * scale + rtol |y|)
@@ -1152,8 +1317,9 @@ impl Model {
             *crate_ = 1.0;
             *jage = 0;
             *defer = false;
-            self.full_at(hist, rf, v, ev, y, t);
+            self.full_at_solver(hist, rf, v, ev, y, t);
             jev.copy_from_slice(ev);
+            if let Some(st) = sens.as_deref_mut() { self.sens_restart(st, ev, &rr[nx..nx + np], y, t, *h); }
         }
         // step size change by `fac`: re-interpolate the differences; the last correction (used only
         // for the order k+1 error estimate) scales as h^(k+1)
@@ -1170,7 +1336,9 @@ impl Model {
             let mut tn = t + *h;
             if tn >= t1 {
                 tn = t1;
-                rescale(d, tmp, *order, (t1 - t) / *h);
+                let fac = (t1 - t) / *h;
+                rescale(d, tmp, *order, fac);
+                if let Some(st) = sens.as_deref_mut() { st.rescale(nx, *order, fac); }
                 *h = t1 - t;
             }
             let k = *order;
@@ -1184,7 +1352,7 @@ impl Model {
             let converged = loop {
                 if !*has_lu || (c * *lufac - 1.0).abs() > 0.3 || *nlu >= 20 {
                     if *jage >= 50 && !fresh_jac {
-                        self.full_at(hist, rf, v, ev, yp, tn);
+                        self.full_at_solver(hist, rf, v, ev, yp, tn);
                         jev.copy_from_slice(ev);
                         *jage = 0;
                         fresh_jac = true;
@@ -1220,7 +1388,7 @@ impl Model {
                     old = dn;
                 }
                 if conv || fresh_jac { break conv; }
-                self.full_at(hist, rf, v, ev, yp, tn); // stale Jacobian: refresh once, then retry
+                self.full_at_solver(hist, rf, v, ev, yp, tn); // stale Jacobian: refresh once, then retry
                 jev.copy_from_slice(ev);
                 *jage = 0;
                 *has_lu = false;
@@ -1231,6 +1399,7 @@ impl Model {
                 let fac = ctl.shrink(*h, 0.25)?;
                 *h *= fac;
                 rescale(d, tmp, *order, fac);
+                if let Some(st) = sens.as_deref_mut() { st.rescale(nx, *order, fac); }
                 *neq = 0;
                 continue;
             }
@@ -1245,6 +1414,7 @@ impl Model {
                 let fac = ctl.shrink(*h, fac)?;
                 *h *= fac;
                 rescale(d, tmp, *order, fac);
+                if let Some(st) = sens.as_deref_mut() { st.rescale(nx, *order, fac); }
                 *neq = 0;
                 continue;
             }
@@ -1263,6 +1433,11 @@ impl Model {
             let (a, b) = d.split_at_mut((j + 1) * nx);
             for (x, &y) in a[j * nx..].iter_mut().zip(&b[..nx]) { *x += y; }
         }
+        // sensitivities: the same step for every direction, with the Jacobian at the accepted point
+        if let Some(st) = sens.as_deref_mut() {
+            self.full_at_solver(hist, rf, v, ev, y, ynew_t);
+            if !self.sens_step(st, ev, &rr[nx..nx + np], y, ynew_t, *h / BDF_ALPHA[k], k) { st.failed = true; }
+        }
         if std::mem::replace(defer, false) { return Some(ynew_t); } // no growth right after an error failure
         // CVODE's step/order choice: h ratios at orders k-1, k, k+1 with error biases 6, 6, 10
         let eta = |e: f64, q: usize, bias: f64| 1.0 / ((bias * e).powf(1.0 / q as f64) + 1e-6);
@@ -1277,6 +1452,7 @@ impl Model {
         if nk != k { *order = nk; *neq = 0; }
         *h *= fac;
         rescale(d, tmp, *order, fac);
+        if let Some(st) = sens.as_deref_mut() { st.rescale(nx, *order, fac); }
         Some(ynew_t)
     }
 
@@ -1301,6 +1477,35 @@ impl Model {
             || self.comps.iter().zip(prevc).any(|(&r, &p)| (ra[r as usize] != 0.0) != p)
     }
 
+    /// At a point where the integrator stalls: if a watched comparison or event trigger flips within a tiny Euler
+    /// step along the current derivative (up to 1e-9 relative in time), take that step (the state crosses the
+    /// switch) and return its end time.
+    fn cross_switch(&self, w: &mut Work, t: f64) -> Option<f64> {
+        if self.comps.is_empty() && self.events.is_empty() { return None; }
+        let Work { rr, v, s, f0, yn, ra, prev, prevc, hist, .. } = w;
+        self.rates_at(hist, rr, v, s, t);
+        self.rhs(v, f0);
+        let scale = t.abs().max(1.0);
+        let mut flips = |d: f64, yn: &mut [f64]| {
+            for ((y, &x), &f) in yn.iter_mut().zip(s.iter()).zip(f0.iter()) { *y = x + d * f; }
+            yn.iter().all(|x| x.is_finite()) && self.changed(hist, ra, prev, prevc, yn, t + d)
+        };
+        let (mut lo, mut hi) = (0.0, 16.0 * f64::EPSILON * scale);
+        while !flips(hi, yn) { // double until the switch is bracketed
+            lo = hi;
+            hi *= 2.0;
+            if hi > 1e-9 * scale { return None; }
+        }
+        // then just past it: beyond the switch the Euler step follows the old branch, so overshoot costs accuracy
+        while hi - lo > 4.0 * f64::EPSILON * scale {
+            let mid = 0.5 * (lo + hi);
+            if flips(mid, yn) { hi = mid } else { lo = mid }
+        }
+        flips(hi, yn);
+        s.copy_from_slice(yn);
+        Some(t + hi)
+    }
+
     /// Earliest trigger change inside the last step (ta, tb]: bisection on the active solver's dense output
     /// to ~1e-12 relative in time. Returns the first time at which a trigger has changed.
     fn locate(&self, w: &mut Work, ta: f64, tb: f64, bdf: bool) -> f64 {
@@ -1313,6 +1518,7 @@ impl Model {
             let Work { yn, ra, prev, prevc, hist, .. } = w;
             if self.changed(hist, ra, prev, prevc, yn, ta + th * (tb - ta)) { hi = th } else { lo = th }
         }
+        w.loc_lo = ta + lo * (tb - ta);
         if hi == 1.0 { tb } else { ta + hi * (tb - ta) }
     }
 
@@ -1357,7 +1563,7 @@ impl Model {
     /// Returns None if a cascade does not terminate, else whether any event executed.
     fn events_at(&self, w: &mut Work, t: f64) -> Option<bool> {
         let nx = self.nx;
-        let Work { rr, rf, ra, s, prev, prevc, pend, tmp, hist, rng, .. } = w;
+        let Work { rr, rf, ra, s, prev, prevc, pend, tmp, hist, rng, v, f0, yn, .. } = w;
         let mut fired = false;
         for _ in 0..10_000 {
             self.aux_at(hist, ra, s, t);
@@ -1375,7 +1581,22 @@ impl Model {
             }
             let pr = |e: usize| self.events[e].prio.map_or(0.0, |r| ra[r as usize]);
             let due: Vec<usize> = (0..pend.len()).filter(|&i| pend[i].0 <= t).collect();
-            if due.is_empty() { return Some(fired) }
+            if due.is_empty() {
+                // CVODE deactivates a root function that is exactly 0 at a restart until it leaves 0. Likewise an
+                // event whose assignments leave the state on a trigger's boundary (`at V < 0: V = 0` while V' < 0)
+                // counts that trigger as still true: it must turn false, then true again, to fire. Otherwise it
+                // fires again at every step from then on, ever shorter (BIOMD0000000711)
+                if fired {
+                    self.rates_at(hist, rr, v, s, t);
+                    self.rhs(v, f0);
+                    let dt = 1e-12 * t.abs().max(1.0);
+                    for ((y, &x), &d) in yn.iter_mut().zip(s.iter()).zip(f0.iter()) { *y = x + dt * d; }
+                    self.aux_at(hist, ra, yn, t + dt);
+                    for (e, ev) in self.events.iter().enumerate() { if ra[ev.trig as usize] != 0.0 { prev[e] = true; } }
+                    self.aux_at(hist, ra, s, t); // registers back at (s, t)
+                }
+                return Some(fired);
+            }
             let top = due.iter().map(|&i| pr(pend[i].1)).fold(f64::NEG_INFINITY, f64::max);
             let tied: Vec<usize> = due.into_iter().filter(|&i| pr(pend[i].1) == top || top.is_nan()).collect();
             // equal explicit priorities: uniformly random (SBML L3); otherwise document order
@@ -1550,14 +1771,16 @@ impl Model {
         w.rows.1.clear();
         if self.alg.contains(&true) { return self.simulate_dae(w, times, rtol, atol, outs, out, step_out.map(|(t, _)| t)); }
         let (no, nt) = (outs.len(), times.len());
-        let ev = self.has_events();
+        let ev = self.has_events() || !self.comps.is_empty(); // events, or switches in rate laws to stop at
         let tend = times[nt - 1];
         let mut t = times[0];
         // Prefer the one-step method in nonstiff mode. The stiff default uses BDF at tight
         // tolerances, or whenever a lower BDF order was explicitly requested.
-        let mut bdf = !w.ctl.nonstiff && (rtol < BDF_BELOW_RTOL || (1..BDF_MAX).contains(&w.ctl.max_order));
+        let sens = w.sens.is_some(); // forward sensitivities ride on the BDF steps: BDF only
+        let mut bdf = sens || (!w.ctl.nonstiff && (rtol < BDF_BELOW_RTOL || (1..BDF_MAX).contains(&w.ctl.max_order)));
         let dl = !self.dly.is_empty(); // delay(): one-step Rodas4, steps no longer than the shortest delay
         if dl { bdf = false; }
+        let bdf0 = bdf;
         let mut h = step_out.as_ref().map_or(0.0, |(_, h)| **h);
         if h == 0.0 { w.bdf.order = 0; }
         if ev {
@@ -1571,11 +1794,31 @@ impl Model {
         let (mut q, mut n) = (0, 0); // n: steps since the last output
         if !self.push_row(w, t, outs) { return true; }
         for _ in 0..MAX_STEPS * 10 {
-            while q < nt && times[q] <= t { self.record(w, t, outs, &mut out[q * no..(q + 1) * no]); q += 1; n = 0; }
+            // times[q] < t only for an output at a breakpoint, two ulps behind the clock
+            while q < nt && times[q] <= t {
+                self.record(w, times[q], outs, &mut out[q * no..(q + 1) * no]);
+                if let Some(st) = w.sens.as_deref_mut() { st.record_current(q); }
+                q += 1;
+                n = 0;
+            }
             if q == nt { return true; }
             n += 1;
             if n > w.ctl.step_limit() { return false; }
             let mut t1 = self.next_event_time(w, tend);
+            if self.eq_trig && q < nt && times[q] > t { t1 = t1.min(times[q]); }
+            // a time breakpoint b: the step stops just short of it (at b itself `time >= 21` is already true, and a
+            // step ending there sees the switched rates at its end and never passes its error test); the clock then
+            // moves two ulps on, past the switch for > and >= alike, and the integrator restarts (see below)
+            let mut brk = f64::NAN;
+            if !self.tbreak.is_empty() {
+                let Work { ra, s, hist, .. } = w;
+                self.aux_at(hist, ra, s, t);
+                let after = t + 1e-14 * t.abs().max(1.0);
+                for &r in &self.tbreak {
+                    let b = ra[r as usize];
+                    if b > after && b.next_down() < t1 { t1 = b.next_down(); brk = t1; }
+                }
+            }
             // Clip at the delay boundary even when the solver's requested minimum is larger.
             if dl {
                 let cap = self.delay_cap(w, t);
@@ -1583,23 +1826,50 @@ impl Model {
                 if w.ctl.hmin > cap || (h == 0.0 && w.ctl.h0 > cap) { t1 = t1.min(t + cap); }
             }
             let mut step = if bdf { self.bdf_step(w, t, t1, rtol, atol) } else { self.step(w, t, t1, &mut h, rtol, atol) };
-            if step.is_none() && bdf { // BDF gave up (e.g. loose atol on a near-singular system): Rodas4 from here
+            if step.is_none() && bdf && !sens { // BDF gave up (e.g. loose atol on a near-singular system): Rodas4 from here
                 bdf = false;
                 w.stats[3] += 1;
                 step = self.step(w, t, t1, &mut h, rtol, atol);
             }
-            let Some(tn) = step else { return false };
+            let Some(tn) = step else {
+                // stalled just short of a switch: every trial step across it was rejected (its jump h * df fails the
+                // error test when the state it feeds is near 0, and switches are only checked after accepted steps).
+                // Cross with an Euler step of a few ulps to just past the switch, then restart there
+                let Some(tx) = self.cross_switch(w, t) else { return false };
+                if sens { self.sens_jump(w, t, tx, true); } // w.f0: the rates before the crossing
+                t = tx;
+                bdf = bdf0;
+                w.bdf.order = 0;
+                h = 0.0;
+                n = 0;
+                if ev && self.events_at(w, t).is_none() { return false; }
+                self.hist_push(w, t);
+                if !self.push_row(w, t, outs) { return true; }
+                continue;
+            };
             let mut te = tn;
+            let mut cross = f64::NAN; // sensitivities: the time just before a switch crossed in this step
             if ev {
                 let Work { ra, s, prev, prevc, hist, .. } = w;
-                if self.changed(hist, ra, prev, prevc, s, tn) { te = self.locate(w, t, tn, bdf); }
+                if self.changed(hist, ra, prev, prevc, s, tn) { te = self.locate(w, t, tn, bdf); cross = w.loc_lo; }
+                // An event located within root-finding precision after an output time, with its trigger already
+                // true there (`time >= 15` with an output at 15), happens at that output time: the output reports
+                // the post-event state, as libroadrunner and COPASI do, not the state just before it.
+                let p = q + times[q.min(nt)..].partition_point(|&x| x < te); // the last output time before te: p - 1
+                if p > q && times[p - 1] > t && te - times[p - 1] <= 4e-12 * tn.abs().max(tn - t) {
+                    let tq = times[p - 1];
+                    if bdf { self.bdf_interp(w, tq) } else { self.dense_coef(w); self.interp(w, (tq - t) / (tn - t)) }
+                    let Work { yn, ra, prev, prevc, hist, .. } = w;
+                    if self.changed(hist, ra, prev, prevc, yn, tq) { te = tq; }
+                }
             }
             if q < nt && times[q] < te && !w.ctl.multi { // interior output points from the dense output
                 if !bdf { self.dense_coef(w); }
                 while q < nt && times[q] < te {
                     if bdf { self.bdf_interp(w, times[q]) } else { self.interp(w, (times[q] - t) / (tn - t)) }
-                    let Work { ra, yn, hist, .. } = w;
+                    let Work { ra, yn, hist, sens: so, bdf: bb, .. } = w;
                     self.record_y(hist, ra, yn, times[q], outs, &mut out[q * no..(q + 1) * no]);
+                    if let Some(st) = so.as_deref_mut() { st.record_interp(bb, self.nx, q, times[q]); }
                     q += 1;
                     n = 0;
                 }
@@ -1607,12 +1877,19 @@ impl Model {
             if te < tn && bdf { // state at the event from the interpolant; restart after it
                 self.bdf_interp(w, te);
                 w.s.copy_from_slice(&w.yn);
+                let Work { sens: so, bdf: bb, .. } = w;
+                if let Some(st) = so.as_deref_mut() { st.interp_into_s(bb, self.nx, te); }
             } else if te < tn { // redo the step exactly up to the event
                 w.s.copy_from_slice(&w.y0);
                 let mut h2 = te - t;
                 if !self.integrate(w, t, te, &mut h2, rtol, atol) { return false; }
             }
             t = te;
+            // past a breakpoint: from b - 1 ulp to b + 1 ulp (a step starting before the switch carries a jump its
+            // error test can only pass with a step under one ulp), then restart as after an event (one BDF step
+            // across a whole pulse window evaluates the rates only at its end, and its error estimate misses the pulse)
+            if t == brk { cross = brk; t = t.next_up().next_up(); w.bdf.order = 0; h = 0.0; }
+            if sens && !cross.is_nan() { self.sens_jump(w, cross, t, false); }
             self.hist_push(w, t);
             if !self.push_row(w, t, outs) { return true; } // variable steps: the row before the events
             if ev {
@@ -1681,7 +1958,7 @@ impl Model {
             };
             let jac = |x: &[f64], _p: &[f64], t: f64, u: &[f64], y: &mut [f64]| {
                 let (mut v, mut ev) = (v.borrow_mut(), ev.borrow_mut());
-                self.full_at(&hs, &mut rf.borrow_mut(), &mut v, &mut ev, x, t);
+                self.full_at_solver(&hs, &mut rf.borrow_mut(), &mut v, &mut ev, x, t);
                 y.fill(0.0);
                 for &(d, e, c) in &self.jfull {
                     let (i, k) = (d as usize / nx, d as usize % nx);
@@ -2115,6 +2392,18 @@ mod tests {
     }
 
     #[test]
+    fn steady_state_after_rejected_newton() {
+        // S' = 1 + S - S^2: Newton from S = 0 goes to the negative root (1 - sqrt 5) / 2, which is rejected; the
+        // integration must continue from the integrated state, not from that iterate, to reach (1 + sqrt 5) / 2
+        let m = Model::new(s(&["S"]), vec![0.], vec![1.], s(&["R1", "R2"]), s(&["a + b*S", "S*S"]), vec![1., -1.],
+                           s(&["a", "b"]), vec![1., 1.], Rules::default()).unwrap();
+        let mut w = m.work();
+        m.load(&mut w, &[], &[]);
+        assert!(m.steady_state(&mut w));
+        assert!((w.s[0] - (1.0 + 5f64.sqrt()) / 2.0).abs() < 1e-10, "{}", w.s[0]);
+    }
+
+    #[test]
     fn steady_state_and_simulation() {
         let m = moiety();
         let mut w = m.work();
@@ -2292,4 +2581,234 @@ mod tests {
 impl Model {
     /// Tape computing the rate vector v (outs, nv) from registers [state | params | time].
     pub fn rates_tape(&self) -> &Tape { &self.rates }
+
+    /// A sensitivity state for `nd` directions over the parameters of `setup` (built for this model).
+    pub fn sens_state(&self, setup: std::sync::Arc<SensSetup>, nd: usize) -> SensState {
+        let (nx, nk) = (self.nx, setup.ks.len());
+        let z = |n: usize| vec![0.0; n];
+        let mut pt = setup.tape.regs();
+        setup.tape.prep(&mut pt);
+        let mut swr = setup.sw.regs();
+        setup.sw.prep(&mut swr);
+        SensState { setup, nd, s: z(nd * nx), c: z(nd * nk), out: vec![], nk, ds: z(nd * (BDF_MAX + 3) * nx), pt,
+                    jf: z(nx * nx), piv: vec![0; nx], lo: vec![], up: vec![], yp: z(nd * nx), psi: z(nd * nx), r: z(nd * nx),
+                    b: z(nd * nx), wv: z(nd * self.nv), tmp: z(BDF_MAX + 3),
+                    swr, gx: z(nx), gp: z(nk), failed: false }
+    }
+
+    /// `simulate` with forward sensitivities (w.sens set; its `s` holds s(t0)): on success w.sens.out holds s at
+    /// every output time. Models with events, delays or algebraic rules are not supported (false).
+    pub fn simulate_sens(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64]) -> bool {
+        if self.has_events() || self.has_delays() || self.has_algebraic() { return false; }
+        let nx = self.nx;
+        let Some(st) = w.sens.as_deref_mut() else { return false };
+        st.failed = false;
+        let n = times.len() * st.nd * nx;
+        if st.out.len() != n { st.out.resize(n, 0.0); }
+        if nx == 0 {
+            // no state: nothing to integrate for the sensitivities (outputs depend on parameters and time only)
+            let sv = w.sens.take();
+            let ok = self.simulate(w, times, rtol, atol, outs, out);
+            w.sens = sv;
+            return ok;
+        }
+        let ok = self.simulate(w, times, rtol, atol, outs, out);
+        ok && !w.sens.as_deref().is_some_and(|st| st.failed)
+    }
+
+    /// Sensitivities of the steady state in w.s (parameters loaded, Newton converged), by the implicit function
+    /// theorem: on entry w.sens.s holds the sensitivities of the state the steady state was reached from, on exit
+    /// those of the steady state (w.sens.c: the direction coefficients). The conserved totals keep the
+    /// sensitivities they have at the start, so with u = (their sensitivities at the dependent states, 0 elsewhere)
+    /// the independent states solve J_red s_ind = -(J u + df/dp c)_ind and s_dep = u_dep + L s_ind.
+    /// False if the reduced Jacobian is singular or a value is not finite.
+    pub fn steady_state_sens(&self, w: &mut Work) -> bool {
+        let (nx, np, ni) = (self.nx, self.pnames.len(), self.ni());
+        if nx == 0 { return w.sens.is_some(); } // no state: no state sensitivities
+        let Some(mut st) = w.sens.take() else { return false };
+        let ok = {
+            let Work { rr, rf, v, ev, s, hist, jr, piv, .. } = &mut *w;
+            self.full_at(hist, rf, v, ev, s, 0.0);
+            jr.fill(0.0);
+            for &(d, e, c) in &self.jred { jr[d as usize] += c * ev[e as usize]; }
+            if !lu(jr, ni, piv, 1e-15) {
+                false
+            } else {
+                self.sens_b(&mut st, s, &rr[nx..nx + np], 0.0);
+                let nd = st.nd;
+                let SensState { s: ss, b, r, yp, psi, .. } = &mut *st;
+                for f in 0..nd {
+                    let (sf, u) = (&ss[f * nx..(f + 1) * nx], &mut yp[f * nx..(f + 1) * nx]);
+                    u.fill(0.0);
+                    for (d, &i) in self.dep.iter().enumerate() {
+                        u[i] = sf[i] - self.lc[d].iter().map(|&(c, l)| l * sf[self.indep[c as usize]]).sum::<f64>();
+                    }
+                    let ju = &mut psi[f * nx..(f + 1) * nx];
+                    self.jac_mul(ev, u, ju);
+                    for (a, &i) in self.indep.iter().enumerate() { r[a * nd + f] = -(ju[i] + b[f * nx + i]); }
+                }
+                lu_solve(jr, ni, piv, &mut r[..ni * nd], nd);
+                for f in 0..nd {
+                    let sf = &mut ss[f * nx..(f + 1) * nx];
+                    for (a, &i) in self.indep.iter().enumerate() { sf[i] = r[a * nd + f]; }
+                    for (d, &i) in self.dep.iter().enumerate() {
+                        sf[i] = yp[f * nx + i] + self.lc[d].iter().map(|&(c, l)| l * r[c as usize * nd + f]).sum::<f64>();
+                    }
+                }
+                ss.iter().all(|x| x.is_finite())
+            }
+        };
+        w.sens = Some(st);
+        ok
+    }
+
+    /// Some rate depends on time explicitly (a steady state is then defined only at a given time).
+    pub fn time_dependent(&self) -> bool { !self.dt.is_empty() }
+
+    /// out = J s, J from the Jacobian entries ev.
+    fn jac_mul(&self, ev: &[f64], s: &[f64], out: &mut [f64]) {
+        let nx = self.nx;
+        out.fill(0.0);
+        for &(d, e, c) in &self.jfull { out[d as usize / nx] += c * ev[e as usize] * s[d as usize % nx]; }
+    }
+
+    /// b[f] = (df/dp) . c[f] for every direction at (x, params, t).
+    fn sens_b(&self, st: &mut SensState, x: &[f64], params: &[f64], t: f64) {
+        let (nx, np, nv) = (self.nx, self.pnames.len(), self.nv);
+        let SensState { setup, pt, c, b, wv, nd, nk, .. } = st;
+        pt[..nx].copy_from_slice(x);
+        pt[nx..nx + np].copy_from_slice(params);
+        pt[nx + np] = t;
+        setup.tape.run(pt);
+        let (pt, setup, nk, c) = (&*pt, &**setup, *nk, &*c);
+        let one = |(f, (bf, wf)): (usize, (&mut [f64], &mut [f64]))| {
+            wf.fill(0.0);
+            for (m, &(j, q)) in setup.at.iter().enumerate() { wf[j as usize] += pt[setup.tape.outs[m] as usize] * c[f * nk + q as usize]; }
+            self.rhs(wf, bf);
+        };
+        if *nd * setup.at.len().max(nx) >= SENS_PAR_WORK {
+            b.par_chunks_mut(nx).zip(wv.par_chunks_mut(nv)).enumerate().for_each(one);
+        } else {
+            b.chunks_mut(nx).zip(wv.chunks_mut(nv)).enumerate().for_each(one);
+        }
+    }
+
+    /// A switch crossed between t_lo (just before) and t (the state w.s, continuous across it): each direction
+    /// jumps by (f- - f+) dtau, dtau = -(g_x s + g_p c) / (g_x f- + g_t) for the comparison g = a - b that flipped
+    /// (zero when the rates do not jump). The BDF differences shift with it, so the state's steps are unchanged.
+    /// `fminus`: w.f0 already holds the rates before the crossing (else they come from the interpolant at t_lo).
+    fn sens_jump(&self, w: &mut Work, t_lo: f64, t: f64, fminus: bool) {
+        let (nx, np) = (self.nx, self.pnames.len());
+        // which watched comparison flipped (prevc: the values before the crossing)
+        {
+            let Work { ra, s, hist, .. } = &mut *w;
+            self.aux_at(hist, ra, s, t);
+        }
+        let Some(q) = (0..self.comps.len()).find(|&q| (w.ra[self.comps[q] as usize] != 0.0) != w.prevc[q]) else { return };
+        if !fminus {
+            self.bdf_interp(w, t_lo);
+            let Work { rr, v, yn, hist, f0, .. } = &mut *w;
+            self.rates_at(hist, rr, v, yn, t_lo);
+            self.rhs(v, f0);
+        }
+        let Work { rr, v, s, hist, f0, dy, sens, bdf, .. } = &mut *w;
+        self.rates_at(hist, rr, v, s, t); // f+ (rr: parameters unchanged)
+        self.rhs(v, dy);
+        let Some(st) = sens.as_deref_mut() else { return };
+        let setup = st.setup.clone();
+        // g's derivatives for comparison q at (x, t)
+        st.swr[..nx].copy_from_slice(s);
+        st.swr[nx..nx + np].copy_from_slice(&rr[nx..nx + np]);
+        st.swr[nx + np] = t;
+        setup.sw.run(&mut st.swr);
+        st.gx.fill(0.0);
+        st.gp.fill(0.0);
+        let mut gt = 0.0;
+        let nc = self.comps.len();
+        for (m, &(c, what)) in setup.sw_at.iter().enumerate() {
+            if c as usize != q { continue; }
+            let d = st.swr[setup.sw.outs[nc + m] as usize];
+            match what { u32::MAX => gt = d, i if (i as usize) < nx => st.gx[i as usize] = d, i => st.gp[i as usize - nx] = d }
+        }
+        let den: f64 = (0..nx).map(|i| st.gx[i] * f0[i]).sum::<f64>() + gt;
+        if !(den.abs() > 0.0) || !den.is_finite() { st.failed = true; return; } // a tangential crossing: no defined jump
+        let stride = st.stride(nx);
+        for f in 0..st.nd {
+            let num: f64 = (0..nx).map(|i| st.gx[i] * st.s[f * nx + i]).sum::<f64>()
+                + (0..st.nk).map(|k| st.gp[k] * st.c[f * st.nk + k]).sum::<f64>();
+            let dtau = -num / den;
+            if dtau == 0.0 { continue; }
+            for i in 0..nx {
+                let j = (f0[i] - dy[i]) * dtau;
+                st.s[f * nx + i] += j;
+                st.ds[f * stride + i] += j; // the history shifts with the jump (differences unchanged)
+            }
+        }
+        let _ = bdf;
+    }
+
+    /// BDF (re)start: differences [s, h s'] per direction.
+    fn sens_restart(&self, st: &mut SensState, ev: &[f64], params: &[f64], y: &[f64], t: f64, h: f64) {
+        let nx = self.nx;
+        let stride = st.stride(nx);
+        self.sens_b(st, y, params, t);
+        for f in 0..st.nd {
+            let SensState { s, ds, b, r, .. } = &mut *st;
+            let r = &mut r[f * nx..(f + 1) * nx];
+            self.jac_mul(ev, &s[f * nx..(f + 1) * nx], r);
+            let d = &mut ds[f * stride..(f + 1) * stride];
+            d.fill(0.0);
+            d[..nx].copy_from_slice(&s[f * nx..(f + 1) * nx]);
+            for i in 0..nx { d[nx + i] = h * (r[i] + b[f * nx + i]); }
+        }
+    }
+
+    /// The accepted state step (order k, c = h / alpha_k) for every direction: the BDF corrector of the linear
+    /// sensitivity equation, ((1/c) I - J) delta = J yp + b - psi / c, then the differences updated as the state's.
+    #[allow(clippy::too_many_arguments)]
+    fn sens_step(&self, st: &mut SensState, ev: &[f64], params: &[f64], y: &[f64], t: f64, c: f64, k: usize) -> bool {
+        let nx = self.nx;
+        let stride = st.stride(nx);
+        if !self.factor(ev, 1.0 / c, &mut st.jf, &mut st.piv, &mut st.lo, &mut st.up) { return false; }
+        self.sens_b(st, y, params, t);
+        let nd = st.nd;
+        let SensState { s, ds, b, r, yp, psi, piv, lo, up, .. } = &mut *st;
+        let (piv, lo, up, b) = (&*piv, &*lo, &*up, &*b);
+        let one = |(f, ((((d, sf), ypf), psif), rf)): (usize, ((((&mut [f64], &mut [f64]), &mut [f64]), &mut [f64]), &mut [f64]))| -> bool {
+            ypf.copy_from_slice(&d[..nx]);
+            psif.fill(0.0);
+            for j in 1..=k {
+                let g = BDF_GAMMA[j] / BDF_ALPHA[k];
+                for i in 0..nx { let x = d[j * nx + i]; ypf[i] += x; psif[i] += g * x; }
+            }
+            self.jac_mul(ev, ypf, rf);
+            for i in 0..nx { rf[i] += b[f * nx + i] - psif[i] / c; }
+            sparse_solve(piv, lo, up, rf);
+            if !rf.iter().all(|x| x.is_finite()) { return false; }
+            let (a, bb) = d.split_at_mut((k + 2) * nx);
+            for i in 0..nx { bb[i] = rf[i] - a[(k + 1) * nx + i]; a[(k + 1) * nx + i] = rf[i]; }
+            for j in (0..=k).rev() {
+                let (a, bb) = d.split_at_mut((j + 1) * nx);
+                for i in 0..nx { a[j * nx + i] += bb[i]; }
+            }
+            sf.copy_from_slice(&d[..nx]);
+            true
+        };
+        if nd * self.jfull.len().max(nx) >= SENS_PAR_WORK {
+            ds.par_chunks_mut(stride).zip(s.par_chunks_mut(nx)).zip(yp.par_chunks_mut(nx)).zip(psi.par_chunks_mut(nx))
+                .zip(r.par_chunks_mut(nx)).enumerate().map(one).reduce(|| true, |a, b| a && b)
+        } else {
+            ds.chunks_mut(stride).zip(s.chunks_mut(nx)).zip(yp.chunks_mut(nx)).zip(psi.chunks_mut(nx))
+                .zip(r.chunks_mut(nx)).enumerate().map(one).fold(true, |a, b| a && b)
+        }
+    }
+    /// The aux tape (assignment rules, reaction rates, event expressions; `outputs` index its registers).
+    pub fn aux_tape(&self) -> &Tape { &self.aux }
+    /// Aux registers of the time breakpoints: switch times in rate laws (`piecewise(x, time > t1, y)`), each an
+    /// expression of parameters only.
+    pub fn time_breakpoints(&self) -> &[u32] { &self.tbreak }
+    /// Aux registers of every comparison watched as a switch (in triggers and rate laws, rules they use included).
+    pub fn watched_comparisons(&self) -> &[u32] { &self.comps }
+    /// Tape computing the rates and every nonzero Jacobian entry (the solvers' main tape; for benchmarks).
+    pub(crate) fn full_tape(&self) -> &Tape { &self.full }
 }

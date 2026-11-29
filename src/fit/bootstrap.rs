@@ -1,0 +1,194 @@
+//! Bootstrap (spec: "Parameter uncertainty", stage 3): the distribution of the estimates over replicate data sets,
+//! each fitted again, and percentile intervals from it.
+//!
+//! - Nonparametric: each replicate draws the measurements with replacement; a measurement drawn c times counts c
+//!   times in the objective (weights; the model is never rebuilt).
+//! - Parametric: each replicate is data simulated from the fit at theta with its noise model, the noise drawn on
+//!   the observable's transformed scale (normal or Laplace with the measurement's sigma).
+//!
+//! Each replicate is one local fit warm-started from theta (trust-region least squares or L-BFGS-B, as `fit`).
+//! Replicates run in parallel, each with its own seeded random stream, so a given seed gives the same result, to
+//! the last bit, whatever the number of threads. Intervals are the (1 - level) / 2 and (1 + level) / 2 quantiles
+//! of the successful replicates' estimates (linear interpolation), on the parameters' scales.
+use super::global::{normal, stream};
+use super::lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective};
+use super::optimize::{Method, Progress};
+use super::problem::{Data, Noise, Problem};
+use super::trf::{trf, Residuals, Status, TrfOptions};
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { Nonparametric, Parametric }
+
+impl Kind {
+    pub fn parse(s: &str) -> Result<Kind, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "nonparametric" | "resample" => Ok(Kind::Nonparametric),
+            "parametric" | "simulate" => Ok(Kind::Parametric),
+            _ => Err(format!("unknown bootstrap kind '{s}' (nonparametric, parametric)")),
+        }
+    }
+    pub fn name(self) -> &'static str { match self { Kind::Nonparametric => "nonparametric", Kind::Parametric => "parametric" } }
+}
+
+#[derive(Clone, Debug)]
+pub struct BootstrapOptions {
+    pub kind: Kind,
+    /// replicates (default 1000: a 95% percentile interval rests on its 2.5% tails, and with 200 replicates
+    /// those are about 5 values each, which makes intervals too short on average)
+    pub n: usize,
+    pub seed: u64,
+    /// confidence level of the percentile intervals
+    pub level: f64,
+    pub method: Method,
+    pub trf: TrfOptions,
+    pub lbfgsb: LbfgsbOptions,
+    /// worker threads (0: all cores)
+    pub threads: usize,
+}
+
+impl Default for BootstrapOptions {
+    fn default() -> Self {
+        BootstrapOptions { kind: Kind::Parametric, n: 1000, seed: 0, level: 0.95, method: Method::Auto, trf: TrfOptions::default(),
+                           lbfgsb: LbfgsbOptions::default(), threads: 0 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Replicate {
+    /// the estimate (free parameters on their scales)
+    pub x: Vec<f64>,
+    /// the objective on the replicate's data
+    pub nllh: f64,
+    pub status: Status,
+}
+
+#[derive(Clone, Debug)]
+pub struct Bootstrap {
+    pub ids: Vec<String>,
+    pub kind: Kind,
+    pub level: f64,
+    /// the starting fit
+    pub x_opt: Vec<f64>,
+    /// every replicate, in replicate order
+    pub replicates: Vec<Replicate>,
+    /// percentile intervals and medians per parameter (scale), over the replicates used (those that ended at a
+    /// minimum)
+    pub lower: Vec<f64>,
+    pub upper: Vec<f64>,
+    pub median: Vec<f64>,
+    /// replicates left out of the intervals: no evaluable point, evaluation budget used up, or cancelled
+    pub n_failed: usize,
+    /// per parameter: the fit is at a bound, so replicates started there tend to stay and the interval can look
+    /// narrow while the data do not determine the parameter (its profile shows this)
+    pub at_bound: Vec<bool>,
+}
+
+struct Wrap<'a> { p: &'a Problem, d: &'a Data, stop: &'a AtomicBool }
+
+impl Residuals for Wrap<'_> {
+    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.p.evaluate_data(x, false, true, Some(self.d)).ok().map(|e| e.res) }
+    fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> { self.p.evaluate_data(x, false, true, Some(self.d)).ok().map(|e| (e.res, e.jac)) }
+    fn cancel(&self, _nit: usize, _cost: f64) -> bool { self.stop.load(Ordering::Relaxed) }
+}
+
+impl Objective for Wrap<'_> {
+    fn eval(&self, x: &[f64]) -> Option<(f64, Vec<f64>)> { self.p.evaluate_data(x, true, false, Some(self.d)).ok().map(|e| (e.nllh, e.grad)) }
+    fn cancel(&self, _nit: usize, _f: f64) -> bool { self.stop.load(Ordering::Relaxed) }
+}
+
+/// Quantile q of sorted values (linear interpolation between order statistics).
+fn quantile(v: &[f64], q: f64) -> f64 {
+    if v.is_empty() { return f64::NAN; }
+    let h = q * (v.len() - 1) as f64;
+    let (i, t) = (h.floor() as usize, h - h.floor());
+    if i + 1 < v.len() { v[i] + t * (v[i + 1] - v[i]) } else { v[i] }
+}
+
+/// Bootstrap replicates from theta (a fit of p). progress(finished replicates, total, lowest replicate objective)
+/// is called after each replicate; true cancels the rest.
+pub fn bootstrap(p: &Problem, theta: &[f64], o: &BootstrapOptions, progress: Option<Progress>) -> Result<Bootstrap, String> {
+    let n = p.n_free();
+    if theta.len() != n { return Err(format!("expected {n} parameter values, got {}", theta.len())); }
+    if o.n == 0 { return Err("at least one replicate is needed".into()); }
+    if !(o.level > 0.0 && o.level < 1.0) { return Err("level must be in (0, 1)".into()); }
+    let least_squares = match o.method {
+        Method::Auto => p.least_squares,
+        Method::LeastSquares if !p.least_squares => return Err("this problem is not a least-squares problem: use method lbfgsb (or auto)".into()),
+        Method::LeastSquares => true,
+        Method::Lbfgsb => false,
+    };
+    let (lb, ub) = p.bounds();
+    let x0: Vec<f64> = theta.iter().enumerate().map(|(i, &v)| v.clamp(lb[i], ub[i])).collect();
+    let nm = p.measurements.len();
+    // the fitted observables and noise, for parametric replicates
+    let (y, sig) = if o.kind == Kind::Parametric { p.predict(&x0)? } else { (vec![], vec![]) };
+    let obs_of: Vec<usize> = p.measurements.iter().map(|m| p.observables.iter().position(|ob| ob.id == m.observable).unwrap()).collect();
+    let stop = AtomicBool::new(false);
+    let done = Mutex::new((0usize, f64::INFINITY));
+    let run = || -> Vec<Replicate> {
+        (0..o.n).into_par_iter().map(|b| {
+            if stop.load(Ordering::Relaxed) { return Replicate { x: x0.clone(), nllh: f64::NAN, status: Status::Cancelled }; }
+            let mut r = stream(o.seed, b);
+            let d = match o.kind {
+                Kind::Nonparametric => {
+                    let mut w = vec![0.0; nm];
+                    for _ in 0..nm { w[(r.next_u64() % nm as u64) as usize] += 1.0; }
+                    Data { values: p.measurements.iter().map(|m| m.value).collect(), weights: w }
+                }
+                Kind::Parametric => Data {
+                    values: (0..nm).map(|q| {
+                        let ob = &p.observables[obs_of[q]];
+                        let e = match ob.noise {
+                            Noise::Normal => normal(&mut r),
+                            Noise::Laplace => { let u = r.unif() - 0.5; -u.signum() * (1.0 - 2.0 * u.abs()).max(f64::MIN_POSITIVE).ln() }
+                        };
+                        ob.transform.unscale(ob.transform.scale(y[q]) + sig[q] * e)
+                    }).collect(),
+                    weights: vec![1.0; nm],
+                },
+            };
+            let w = Wrap { p, d: &d, stop: &stop };
+            let rep = if least_squares {
+                let t = trf(&w, &x0, &lb, &ub, &o.trf);
+                let nllh = if t.status == Status::Failed { f64::NAN } else { p.evaluate_data(&t.x, false, false, Some(&d)).map_or(f64::NAN, |e| e.nllh) };
+                Replicate { x: t.x, nllh, status: t.status }
+            } else {
+                let t = lbfgsb(&w, &x0, &lb, &ub, &o.lbfgsb);
+                let status = match t.status {
+                    LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval,
+                    LbfgsbStatus::Gtol => Status::Gtol, LbfgsbStatus::Ftol => Status::Ftol,
+                    LbfgsbStatus::LineSearch => Status::LineSearch, LbfgsbStatus::Cancelled => Status::Cancelled,
+                };
+                Replicate { x: t.x, nllh: t.f, status }
+            };
+            if let Some(cb) = progress {
+                let mut g = done.lock().unwrap();
+                g.0 += 1;
+                if rep.nllh.is_finite() { g.1 = g.1.min(rep.nllh); }
+                if cb(g.0, o.n, g.1) { stop.store(true, Ordering::Relaxed); }
+            }
+            rep
+        }).collect()
+    };
+    let replicates = if o.threads == 0 { run() } else {
+        rayon::ThreadPoolBuilder::new().num_threads(o.threads).build().map_err(|e| e.to_string())?.install(run)
+    };
+    // Replicates used: every one that ended at a minimum. L-BFGS-B's "no further decrease along the search
+    // direction" counts: started at the fit, it almost always means the minimum is reached to the precision of the
+    // integrated objective (Boehm: 108 of 1000 replicates). Left out: no evaluable point, budget used up, cancelled.
+    let ok: Vec<&Replicate> = replicates.iter()
+        .filter(|r| !matches!(r.status, Status::Failed | Status::MaxEval | Status::Cancelled) && r.nllh.is_finite()).collect();
+    let (a, b) = ((1.0 - o.level) / 2.0, (1.0 + o.level) / 2.0);
+    let (mut lower, mut upper, mut median) = (vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n]);
+    for k in 0..n {
+        let mut v: Vec<f64> = ok.iter().map(|r| r.x[k]).collect();
+        v.sort_by(f64::total_cmp);
+        (lower[k], upper[k], median[k]) = (quantile(&v, a), quantile(&v, b), quantile(&v, 0.5));
+    }
+    let at_bound = (0..n).map(|k| { let tol = 1e-6 * (ub[k] - lb[k]); x0[k] - lb[k] <= tol || ub[k] - x0[k] <= tol }).collect();
+    Ok(Bootstrap { ids: p.free_ids(), kind: o.kind, level: o.level, x_opt: x0, n_failed: replicates.len() - ok.len(), replicates,
+                   lower, upper, median, at_bound })
+}

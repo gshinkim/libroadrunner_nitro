@@ -1,0 +1,1278 @@
+\chapter{Fitting models to data}
+\label{ch:fitting}
+
+The module \code{roadrunner\_nitro.fit} estimates model parameters from measured data. It has three levels:
+
+\begin{itemize}
+  \item \code{fit.fit\_model(model, data, params)}: one table of data, fitted in a single call that returns
+        confidence intervals and a plot (section~\ref{sec:timecourse}). The table is a time course, with any
+        number of measured species or other quantities, or measurements against another variable such as a
+        substrate concentration or a dose (\code{x=}, section~\ref{sec:xvar}).
+  \item \code{fit.ModelFitter}: the same fit as \code{fit\_model}, set up one step at a time (the model, each
+        parameter, each set of measurements, then the fit), with every step checked as it is made. The easiest
+        to read and to teach with (section~\ref{sec:modelfitter}).
+  \item \code{fit.Problem}: several experiments, observables that are formulas of the model, measurement error
+        models, pre-equilibration, PEtab files and every option of the optimizers (section~\ref{sec:problem}).
+\end{itemize}
+
+Each level is built on the next: \code{ModelFitter} calls \code{fit\_model}, which builds a \code{Problem} and
+returns it as \code{result.problem}, so everything in the rest of the chapter (profiles, the bootstrap, other
+optimizers) can be applied to a fit made either way (section~\ref{sec:shortresult}).
+
+\section{The short form: \code{fit\_model}}
+\label{sec:timecourse}
+
+\subsection{A first fit}
+
+A species \code{S1} is made from a source \code{X0}, held fixed at 10, at the rate $k_1 X_0$, and broken down at
+the rate $k_2 S_1$. We measured \code{S1} at ten times and want $k_1$ and $k_2$:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import fit
+
+model = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> ;    k2*S1
+    X0 = 10; S1 = 0; k1 = 1; k2 = 1
+"""
+data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
+        'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
+
+result = fit.fit_model(model, data, ['k1', 'k2'])
+print(result)
+result.plot()                  # the data and the fitted curve (needs matplotlib)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
+  k1 = 0.47004    +0.047/-0.043    (95% interval 0.4275 to 0.5168)
+  k2 = 0.18585    +0.023/-0.021    (95% interval 0.1652 to 0.2091)
+  measurement error estimated from the scatter of the data: 0.7813
+  AIC 27.2125, AICc 31.2125, BIC 28.1202
+\end{lstlisting}
+
+The data were made with $k_1 = 0.5$ and $k_2 = 0.2$ plus noise, and the fit comes out close to those values.
+The values $k_1 = k_2 = 1$ in the model are only where the search starts. The output reads as follows.
+
+\begin{description}[style=nextline]
+  \item[9 of 10 starts reached the best fit] The fit is run from ten starting points spread over the
+        parameters' ranges, and the best result is kept. When most starts end at the same best value, that
+        value is very likely the best fit there is. When only one or two do, run more starts (\code{n\_starts})
+        or a global search (\code{global\_method}, section~\ref{sec:optimizers}).
+  \item[95\% interval] The range of values consistent with the data, at 95\% confidence. It is computed from
+        the curvature of the fit (Fisher intervals, section~\ref{sec:intervals}), which is fast and usually
+        good. Rate constants are fitted on a log scale, so the interval is not symmetric about the value. A
+        parameter the data do not determine is reported as ``not identifiable from these data'' instead of
+        with an interval.
+  \item[+0.047/-0.043] How far the 95\% interval reaches above and below the value, for reading the
+        uncertainty at a glance. When the two sides are equal it is written \code{+/- 0.0048}. It is the
+        half-width of the interval, about twice the standard error that lmfit and many other programs print
+        after +/-; the standard errors are in \code{result.stderr} (section~\ref{sec:shortresult}).
+  \item[measurement error] The intervals depend on how noisy the data are. Unless you give the error, it is
+        estimated from how far the data lie from the fitted curve (section~\ref{sec:sigma}). With priors the
+        line reads ``estimated with the parameters'' (section~\ref{sec:shortpriors}).
+  \item[AIC, AICc, BIC] Information criteria, for comparing this model with others fitted to the same data:
+        lower is better (section~\ref{sec:aic}).
+\end{description}
+
+The complete program is \code{examples/python/fit\_simple.py}.
+
+\paragraph{The model} can be Antimony text, SBML text, the name of a model file, or a \code{RoadRunner} object.
+Models with events, delays or algebraic rules cannot be fitted yet; they are refused with an error
+(section~\ref{sec:problem}).
+
+\subsection{One step at a time: \code{ModelFitter}}
+\label{sec:modelfitter}
+
+The same fit can be set up one piece at a time, each with its own call. Nothing needs to be packed into a
+dictionary, and each call checks its input at once. This form is often easier to read and to teach:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import fit
+
+f = fit.ModelFitter()
+f.add_model(model)                       # the model, as for fit_model
+f.add_parameter('k1', 0.001, 1000)       # name, lower bound, upper bound
+f.add_parameter('k2', 0.001, 1000)
+# what was measured, then x (the times) and y (S1 at those times)
+f.add_measurements('S1',
+                   [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
+                   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6])
+result = f.fit()
+print(result)
+\end{lstlisting}
+
+\code{f.fit()} calls \code{fit\_model} with the pieces collected, so the result is the same \code{ModelFit}
+as in the previous section, with the same printout (here identical to the first fit's), plot, intervals and
+\code{result.problem}. Everything later in
+this section about the result applies to it unchanged.
+
+\paragraph{The steps.}
+
+\begin{itemize}
+  \item \code{add\_model(model)}: the model, as Antimony text, SBML text, a model file or a \code{RoadRunner}.
+        It comes first: the other steps check names against it.
+  \item \code{add\_parameter(name, lower, upper)}: a parameter to estimate and its range. A fourth number is
+        the starting value. Without a range, \code{add\_parameter('k1')}, the parameter is searched from 1/1000
+        to 1000 times its value in the model, as with a list in \code{fit\_model}.
+  \item \code{add\_measurements(name, x, y)}: measurements of one quantity, a species (\code{S1}, or \code{[S1]}
+        for its concentration), a parameter or an assignment-rule variable. \code{x} and \code{y} are two lists
+        of the same length: when each value was measured, and the value. Each quantity has its own x values, so
+        quantities measured at different times need no padding. A missing value can be left out of both lists.
+  \item \code{load\_data(table)}: all measurements of a table at once. The first column is x, each other column a
+        measured quantity named in its header. The table is the name of a CSV file, a pandas table, a
+        \code{simulate()} result, or a numpy array with its column names given, \code{load\_data(a, names=['time',
+        'S1'])}. Empty cells are missing values.
+  \item \code{set\_error(sd)}: the measurement error, for every quantity, or for one with
+        \code{set\_error(sd, 'S1')}. Without it, the error is estimated as in section~\ref{sec:sigma}.
+  \item \code{add\_prior(name, type, a, b)}: a prior on a parameter already added, for example
+        \code{add\_prior('k1', 'normal', 0.5, 0.05)} (section~\ref{sec:shortpriors}).
+  \item \code{set\_variable(name)}: measurements against a model symbol instead of time, as \code{x=} in
+        \code{fit\_model} (section~\ref{sec:xvar}).
+  \item \code{fit()}: the fit. It takes the options of \code{fit\_model}: \code{n\_starts}, \code{seed},
+        \code{global\_method} and \code{level}.
+\end{itemize}
+
+\paragraph{From a file.} With the data in \code{experiment.csv},
+
+\begin{lstlisting}[style=out]
+time,S1,S2
+0,0.0,0.0
+3,9.8,3.9
+6,14.1,12.9
+9,15.6,
+12,16.0,27.9
+\end{lstlisting}
+
+\noindent the measurements of both species are read in one step, the empty cell skipped:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 1; k2 = 1; k3 = 1
+"""
+f = fit.ModelFitter()
+f.add_model(model)
+f.add_parameter('k1', 0.001, 10)
+f.add_parameter('k2', 0.001, 10)
+f.add_parameter('k3', 0.001, 10)
+f.load_data('experiment.csv')
+result = f.fit()
+\end{lstlisting}
+
+\paragraph{Mistakes are reported where they are made.} A name that is not in the model, x and y lists of
+different lengths, a prior for a parameter not added, or a column header that is not a model symbol is an error
+at that line, naming the problem:
+
+\begin{lstlisting}[language=Python]
+f.add_parameter('k_1', 0.001, 1000)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+ValueError: add_parameter: 'k_1' is not a parameter, species or compartment of the model
+\end{lstlisting}
+
+\subsection{The data}
+\label{sec:data}
+
+The data is a table with a time column and one column per measured quantity (or, with \code{x=}, a column for
+another variable in place of time: section~\ref{sec:xvar}):
+
+\begin{itemize}
+  \item The time column is called \code{time}, \code{t} or \code{[time]}, in any case.
+  \item Each measured column is named by its model symbol: a species (\code{S1} or \code{[S1]}, its
+        concentration), a parameter, or an assignment-rule variable. Here both names mean the concentration,
+        unlike in \code{simulate} and \code{r[...]}, where \code{S1} is the amount
+        (chapter~\ref{ch:simulation}); the two are the same in a compartment of size 1.
+  \item Every column has as many values as the time column. A missing value is NaN and is skipped, so
+        quantities measured at different times can share one table.
+  \item The simulation starts at time 0 from the model's initial state.
+\end{itemize}
+
+The table can be given in four forms.
+
+\paragraph{A dictionary} of lists or arrays, as above:
+
+\begin{lstlisting}[language=Python]
+data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
+        'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
+\end{lstlisting}
+
+\paragraph{A pandas table,} which is also the way to read a spreadsheet or a CSV file. Suppose
+\code{experiment.csv} holds:
+
+\begin{lstlisting}[style=out]
+time,S1
+0,0.0
+2,7.0
+4,14.0
+...
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python]
+import pandas as pd
+data = pd.read_csv('experiment.csv')       # or pd.read_excel('experiment.xlsx')
+result = fit.fit_model(model, data, ['k1', 'k2'])
+\end{lstlisting}
+
+An empty cell in the file becomes NaN and is skipped.
+
+\paragraph{A numpy structured array,} with named fields, for reading a CSV file without pandas:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+data = np.genfromtxt('experiment.csv', delimiter=',', names=True)
+\end{lstlisting}
+
+\paragraph{A \code{simulate()} result,} whose columns are named by the time-course selections. This is the
+quick way to test a fit: simulate the model at known parameter values, add noise, and check that the fit
+recovers them.
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+import roadrunner_nitro as rn
+
+r = rn.RoadRunner(rn.antimony_to_sbml(model))
+r['k1'], r['k2'] = 0.5, 0.2                  # the values the fit should find
+data = r.simulate(0, 30, 11, ['time', '[S1]'])   # [S1]: the concentration
+rng = np.random.default_rng(1)
+data[:, 1] += rng.normal(0, 0.5, len(data))  # measurement noise, sd 0.5
+result = fit.fit_model(model, data, ['k1', 'k2'])
+\end{lstlisting}
+
+The model text still holds $k_1 = k_2 = 1$, so the fit starts from there.
+
+A plain numpy array without column names, or the name of a file, is not accepted: read the file with pandas or
+\code{genfromtxt} first.
+
+\subsection{Parameters and their ranges}
+
+The parameters to estimate are given as a list of ids or as a dictionary of ranges:
+
+\begin{lstlisting}[language=Python]
+fit.fit_model(model, data, ['k1', 'k2'])                  # default ranges
+fit.fit_model(model, data, {'k1': (0.01, 10),             # a range
+                                 'k2': (0.01, 10, 0.5)})       # a range and a starting value
+\end{lstlisting}
+
+With a list, each parameter is searched from 1/1000 to 1000 times its value in the model. The search runs on a
+logarithmic scale: rate constants can be wrong by orders of magnitude, and on a log scale the search spends as
+much effort between 0.001 and 0.01 as between 100 and 1000. A parameter that is zero or negative in the model
+has no such default range, so give it one (chapter~\ref{ch:troubleshooting}). With a dictionary, a range
+spanning a factor of 100 or more is also searched on a log scale, a narrower one linearly. In both cases the
+model's values, or the starting values given, are the first starting point.
+
+\subsection{The measurement error}
+\label{sec:sigma}
+
+The confidence intervals depend on the size of the measurement error (its standard deviation). Unless you give
+it, one error is estimated from the scatter of the data around the fit, as \code{scipy.optimize.curve\_fit}
+and lmfit do. To give it:
+
+\begin{lstlisting}[language=Python]
+fit.fit_model(model, data, ['k1', 'k2'], sigma=0.5)                       # every column
+fit.fit_model(model, data, ['k1', 'k2', 'k3'], sigma={'S1': 2.0, 'S2': 0.01})  # per column
+\end{lstlisting}
+
+A \code{sigma} dictionary must name every column. Give the error whenever you know it: estimated from few
+points it can come out too low, and the intervals are then too narrow.
+
+\subsection{Priors}
+\label{sec:shortpriors}
+
+A prior adds what is known about a parameter before the data, such as a value from the literature with its
+uncertainty. Here $k_1$ is known to be about 0.5, give or take 0.05:
+
+\begin{lstlisting}[language=Python]
+result = fit.fit_model(model, data, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.05)})
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 10 data points (10 of 10 starts reached the best fit)
+  k1 = 0.4745     +0.045/-0.038    (95% interval 0.4366 to 0.5191)
+  k2 = 0.18797    +0.022/-0.019    (95% interval 0.1692 to 0.2102)
+  measurement error estimated with the parameters: 0.7005
+  AIC 27.2583, AICc 31.2583, BIC 28.1661
+\end{lstlisting}
+
+The prior pulls $k_1$ from 0.4700 (section~\ref{sec:timecourse}) a little towards 0.5: the data already
+determine $k_1$ well, so a prior this wide moves it only slightly. The measurement error, 0.70 against 0.78
+without the prior, is now the maximum-likelihood value, as explained below.
+
+The priors are a dictionary for some or all of the estimated parameters, with the types of
+section~\ref{sec:priors} (\code{'normal'}, \code{'logNormal'}, \code{'uniform'} and the others); a prior for a
+parameter that is not estimated is an error. Three things change when priors are given:
+
+\begin{itemize}
+  \item \textbf{The measurement error.} Without \code{sigma}, the error is estimated together with the
+        parameters, at its maximum-likelihood value, rather than from the scatter after the fit: how much the
+        data weigh against the priors depends on it. \code{result.problem} then has one more estimated
+        parameter, the error, named \code{sigma}.
+  \item \textbf{The intervals.} With the error estimated, or with priors other than normal or uniform, the
+        intervals are profile likelihood intervals (section~\ref{sec:intervals}), held in \code{result.profile};
+        \code{result.fisher} is then \code{None}. With \code{sigma} given and normal or uniform priors they are
+        Fisher intervals, as without priors.
+  \item \textbf{What the intervals mean.} They combine the data with the priors, so a parameter with a tight
+        prior looks well determined even when the data say little about it. Fit without the prior as well to
+        see what the data alone determine.
+\end{itemize}
+
+\subsection{Several measured quantities}
+
+Every column of the data other than time is fitted, so two species measured in the same experiment are fitted
+together by adding a column:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 1; k2 = 1; k3 = 1
+"""
+nan = float('nan')
+data = {'time': [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30],
+        'S1':   [0.04, 9.85, 14.1, 15.58, 16.05, 16.59, 16.98, 16.92, 16.44, 16.28, 16.48],
+        'S2':   [0.01, 3.91, 12.91, nan, 27.87, 33.38, 37.62, 40.99, 43.53, 44.93, 46.68]}
+result = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
+  k1 = 0.49284    +0.007/-0.0069   (95% interval 0.4859 to 0.4998)
+  k2 = 0.29536    +/- 0.0048       (95% interval 0.2906 to 0.3002)
+  k3 = 0.097288   +0.0024/-0.0023  (95% interval 0.09498 to 0.09965)
+  measurement error estimated from the scatter of the data: 0.2431
+  AIC 4.96327, AICc 7.46327, BIC 9.14136
+\end{lstlisting}
+
+The data were made with $k_1 = 0.5$, $k_2 = 0.3$, $k_3 = 0.1$ and noise of standard deviation 0.3. The
+\code{nan} marks a value that was not measured: \code{S2} at time 9 is skipped. \code{result.plot()} draws both
+species.
+
+Without \code{sigma}, one measurement error is estimated for all columns together. That is right when the
+columns have similar sizes and similar noise. When they do not, for example \code{S1} near 100 and \code{S2}
+near 0.1, the larger column dominates the fit, so give each column its own error. Here the estimate came out at
+0.24 against the true 0.3, so these intervals are a little too narrow; with \code{sigma=0.3} they are wider.
+The complete program is \code{examples/python/fit\_two\_species.py}.
+
+\subsection{Several experiments}
+
+A time course is one experiment: one simulation from time 0 and the model's initial state. Experiments that
+differ only in the value of one symbol, such as a dose, are fitted with \code{x=} when each gives one point,
+read at steady state (section~\ref{sec:xvar}). Data from several time-course experiments, such as different
+initial concentrations, doses or knockouts, are fitted together with \code{fit.Problem}
+(section~\ref{sec:problem}).
+
+\subsection{Options}
+
+\code{n\_starts} (default 10) is the number of starting points of the multistart fit, and \code{seed} the random
+seed that places them. \code{global\_method} searches the whole range first with \code{'pso'}, \code{'de'} or
+\code{'shade'} (section~\ref{sec:optimizers}); \code{n\_starts} is then the number of the search's best points
+refined. \code{level} (default 0.95) is the confidence level of the intervals.
+
+\subsection{The result}
+\label{sec:shortresult}
+
+The result holds:
+
+\begin{itemize}
+  \item \code{values} and \code{intervals}: dictionaries by parameter id (an interval end is \code{None} where a
+        profile interval is open); \code{identifiable}: whether the data determine each parameter.
+  \item \code{stderr}: one standard error per parameter, on the linear scale, as lmfit reports after +/-.
+        It comes from the Fisher information, so it is NaN when the intervals are profile intervals.
+  \item \code{sigma}: the measurement error used, and \code{sigma\_estimated}, true when it was estimated.
+  \item \code{roadrunner()}: a \code{RoadRunner} of the model with the fitted values set.
+  \item \code{simulate(end, points)}: the fitted model from time 0 to \code{end} (default: the last data time);
+        with \code{x=}, the fitted model at \code{points} values of x across the data.
+  \item \code{plot()}: the data as points and the fit as lines, against time or x.
+  \item \code{x} and \code{x\_values}: the independent variable and its values in the data.
+  \item \code{aic}, \code{aicc} and \code{bic}, and \code{k}, the number of parameters they count
+        (section~\ref{sec:aic}).
+  \item \code{problem} and \code{result}: the \code{Problem} and \code{FitResult} behind the fit
+        (sections~\ref{sec:problem} to~\ref{sec:optimizers}).
+  \item \code{fisher} or \code{profile}: the \code{FisherResult} or \code{ProfileResult} the intervals come from;
+        the other is \code{None} (section~\ref{sec:shortpriors}).
+\end{itemize}
+
+\code{result.problem} takes you from the short form to everything else in this chapter. For example, profile
+likelihood intervals (section~\ref{sec:intervals}) for the first fit:
+
+\begin{lstlisting}[language=Python]
+result = fit.fit_model(model, data, ['k1', 'k2'])
+p = result.problem
+print(p.profile(result.result.best))
+\end{lstlisting}
+
+When the measurement error was estimated, \code{result.problem} carries the estimate, so profiles, the bootstrap
+and Fisher intervals computed from it use the same error as the intervals \code{fit\_model} printed.
+
+\section{Fitting a function}
+\label{sec:function}
+
+The model need not be a reaction network. Any function of one variable can be fitted by writing it as an
+assignment rule, over \code{time} or over a parameter named with \code{x=} (section~\ref{sec:xvar}), which
+makes \code{fit\_model} a curve fitter in the manner of lmfit or
+\code{scipy.optimize.curve\_fit}, with exact gradients, profile and bootstrap intervals, and model comparison
+available as for any other model. This lmfit script fits a damped cosine:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+from lmfit import Model, Parameters
+
+def damped_cos(t, a, k, b):
+    return (1 - a + a * np.cos(k * t)) * np.exp(-b * t)
+
+t = np.linspace(0, 10, 100)
+rng = np.random.default_rng(1)
+y = damped_cos(t, 0.5, 4.0, 0.3) + rng.normal(0, 0.02, t.size)
+
+params = Parameters()
+params.add("a", value=0.2, min=0.0, max=1.0)
+params.add("k", value=3.0, min=0.0)
+params.add("b", value=0.1, min=0.0)
+result = Model(damped_cos).fit(y, params, t=t)
+
+for name, p in result.params.items():
+    print(f'{name} = {p.value:.5g} +/- {p.stderr:.2g}')
+print(f'AIC {result.aic:.6g}, BIC {result.bic:.6g}')
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+a = 0.50193 +/- 0.0036
+k = 3.997 +/- 0.0053
+b = 0.30066 +/- 0.0031
+AIC -808.537, BIC -800.722
+\end{lstlisting}
+
+With roadrunner\_nitro, the function becomes the model and the data column is named after it:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import fit
+
+model = """
+    y := (1 - a + a*cos(k*time)) * exp(-b*time)
+    a = 0.2; k = 3.0; b = 0.1
+"""
+result = fit.fit_model(model, {'time': t, 'y': y},
+                            {'a': (0, 1, 0.2), 'k': (0, 20, 3.0), 'b': (0, 5, 0.1)})
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 3 parameters to 100 data points (5 of 10 starts reached the best fit)
+  a = 0.50193    +/- 0.0071       (95% interval 0.4948 to 0.5091)
+  k = 3.997      +/- 0.01         (95% interval 3.987 to 4.007)
+  b = 0.30066    +/- 0.0062       (95% interval 0.2945 to 0.3068)
+  measurement error estimated from the scatter of the data: 0.01729
+  AIC -522.749, AICc -522.328, BIC -512.329
+\end{lstlisting}
+
+The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02), and
+the estimates are lmfit's. So are the standard errors: \code{result.stderr} gives 0.0036, 0.0053 and 0.0031, as
+lmfit prints. The printout's +/- is the half-width of the 95\% interval instead, about twice as large. The AIC
+differs from lmfit's by $n(1 + \ln 2\pi) + 2 = 285.8$ and the BIC by $n(1 + \ln 2\pi) + \ln n = 288.4$, for
+$n = 100$: lmfit leaves out a constant and does not count the estimated error (section~\ref{sec:aic}). Both
+offsets are the same for every model fitted to the same data, so differences between models are the same in
+both.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{0.38\textwidth}Y}
+\toprule
+lmfit & roadrunner\_nitro \\
+\midrule
+\code{def f(t, a, k, b): return ...} & \code{y := ...} in the model, with \code{time} as the variable, or a
+  parameter named with \code{x=} \\
+\code{params.add('a', value=0.2, min=0, max=1)} & \code{\{'a': (0, 1, 0.2)\}}: lower, upper, starting value \\
+\code{Model(f).fit(y, params, t=t)} & \code{fit\_model(model, \{'time': t, 'y': y\}, params)} \\
+\code{result.params['a'].value}, \code{.stderr} & \code{result.values['a']}, \code{result.stderr['a']}; and
+  \code{result.intervals['a']}, the 95\% interval \\
+\code{result.aic}, \code{result.bic} & \code{result.aic}, \code{result.bic} (same differences between models;
+  section~\ref{sec:aic}) \\
+\code{result.plot\_fit()} & \code{result.plot()} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Differences from lmfit.}
+
+\begin{itemize}
+  \item Every parameter needs both bounds: lmfit's \code{min=0} with no \code{max} becomes a range such as
+        \code{(0, 20)}. A range starting at 0 is searched on a linear scale.
+  \item Over \code{time}, the variable must be 0 or more. For a variable on another range, such as $-5$ to 5,
+        write the function over a parameter instead and name it with \code{x=} (section~\ref{sec:xvar}):
+        \code{y := f(x)} with \code{x='x'}.
+  \item The function is written in Antimony: \code{exp}, \code{ln}, \code{sin}, \code{cos}, \code{sqrt},
+        \code{\^{}} for powers, and \code{piecewise(value, condition, otherwise)} for a function defined in
+        pieces.
+  \item lmfit runs one local fit from the starting values; here ten starts are spread over the bounds. Functions
+        like this one, periodic in a parameter, have many local minima: only 5 of the 10 starts reached the best
+        fit. A global search finds it from every start: with \code{global\_method='de'} all 10 agree.
+\end{itemize}
+
+\paragraph{Several functions.} Several assignment rules can be fitted at once, one data column each, for
+example a function and its derivative measured together. They may share parameters. The measurement error is
+then estimated for all columns together unless given per column (section~\ref{sec:sigma}).
+
+\section{Fitting against another variable}
+\label{sec:xvar}
+
+Not every measurement is a time course. A reaction rate measured at several substrate concentrations, or a
+response measured at several doses, is data against another variable. \code{x=} names it: a parameter, species
+or compartment of the model that is not estimated. The data then have a column for it instead of time, and each
+value in it is an experiment with that symbol set to the value.
+
+\paragraph{A formula.} When the model has no state variables, only formulas, each measured quantity is
+computed from the formula directly. Michaelis-Menten rates measured at eight substrate concentrations:
+
+\begin{lstlisting}[language=Python]
+S = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20]
+v = [0.344, 0.596, 1.01, 1.294, 1.627, 1.832, 1.889, 1.969]
+model = 'v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1'
+result = fit.fit_model(model, {'S': S, 'v': v}, ['Vmax', 'Km'], x='S')
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
+  Vmax = 2.0034     +0.033/-0.032    (95% interval 1.971 to 2.036)
+  Km   = 0.49603    +0.037/-0.034    (95% interval 0.4616 to 0.533)
+  measurement error estimated from the scatter of the data: 0.02477
+  AIC -32.7707, AICc -26.7707, BIC -32.5324
+\end{lstlisting}
+
+The data were made with $V_{max} = 2$ and $K_m = 0.5$ plus noise of standard deviation 0.03. \code{S} is a
+parameter of this model, given a value only so the model is complete. Unlike \code{time}, x can take any value,
+negative ones included.
+
+\paragraph{A steady state.} When the model has state variables (reactions or rate rules), each measured
+quantity is read at the steady state the model reaches with x set: a dose-response curve. Here a ligand
+\code{L} drives the production of \code{P}, which is degraded:
+
+\begin{lstlisting}[language=Python]
+model = """
+    J1: -> P; Vm*L/(K + L)
+    J2: P -> ; kd*P
+    Vm = 1; K = 1; kd = 0.5; L = 0; P = 0
+"""
+L = [0.03, 0.1, 0.3, 1, 3, 10, 30, 100]
+P = [0.15, 0.41, 1.05, 2.72, 4.73, 6.65, 7.45, 7.9]
+result = fit.fit_model(model, {'L': L, 'P': P}, ['Vm', 'K'], x='L')
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
+  Vm = 3.998      +/- 0.037        (95% interval 3.961 to 4.035)
+  K  = 2.0085     +0.087/-0.083    (95% interval 1.925 to 2.095)
+  measurement error estimated from the scatter of the data: 0.05053
+  AIC -21.3604, AICc -15.3604, BIC -21.122
+\end{lstlisting}
+
+The steady state is $P = (V_m/k_d)\,L/(K + L)$, and the data were made with $V_m = 4$, $K = 2$, $k_d = 0.5$
+and noise of standard deviation about 0.05. Only the ratio $V_m/k_d$ shows in a steady state, so $k_d$ is held at its
+model value; estimating both would leave them not identifiable. The steady state of each dose is found from the
+model's initial state, as in pre-equilibration (section~\ref{sec:preeq}), and its gradient is exact. A model
+whose rates depend on time has no steady state to read, and is refused.
+
+\paragraph{Everything else} is as for time courses: several measured quantities as more columns, missing values
+as NaN, \code{sigma}, priors, the options, and the result. \code{result.simulate()} evaluates the fitted model
+at 201 values of x from the smallest to the largest in the data, and \code{result.plot()} draws it against x.
+When the response at a fixed time after each dose is wanted rather than at steady state, build the problem with
+\code{fit.Problem}, one condition per dose (section~\ref{sec:problem}).
+
+\section{Fitting problems}
+\label{sec:problem}
+
+A fitting problem has five parts, the same as a PEtab problem:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Part & What it says \\
+\midrule
+Model & the SBML model \\
+Parameters & which parameters are estimated, their bounds and scales; fixed values for the others \\
+Conditions & the experiments: which parameters or initial values each one changes \\
+Observables & what was measured, as a formula of the model, and its measurement error \\
+Measurements & the data: condition, observable, time, value \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The model can use most of SBML, but not yet events, delays or algebraic rules: a model with any of them is
+refused when the problem is built. This applies to every fit, including \code{fit\_model}.
+
+\subsection{Building a problem}
+
+\begin{lstlisting}[language=Python]
+p = fit.Problem(sbml)            # SBML text or file; or fit.Problem.from_antimony(text), .from_roadrunner(r)
+
+p.add_parameter('k1', lower=1e-3, upper=1e3, nominal=1)   # estimated, within the bounds
+p.add_parameter('k2', lower=1e-3, upper=1e3, nominal=1)
+
+p.add_condition('normal')                      # the model as it is
+p.add_condition('half', {'X0': 5})             # an experiment with X0 = 5
+
+p.add_observable('S1_obs', 'S1', noise_formula='0.8')
+p.add_measurements('normal', 'S1_obs', times, values)
+p.add_measurements('half', 'S1_obs', times, values_half)   # times, values: arrays of the data
+print(p)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.Problem: 2 free parameters, 20 measurements, 2 conditions, 1 observables>
+\end{lstlisting}
+
+\paragraph{Parameters.} \code{add\_parameter(id, scale, lower, upper, nominal, estimate)}. The
+\code{scale} is the one the optimizer works on: \code{'lin'}, \code{'log'} or \code{'log10'}. Left out, a
+positive range spanning a factor of 100 or more is searched on a log10 scale, otherwise linearly; rate constants
+are almost always best searched on a log scale. A log scale needs a lower bound above zero. A parameter with
+\code{estimate=False} is fixed at its \code{nominal} value. Bounds and nominal values are always given on the
+linear scale.
+
+The \code{nominal} value is the parameter's value when it is fixed, and the problem's nominal point
+(\code{p.nominal}) when it is estimated. Left out, a model parameter, species or compartment takes its value in
+the model (for a species with only substance units, its amount). An extra parameter that is not in the model has
+no value of its own, so give it one; a fixed extra parameter must have one. (The fit itself does not need
+nominal values: its starting points come from the bounds.) \code{parameter\_table()} shows the values the
+problem uses. An id that is a model
+parameter, species or compartment overrides the model's value; an id that is not in the model is an extra
+parameter that observables and conditions can use, such as a scale factor or an offset.
+
+\paragraph{Conditions.} \code{add\_condition(id, overrides)} gives the values an experiment changes: parameters,
+initial values of species (in the species' own units), or compartment sizes. A value can be a number, the id of a
+parameter in the parameter table, so an initial value can itself be estimated, or \code{None} for the model's
+value.
+
+Every \code{add\_} method returns the problem, so calls can be chained.
+
+\paragraph{Observables.} \code{add\_observable(id, formula, noise\_formula, transformation='lin',
+noise='normal')}. The formula uses model symbols, parameter ids and \code{time}, so observables such as
+\code{'scale * (S1 + S2)'} are written directly. A species in a formula is its SBML value: its concentration,
+or its amount for a species declared with only substance units (\code{hasOnlySubstanceUnits}). The noise formula is the standard deviation of the measurement
+error; it can depend on parameters (an estimated error) or on the model state (a relative error such as
+\code{'0.1 * S1'}). \code{transformation} is \code{'lin'}, \code{'log'} or \code{'log10'} (the data are
+compared on that scale, so log-normal errors are \code{'log'} with normal noise), and \code{noise} is
+\code{'normal'} or \code{'laplace'}.
+
+\paragraph{Measurements.} \code{add\_measurements(condition, observable, times, values)}. Times are 0 or
+later; a time of \code{numpy.inf} is a measurement at steady state.
+
+\paragraph{Looking at a problem.} \code{free\_ids}, \code{scales}, \code{bounds} and \code{nominal} describe the
+estimated parameters (bounds and nominal values on the parameters' scales), and \code{sbml} is the model.
+\code{parameter\_table()} and \code{measurement\_table()} give the tables as pandas tables;
+\code{measurement\_table(theta)} adds a \code{simulation} column beside the data, the quickest way to plot a
+fit:
+
+\begin{lstlisting}[language=Python]
+r = p.fit()                           # section 4.4
+t = p.measurement_table(r.best)       # columns include time, measurement, simulation
+\end{lstlisting}
+
+\code{to\_linear(theta)} turns parameters on their scales into a dictionary of linear values, and
+\code{to\_scale(values)} does the reverse, from such a dictionary or a list in \code{free\_ids} order.
+
+\subsection{Pre-equilibration and steady states}
+\label{sec:preeq}
+
+Many experiments start from a system at rest: cells are kept unstimulated until they settle, then treated. A
+\emph{pre-equilibration condition} says so:
+
+\begin{lstlisting}[language=Python]
+p.add_condition('unstimulated', {'ligand': 0})
+p.add_condition('stimulated', {'ligand': 10})
+p.add_measurements('stimulated', 'pERK', times, values,
+                   preequilibration='unstimulated')
+\end{lstlisting}
+
+The model is brought to its steady state with the values of \code{'unstimulated'}, and the simulation of
+\code{'stimulated'} starts from that state. States that \code{'stimulated'} itself sets keep the values it sets.
+The steady state is searched from the model's initial state at every evaluation, so the result never depends on
+earlier evaluations. It is found by the engine's steady-state solver, as \code{steadyState()}
+(chapter~\ref{ch:simulation}); where it finds none, the evaluation fails with ``no steady state in
+pre-equilibration for condition \ldots'', and the optimizers treat that point as rejected.
+
+A measurement at time \code{inf} is taken at the steady state reached from the last finite measurement time. Both
+work with conservation laws: a conserved total keeps the value it has where the steady-state search starts, so
+the steady state depends on the initial state as it should, and the gradient accounts for it. A steady-state
+measurement needs a model whose rates do not depend on time.
+
+\subsection{Priors}
+\label{sec:priors}
+
+A prior says what is known about a parameter before the data: a literature value with its uncertainty, or a
+plausible range. It is given with the parameter:
+
+\begin{lstlisting}[language=Python]
+# k1 is about 0.5, give or take 0.1 (normal on the linear value, whatever the search scale)
+p.add_parameter('k1', lower=1e-3, upper=1e3, nominal=1, prior=('normal', 0.5, 0.1))
+# ln k2 is normal with mean 0 and standard deviation 1
+p.add_parameter('k2', lower=1e-3, upper=1e3, nominal=1, prior=('logNormal', 0, 1))
+\end{lstlisting}
+
+The prior's negative log density is added to the objective, which becomes the negative log posterior (up to a
+constant): parameter values the prior finds unlikely cost more. The types are PEtab's:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Type & Distribution and its two parameters \\
+\midrule
+\code{'normal'} & normal on the parameter's linear value: mean, standard deviation \\
+\code{'laplace'} & Laplace on the linear value: location, scale \\
+\code{'uniform'} & uniform on the linear value: lower, upper \\
+\code{'logNormal'} & normal on the natural log of the value: mean, standard deviation (of the log) \\
+\code{'logLaplace'} & Laplace on the natural log of the value: location, scale \\
+\code{'parameterScaleNormal'} & normal on the value on the parameter's scale (\code{log10} of it for a log10
+  parameter): mean, standard deviation \\
+\code{'parameterScaleLaplace'} & Laplace on the value on the parameter's scale: location, scale \\
+\code{'parameterScaleUniform'} & uniform on the value on the parameter's scale: lower, upper \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Only estimated parameters have priors: a prior given to a parameter with \code{estimate=False} is ignored. A
+prior with a standard deviation or scale of zero or less, a uniform prior whose lower end is not below its upper
+end, or an unknown type is refused with an error.
+
+\paragraph{Which optimizer.} Normal priors are added as extra residuals, $(v - \text{mean})/\text{sd}$, where $v$
+is the linear value for \code{'normal'} and the value on the parameter's scale for \code{'parameterScaleNormal'}.
+So a least-squares problem with normal or uniform priors stays a least-squares problem, fitted by trust-region
+least squares, and its Fisher intervals include what the priors say. Laplace and log priors make the problem one
+for L-BFGS-B.
+
+\paragraph{Keep the bounds inside the prior.} Outside its support a prior's density is zero, and the objective
+cannot be evaluated there: it fails with ``parameter 'k1' is outside the support of its prior'', and the
+optimizers treat the point as rejected. This happens with a uniform prior narrower than the bounds, and with
+\code{'logNormal'} or \code{'logLaplace'} when the range includes zero or negative values. A uniform prior that
+covers the bounds adds only a constant to the objective and does not change the fit; one narrower than the bounds
+does the same as setting the bounds to its range, which is simpler.
+
+\paragraph{What the intervals then mean.} With priors the objective is the negative log posterior, and profiles
+and the bootstrap use it whole. Profile intervals then combine the data with the priors, so a parameter with a
+tight prior looks identifiable even when the data say nothing about it. To see what the data alone determine,
+profile the problem without the priors as well. The bootstrap fits every replicate with the priors in place, so
+each replicate's estimate is drawn towards the prior too; parametric replicates resample the data, not the
+priors.
+
+\paragraph{The objective value.} \code{objective} and \code{best\_value} include the priors.
+\code{p.objective\_parts(theta)} splits the objective into the negative log-likelihood of the data and the
+priors' part; the first is what compares with a likelihood computed without priors, such as the reference
+values published with the PEtab Benchmark Collection. A fit's \code{log\_likelihood} and information criteria
+(section~\ref{sec:aic}) leave the priors out.
+
+\paragraph{The short form.} \code{fit\_model} takes priors too, as a dictionary:
+\code{priors=\{'k1': ('normal', 0.5, 0.1)\}} (section~\ref{sec:shortpriors}).
+
+\subsection{PEtab problems}
+
+PEtab is a standard file format for fitting problems (\url{https://petab.readthedocs.io}). A PEtab version 1
+problem is read from its YAML file:
+
+\begin{lstlisting}[language=Python]
+p = fit.Problem.from_petab('problem.yaml')
+\end{lstlisting}
+
+Supported: the parameter, condition, observable and measurement tables; parameter scales and observable
+transformations; normal and Laplace noise; observable and noise parameter placeholders
+(\code{observableParameters}, \code{noiseParameters}); pre-equilibration; steady-state measurements; condition
+values for parameters, initial values and compartment sizes; priors (\code{objectivePriorType},
+\code{objectivePriorParameters}, section~\ref{sec:priors}). The initialization priors
+(\code{initializationPriorType}), which some tools use to draw starting points, are not read: starting points
+come from the bounds (section~\ref{sec:optimizers}).
+
+Not supported yet: PEtab version 2, more than one file per table, and models with events, delays or
+algebraic rules. Estimated parameters need both bounds. What is not supported is refused with an error naming
+the table, row and column, never silently ignored.
+
+\section{The objective and its gradient}
+
+The objective is the negative log-likelihood of the data, as in PEtab, including its constant terms. For a
+measurement $m$ with simulated observable $y$, transformation $h$ and standard deviation $\sigma$, normal noise
+contributes
+\[
+  \tfrac12 \log\left(2\pi\sigma^2\right) + \tfrac12\left(\frac{h(y) - h(m)}{\sigma}\right)^2
+\]
+and Laplace noise $\log(2\sigma) + |h(y) - h(m)|/\sigma$. Priors add their negative log densities
+(section~\ref{sec:priors}). When the noise is normal and depends on no estimated parameter and no state, and the
+priors are normal or uniform, the problem is a least-squares problem (\code{p.least\_squares}), and the residuals
+$(h(y)-h(m))/\sigma$, followed by one per normal prior, and their Jacobian are available too.
+
+Gradients are exact: the sensitivities of the model to every estimated parameter are integrated with the model,
+sharing its steps, rather than approximated by finite differences. They include the effect of parameters on
+initial values (through initial assignments), on steady states, and on switches in time: in a rate law such as
+\code{piecewise(k1, time < tsw, k2)} with \code{tsw} estimated, the sensitivities jump at the switch as they
+should.
+
+On the problem built above:
+
+\begin{lstlisting}[language=Python]
+theta = p.nominal                  # parameters on their scales: log10 here, chosen for the 1e-3 to 1e3 range
+p.objective(theta)
+p.objective_parts(theta)           # (likelihood part, prior part); they add up to the objective
+f, g = p.gradient(theta)           # objective and its gradient
+res = p.residuals(theta)           # least-squares problems only
+res, J = p.residual_jacobian(theta)
+p.simulate(theta)                  # the simulated observable of every measurement
+p.to_linear(theta)                 # {'k1': ..., 'k2': ...} on the linear scale
+\end{lstlisting}
+
+The integrator tolerances of every simulation are \code{p.rtol} and \code{p.atol} (default $10^{-8}$ and
+$10^{-12}$).
+
+\section{Optimizers}
+\label{sec:optimizers}
+
+\code{p.fit()} minimizes the objective within the bounds. It has two ways to search: many local fits from
+spread-out starting points (multistart, the default), or a global search of the whole box whose best points are
+then refined by local fits. Both need finite bounds for every estimated parameter.
+
+\subsection{Multistart}
+
+\code{n\_starts} starting points (default 10) are spread over the box of the bounds by a Latin hypercube sample,
+and a local optimizer runs from each, in parallel. The local optimizer is chosen automatically:
+
+\begin{itemize}
+  \item trust-region reflective least squares for least-squares problems, using the residuals and their exact
+        Jacobian;
+  \item L-BFGS-B for other problems, using the objective and its exact gradient.
+\end{itemize}
+
+Here on the problem of the first fit in section~\ref{sec:timecourse}:
+
+\begin{lstlisting}[language=Python]
+p = result.problem                 # from fit.fit_model(model, data, ['k1', 'k2'])
+r = p.fit(n_starts=20)
+print(r)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.FitResult: best objective 10.72194413, 18 of 20 starts within 1e-3 of it, 20 converged>
+  k1 = 0.47004484
+  k2 = 0.18585473
+  AIC 25.4439, AICc 27.1582, BIC 26.0491 (2 parameters, 10 data points)
+\end{lstlisting}
+
+The AIC here counts 2 parameters, against 3 in the short form's printout: \code{result.problem} holds the
+measurement error the short form estimated, as a fixed value (section~\ref{sec:aic}).
+
+The first line says how many starts ended within $10^{-3}$ of the best objective (an absolute difference in
+the objective) and how many converged. When most starts reach the same best value, it is very likely the global
+optimum, although agreement is evidence, not proof. When only one or two starts reach it, the search was barely
+enough: run more starts or a global search.
+
+\subsection{A global search, then local refinement}
+
+With \code{global\_method}, a population-based method first searches the whole box using the objective only.
+Its \code{n\_starts} best distinct points (at least 0.1\% of a parameter's range apart) are then refined by the
+local optimizer:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+\code{global\_method} & Method \\
+\midrule
+\code{'pso'} & particle swarm optimization, SPSO-2011 (Clerc 2011; Zambrano-Bigiarini, Clerc and Rojas 2013):
+  40 particles, adaptive random topology \\
+\code{'de'} & differential evolution, DE/rand/1/bin (Storn and Price 1997): $F = 0.5$, $CR = 0.9$, population
+  10 per parameter between 20 and 200 \\
+\code{'shade'} & SHADE (Tanabe and Fukunaga 2013), differential evolution that adapts its own $F$ and $CR$:
+  population 100 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{lstlisting}[language=Python]
+r = p.fit(global_method='de', n_starts=3)          # refine the 3 best points found
+r = p.fit(global_method='pso', max_evals=20000)    # a larger search budget
+r = p.fit(global_method='shade', polish=False)     # the search's points, unrefined
+r.global_stage    # method, best, nfev, generations, message of the search
+\end{lstlisting}
+
+The search stops at the first of:
+
+\begin{itemize}
+  \item \code{max\_evals} objective evaluations (default 1000 per parameter, at least 10\,000; the generation
+        that reaches the budget is completed);
+  \item the members agree: the standard deviation of their objective values falls below $10^{-3}$ of their
+        size;
+  \item 200 generations in a row without improvement of the best value.
+\end{itemize}
+
+\code{r.global\_stage['message']} says which. \code{population} changes the number of members. With
+\code{polish=False}, or when the search is cancelled, its points are returned unrefined, with \code{nfev},
+\code{njev} and \code{nit} 0.
+
+\subsection{Choosing a method}
+
+Start with multistart. Every method was run twice on each of 24 problems from the PEtab Benchmark Collection
+(\code{benchmarks/results/2026-11-28\_petab\_gate\_stage2\_optimizers.txt}). Multistart reached the best known
+objective in 23 of the 48 runs, the global methods in 14 (PSO and DE) and 18 (SHADE), though the global methods
+took less than two thirds of multistart's total time. No method was best everywhere: on seven problems only one of
+the global methods found the best value and multistart did not (SHADE on three, DE and PSO on two each). So when the starts of a
+multistart fit do not agree, try a global method, and on a hard problem try more than one.
+
+\subsection{Options}
+
+\begin{itemize}
+  \item \code{seed} chooses every random number: the same seed gives the same result, to the last bit, whatever
+        the number of threads.
+  \item \code{threads} limits the cores used (default 0: all).
+  \item \code{x0}, a starting point of your own on the parameters' scales. In a multistart fit it replaces the
+        first point of the sample, so the number of starts stays \code{n\_starts}; in a global search it is
+        one of the first members.
+  \item \code{callback(finished, total, best)} is called after each start, and during a global search after
+        each generation with the evaluations used and the budget. Returning \code{True} cancels the fit; starts
+        already running stop after their current iteration and keep their best point so far.
+  \item \code{ftol}, \code{xtol} and \code{gtol} (default $10^{-8}$) and \code{max\_nfev} (evaluations per
+        start; default 100 per parameter) set the local optimizer's stopping rules.
+\end{itemize}
+
+\subsection{Results}
+
+\code{fit} returns a \code{FitResult} with every start, best first:
+
+\begin{itemize}
+  \item \code{best} (the best parameters on their scales), \code{best\_value} (its objective) and
+        \code{best\_linear} (a dictionary of linear values).
+  \item For every start: its starting point \code{x0}, end point \code{x} (both on the parameters' scales) and
+        objective \code{value}, which is \code{inf} for a start that failed; \code{start}, its index in the
+        original sample of starting points.
+  \item \code{converged}, true when the local optimizer stopped on one of its tolerances rather than on its
+        evaluation limit or a failure; \code{status} and \code{message} give the reason; \code{nfev},
+        \code{njev} and \code{nit} count evaluations of the residuals or objective, of the Jacobian or
+        gradient, and iterations.
+  \item \code{n\_at\_best(tol=1e-3)}, the number of starts that ended within \code{tol} of the best value.
+  \item \code{log\_likelihood}, the log-likelihood of the data at the best start (the objective without the
+        priors, with its sign changed); \code{aic}, \code{aicc} and \code{bic}; and the counts they use,
+        \code{k} estimated parameters and \code{n\_data} measurements (section~\ref{sec:aic}).
+  \item \code{global\_stage}, with a global method: the method, its best value, evaluations, generations and
+        why it stopped.
+  \item \code{to\_dataframe()}, one row per start, and \code{waterfall()}, the values in order, for a
+        waterfall plot: a flat step at the start of the plot means many starts found the same best value.
+\end{itemize}
+
+\section{Confidence intervals}
+\label{sec:intervals}
+
+There are three kinds of interval. Profile likelihood is the most reliable of the three for nonlinear models, and
+shows which parameters the data determine. The bootstrap gives the distribution of the estimates over replicate data
+sets. Fisher intervals are an instant approximation.
+
+\subsection{Profile likelihood}
+
+The profile of a parameter is the best objective reachable with that parameter held fixed. \code{p.profile(theta)}
+steps each parameter away from the optimum \code{theta} in both directions, re-fitting all the others at each
+step, until the objective has risen by a threshold. The interval is where the profile crosses the threshold. The
+threshold comes from the likelihood-ratio test: the objective is a negative log-likelihood, so the threshold is
+half the chi-square quantile with one degree of freedom, $3.84/2 = 1.92$ for 95\% intervals.
+
+The example is the Boehm et al.\ (2014) problem, a model of STAT5 dimerization with 9 estimated parameters,
+from the PEtab Benchmark Collection
+(\url{https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab}):
+
+\begin{lstlisting}[language=Python]
+p = fit.Problem.from_petab('Boehm_JProteomeRes2014/problem.yaml')
+r = p.fit(n_starts=20)
+print(p.profile(r.best))            # all 9 parameters: 2.4 s on 10 cores
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.ProfileResult: 95% profile intervals>
+  Epo_degradation_BaF3: [0.0187406, 0.0395506]
+  k_exp_hetero: [open (bound reached below the threshold), 0.000902342]
+  k_exp_homo: [0.00295789, 0.0119428]
+  k_imp_hetero: [0.0125083, 0.0215365]
+  k_imp_homo: [1.45135, open (bound reached below the threshold)]
+  k_phos: [12954.9, 19473.2]
+  sd_pSTAT5A_rel: [2.63893, 6.01253]
+  sd_pSTAT5B_rel: [4.72761, 9.95475]
+  sd_rSTAT5A_rel: [2.2794, 4.74902]
+\end{lstlisting}
+
+\paragraph{Reading the output.} Seven parameters have closed intervals: the data determine them. The data bound
+\code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. On the open side the profile stays
+below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
+well: the parameter is not identifiable on that side, and an interval there would be misleading.
+
+\paragraph{Why a side stops.} Each side of a profile ends for one of five reasons, shown in the output for an
+open side:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{L{0.36\textwidth}Y}
+\toprule
+Reason & Meaning \\
+\midrule
+threshold crossed & the interval is closed on this side (the normal case) \\
+bound reached below the threshold & open: the data do not determine the parameter on this side \\
+point budget used up below the threshold & open only because the profile stopped after \code{max\_points}
+  steps; profile again with a larger \code{max\_points} before drawing conclusions \\
+re-fit failed & the other parameters could not be re-fitted at the next step, even with the smallest step \\
+cancelled & the callback cancelled the profile \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A parameter is reported as identifiable only when both sides crossed the threshold, so for a parameter reported
+as not identifiable, check the reason before concluding that the data do not determine it.
+
+\paragraph{When the fit was not the optimum.} \code{theta} must be the optimum, normally \code{r.best}. If a
+profile meets a point with a lower objective than \code{theta}, the fit had not found the optimum: the printed
+result ends with a note saying so, and \code{better} holds that point as a pair (objective, parameters).
+Re-fit from it and profile again:
+
+\begin{lstlisting}[language=Python]
+pr = p.profile(r.best)
+if pr.better is not None:
+    r = p.fit(x0=pr.better[1])
+    pr = p.profile(r.best)
+\end{lstlisting}
+
+\paragraph{Bounds.} Profiles need finite bounds for every estimated parameter. PEtab problems always have them;
+in a problem you build, give \code{lower} and \code{upper} in every \code{add\_parameter}, or \code{profile}
+refuses the problem.
+
+\paragraph{The result} holds:
+
+\begin{itemize}
+  \item \code{intervals}: a dictionary of (lower, upper) by id on each parameter's scale (log10 for most rate
+        constants), and \code{intervals\_linear} on the linear scale, as printed. An open side is \code{None}.
+  \item \code{identifiable}: true for a parameter whose interval is closed on both sides.
+  \item \code{profiles[id]}: the points of one profile, a dictionary with \code{value} (the parameter on its
+        scale), \code{nllh} (the objective at each point), \code{x} (every parameter at each point, which shows
+        which parameters compensate for this one), \code{lower}, \code{upper}, \code{end\_lower},
+        \code{end\_upper} (why each side stopped) and \code{identifiable}.
+  \item \code{better}, as above, and \code{threshold}, the rise of the objective that ends an interval.
+  \item \code{to\_dataframe()}: one row per parameter, with the estimate, the interval on both scales, and the
+        columns \code{lower\_end} and \code{upper\_end} giving why each side stopped.
+  \item \code{plot()}: each profile, the objective minus its optimum against the parameter on its scale, with
+        the threshold as a dashed line (needs matplotlib).
+\end{itemize}
+
+\paragraph{Options.} \code{params} limits the profiles to a list of parameter ids, \code{level} (default 0.95)
+sets the confidence level, \code{max\_points} (default 100) is the most steps in each direction, \code{threads}
+the cores used (default 0: all), and \code{callback(finished, total, best)} is called as for \code{p.fit}.
+Parameters and directions run in parallel, and the result does not depend on the number of threads.
+
+\subsection{Bootstrap}
+
+\code{p.bootstrap(theta)} makes replicate data sets, fits each one again starting from \code{theta}, and gives
+percentile intervals from the spread of the estimates. \code{theta} must be the optimum, normally \code{r.best}
+from \code{p.fit}: the replicates are made from it and started at it, so any other point gives wrong intervals.
+On the Boehm problem of the previous section:
+
+\begin{lstlisting}[language=Python]
+b = p.bootstrap(r.best)             # 1000 parametric replicates: 23 s on 10 cores
+print(b)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.BootstrapResult: parametric, 1000 replicates (0 failed), 95% percentile intervals>
+  Epo_degradation_BaF3: [0.0164164, 0.045856]
+  k_exp_hetero: [1e-05, 0.00252236]  (the fit is at a bound: see the profile)
+  k_exp_homo: [0.00253176, 0.0161509]
+  k_imp_hetero: [0.0124438, 0.0240804]
+  k_imp_homo: [99142.4, 100000]  (the fit is at a bound: see the profile)
+  k_phos: [13456.2, 20361.6]
+  sd_pSTAT5A_rel: [2.22313, 5.13928]
+  sd_pSTAT5B_rel: [3.89267, 8.8142]
+  sd_rSTAT5A_rel: [1.92389, 4.16275]
+\end{lstlisting}
+
+\paragraph{Two kinds of replicate.} \code{kind} chooses how the replicate data sets are made:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+\code{kind} & Each replicate data set \\
+\midrule
+\code{'parametric'} (default) & is simulated from the fit, with noise drawn from the problem's noise model \\
+\code{'nonparametric'} & is drawn from the measurements themselves, with replacement: each measurement may appear
+  several times or not at all \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The nonparametric bootstrap needs no noise model, but it treats every measurement as independent of the others
+and ignores the structure of a time course, and it does poorly on small data sets. In a test with a
+two-parameter model, 1000 synthetic data sets of 20 measurements each and 1000 replicates per data set, 95\%
+parametric intervals contained the true values 93.8\% of the time for both parameters, about as often as Fisher
+intervals (94.1\% and 94.2\%). Nonparametric intervals did so 91.7\% and 94.8\% of the time. Prefer the
+parametric bootstrap when there are few measurements.
+
+\paragraph{How many replicates.} Use at least 1000, the default (\code{n}). A 95\% percentile interval is set by
+the most extreme 2.5\% of the estimates at each end, so with fewer replicates its ends are noisy and it is too
+short on average: with 200 replicates, the parametric intervals of the test above contained the true values
+only 92.6\% and 93.3\% of the time.
+
+\paragraph{Parameters at a bound.} The output shows why the profile comes first. The fit sits at a bound for two
+parameters, and the result flags both (\code{at\_bound}). For \code{k\_imp\_homo} the fit is at the upper bound,
+$10^5$. The replicates, started there, stay near it, so its bootstrap interval, 99\,142 to 100\,000, looks
+narrow, while its profile shows that the data do not bound it from above at all. \code{k\_exp\_hetero} is the
+same at the lower bound: the bootstrap interval starts at the bound, $10^{-5}$, and the profile is open below.
+For a flagged parameter, use the profile.
+
+\paragraph{Failed replicates.} A replicate whose fit fails, or does not end at a minimum, is left out of the
+intervals and medians. The first line of the output gives the number left out (\code{n\_failed}). If it is more
+than a small fraction of the replicates, the intervals rest on the replicates that happened to fit and should
+not be trusted; \code{converged} and \code{message} say which replicates were left out and why.
+
+\paragraph{The result} holds:
+
+\begin{itemize}
+  \item \code{lower}, \code{upper} and \code{median} on each parameter's scale (log10 for most rate
+        constants), and \code{lower\_linear} and \code{upper\_linear} on the linear scale, as printed.
+  \item \code{x}, every replicate's estimates on the parameters' scales, and \code{x\_linear} on the linear
+        scale; \code{value}, each replicate's objective on its own data.
+  \item \code{at\_bound}, \code{n\_failed}, \code{converged} and \code{message}, as above.
+  \item \code{to\_dataframe()}, one row per parameter, and \code{plot()}, a histogram of each parameter's
+        estimates with the fit and the interval marked (needs matplotlib).
+\end{itemize}
+
+\paragraph{Options.} \code{n} (default 1000) is the number of replicates, \code{level} (default 0.95) the
+confidence level, \code{seed} the random seed, \code{threads} the cores used (default 0: all), and
+\code{callback(finished, total, best)} is called as for \code{p.fit}. Replicates run in parallel, and the same
+\code{seed} gives the same replicates whatever the number of threads.
+
+\subsection{Fisher intervals}
+
+\code{p.fisher(theta, level=0.95)} gives Wald intervals from the Fisher information at \code{theta}. The
+curvature of the objective at the optimum says how sharply the fit gets worse as the parameters move, and so how
+far they can move: the covariance of the estimates is the inverse of the Hessian of the objective. The Hessian is
+approximated by $J^\mathsf{T} J$ (the Gauss-Newton approximation), where $J$ is the Jacobian of the residuals,
+(data $-$ model)$/\sigma$, with respect to the parameters; it is exact for a model linear in its parameters and
+good near an optimum that fits the data well. The interval of each parameter is its estimate plus or minus 1.96
+standard deviations (for 95\%).
+
+The intervals come at no extra cost, from one evaluation of the residuals and their Jacobian, so
+\code{fit\_model} reports them with every fit. Its \code{fisher} attribute is the Fisher result:
+
+\begin{lstlisting}[language=Python]
+result = fit.fit_model(model, data, ['k1', 'k2'])   # the first fit of section 4.1
+print(result.fisher)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<fit.FisherResult: 95% intervals>
+  k1: [0.427513, 0.516807]
+  k2: [0.16518, 0.209117]
+\end{lstlisting}
+
+These are the intervals printed in section~\ref{sec:timecourse}.
+
+\paragraph{Least-squares problems only.} Fisher intervals need a least-squares problem: normal noise whose
+standard deviation depends on no estimated parameter and no state (\code{p.least\_squares} is true). Other
+problems are refused with an error. The Boehm problem of the previous sections estimates its noise
+(\code{sd\_pSTAT5A\_rel} and the others), so it has no Fisher intervals: use the profile.
+
+\paragraph{\code{theta} and the measurement error.} \code{theta} should be the optimum, normally \code{r.best}; at
+any other point the intervals mean nothing. The intervals scale with the measurement error in the problem's
+noise formulas. For a problem from \code{fit\_model} without priors, those hold the error it estimated, so
+\code{result.problem.fisher(result.result.best)} gives the same intervals as \code{result.fisher}.
+
+\paragraph{When they mislead.} Wald intervals assume the model is close to linear in its parameters over the
+interval. For a nonlinear model they can be too narrow or too wide, and are symmetric on the parameter's scale
+whatever the true shape. On a log scale they are at least asymmetric on the linear scale and stay positive, as
+they should for rate constants; on a linear scale (\code{'lin'}) an interval can run below zero for a parameter
+that must be positive. Use them for a quick look, and confirm with the profile.
+
+\paragraph{Not identifiable.} A parameter involved in a direction along which the objective has essentially no
+curvature (an eigenvalue of $J^\mathsf{T} J$ below $10^{-10}$ of the largest) is reported as not identifiable:
+its standard deviation and interval are infinite and the printout says ``(not identifiable)''. A parameter the
+data determine only weakly is not flagged: it gets a finite but very wide interval, which may be far from the
+truth. The profile shows such parameters reliably.
+
+\paragraph{The result} holds:
+
+\begin{itemize}
+  \item \code{x}, \code{sd}, \code{lower} and \code{upper} on each parameter's scale, and
+        \code{lower\_linear} and \code{upper\_linear} on the linear scale, as printed.
+  \item \code{identifiable}, per parameter.
+  \item \code{cov} and \code{corr}, the covariance and correlation matrices on the parameters' scales. A
+        correlation near $+1$ or $-1$ shows two parameters the data cannot separate: they can move together
+        with little change in the fit.
+  \item \code{level}, and \code{to\_dataframe()}, one row per parameter with the columns on both scales.
+\end{itemize}
+
+\subsection{Which interval to use}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL{0.18\textwidth}Y}
+\toprule
+Interval & Cost & Use \\
+\midrule
+Fisher & instant & a first look, least-squares problems only; misleading for strongly nonlinear models and
+  weakly determined parameters \\
+Profile likelihood & seconds to minutes & the intervals to report; shows which parameters the data determine and
+  on which side \\
+Bootstrap & minutes & the distribution of the estimates; check a parameter at a bound with its profile \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Comparing models}
+\label{sec:aic}
+
+When several models could explain the same data, information criteria weigh how well each fits against how many
+parameters it needs. Every fit reports three:
+\[
+  \mathrm{AIC} = 2k - 2\ln L, \qquad
+  \mathrm{AICc} = \mathrm{AIC} + \frac{2k(k+1)}{n-k-1}, \qquad
+  \mathrm{BIC} = k \ln n - 2\ln L,
+\]
+where $L$ is the likelihood of the data at the best fit, $k$ the number of estimated parameters and $n$ the
+number of measurements. Lower is better. AICc corrects AIC for small data sets and is the one to use when $n$ is
+less than about 40 times $k$; BIC penalizes parameters more heavily as $n$ grows.
+
+Here the data of the first fit (section~\ref{sec:timecourse}) are fitted again with \code{S1} removed by a
+saturating Michaelis--Menten rate law instead of a first-order one:
+
+\begin{lstlisting}[language=Python]
+mm = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> ;    Vm*S1/(Km + S1)
+    X0 = 10; S1 = 0; k1 = 1; Vm = 5; Km = 10
+"""
+result_mm = fit.fit_model(mm, data, ['k1', 'Vm', 'Km'])
+print(result_mm)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Fit of 3 parameters to 10 data points (10 of 10 starts reached the best fit)
+  k1 = 0.49023    +0.18/-0.13      (95% interval 0.3579 to 0.6716)
+  Vm = 42.872     +1.5e+04/-43     (95% interval 0.1225 to 1.5e+04)
+  Km = 196.96     +2e+05/-2e+02    (95% interval 0.1954 to 1.985e+05)
+  measurement error estimated from the scatter of the data: 0.83
+  AIC 29.0846, AICc 37.0846, BIC 30.2949
+\end{lstlisting}
+
+The first-order model scored AIC 27.2 and AICc 31.2; the Michaelis--Menten model scores 29.1 and 37.1. The
+extra parameter does not pay for itself, and the intervals show why: with $K_m$ far above the concentrations of
+\code{S1}, the rate law is first order, $V_m S_1 / K_m$, and the data cannot separate $V_m$ from $K_m$. As a
+rough guide, a difference in AIC of less than 2 means little; more than 10 is strong support for the model with
+the lower value.
+
+\paragraph{Compare like with like.} Differences in AIC or BIC mean something only between models fitted to the
+same data, with the same observables, transformations and noise model. A fit with a \code{'log'}
+transformation has its likelihood on the log scale and cannot be compared with a fit on the linear scale.
+
+\paragraph{What is counted.} $k$ counts every estimated parameter, estimated noise parameters included, and
+$n$ the measurements that enter the objective (NaN values skipped). Priors are left out: $L$ is the likelihood
+of the data alone (\code{log\_likelihood}). When \code{fit\_model} estimates the measurement error, it counts
+the error as one more parameter, at its maximum-likelihood value; so the first fit's printout counts $k = 3$,
+while a fit of \code{result.problem}, which holds the estimate as a fixed value, counts 2
+(section~\ref{sec:optimizers}). Compare short-form fits with short-form fits.
+
+\paragraph{lmfit.} lmfit reports AIC as $n \ln(\mathrm{SSR}/n) + 2k$, which leaves out a constant and does not
+count the estimated error. The differences between models are the same as here, so the two lead to the same
+choice; only the values differ. The values here include every constant, so they are comparable with those of
+\code{Problem.fit} on problems where the error is fixed or estimated as a noise parameter.
+
+In C, \code{fitGetInformationCriteria} returns the three values of a fit (chapter~\ref{ch:capi}).
+
+\section{Performance}
+
+Every part of a fit runs inside the compiled engine: simulations, sensitivities, the objective and the
+optimizers. Conditions, starts, profile directions, bootstrap replicates and population members are spread over
+all cores by one work-stealing thread pool. On the Boehm problem (9 parameters), for example, the profiles of all
+parameters take 2.4~s and 1000 bootstrap replicates 23~s, on 10 cores.
+
+\paragraph{Limiting the cores.} Every method that runs in parallel takes \code{threads} (default 0: all cores).
+To limit every parallel run in a program at once, set the environment variable \code{RAYON\_NUM\_THREADS}
+before starting Python, e.g.\ \code{RAYON\_NUM\_THREADS=8}.
+
+\paragraph{Memory.} Exact gradients integrate the sensitivities of every state to every estimated parameter,
+in every condition, so the working memory grows with the number of conditions, the number of states squared,
+and the number of states times the number of estimated parameters. A problem that would need more than 8~GiB is
+refused when it is built, with the size it would need. Such problems need adjoint sensitivities, which are not
+supported yet.

@@ -1,0 +1,216 @@
+\chapter{Simulation from Python}
+\label{ch:simulation}
+
+This chapter uses a small linear pathway throughout: a species \code{S1} made from a fixed source \code{X0},
+converted to \code{S2}, and \code{S2} removed.
+
+\section{Loading a model}
+
+A model is SBML text or an SBML file. Antimony, a short human-readable format, is converted to SBML by
+\code{antimony\_to\_sbml}:
+
+\begin{lstlisting}[language=Python]
+import roadrunner_nitro as rn
+
+sbml = rn.antimony_to_sbml('''
+    J1: $X0 -> S1; k1*X0     # S1 made from X0 ($: X0 is held fixed)
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; k1 = 0.5; k2 = 0.2; k3 = 0.4
+''')
+r = rn.RoadRunner(sbml)            # or rn.RoadRunner('model.xml')
+\end{lstlisting}
+
+Loading compiles the model to native code: a few milliseconds for typical models, and under half a second for a
+model of 1000 reactions. libroadrunner compiles with LLVM, which takes far longer as models grow. Measured on one
+Windows computer, each load timed with no other copy of the model loaded:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{Yrr}
+\toprule
+Models & roadrunner\_nitro & libroadrunner \\
+\midrule
+1075 curated BioModels (median) & 2.5 ms & 90 ms \\
+Michaelis-Menten chain, 10 reactions & 1.2 ms & 97 ms \\
+Michaelis-Menten chain, 100 reactions & 12 ms & 7.5 s \\
+Michaelis-Menten chain, 500 reactions & 92 ms & 258 s \\
+Michaelis-Menten chain, 1000 reactions & 413 ms & (not run) \\
+Mass-action network, 400 species, 1200 reactions & 188 ms & 8.0 s \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent The benchmarks, the libroadrunner versions (2.9.1 and 2.11.0) and the scripts that reproduce them are
+in \code{docs/paper-notes.md} and \code{benchmarks/} in the repository.
+
+The lists of the model's elements are on \code{r.model}:
+
+\begin{lstlisting}[language=Python]
+r.model.getFloatingSpeciesIds()    # ['S1', 'S2']
+r.model.getReactionIds()           # ['J1', 'J2', 'J3']
+r.model.getGlobalParameterIds()    # ['k1', 'k2', 'k3']
+\end{lstlisting}
+
+\section{Time courses}
+
+\code{simulate(start, end, points)} integrates the model and returns a named array, one row per time point. The
+columns are the \emph{time-course selections}: by default time and the concentrations of the floating species.
+Any species, parameter, reaction rate or rule variable can be selected, either by setting
+\code{timeCourseSelections} or as the fourth argument of \code{simulate}, which also sets them:
+
+\begin{lstlisting}[language=Python]
+r.timeCourseSelections = ['time', 'S1', 'S2', 'J2']
+result = r.simulate(0, 20, 5)      # or r.simulate(0, 20, 5, ['time', 'S1', 'S2', 'J2'])
+print(result)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+    time,      S1,      S2,      J2
+ [[    0,       0,       0,       0],
+  [    5,  15.803, 4.99471,  3.1606],
+  [   10, 21.6166, 9.34557, 4.32332],
+  [   15, 23.7553, 11.2863, 4.75106],
+  [   20, 24.5421, 12.0463, 4.90842]]
+\end{lstlisting}
+
+\paragraph{Amounts and concentrations.} As in libroadrunner, a species id on its own, \code{'S1'}, is the
+species' \emph{amount}, and \code{'[S1]'} its \emph{concentration}, the amount divided by the size of its
+compartment. Here the compartment has size 1, so the two are the same; in a compartment of size 2, \code{'S1'}
+is twice \code{'[S1]'}. The default selections are concentrations.
+
+\paragraph{Using the result.} A column is read by its name, \code{result['S1']}, and \code{result.colnames} lists
+the names. \code{r.plot()} plots the last time course with matplotlib, one line per column against the first,
+and \code{r.getSimulationData()} returns it again.
+
+\paragraph{Where a simulation starts.} The model is left at the end time: a second \code{simulate} continues from
+the state the first one ended in, unless you reset the model (below). This holds for
+\code{simulate(times=[...])} too, which reports exactly the times listed.
+
+\paragraph{Other arguments.} \code{steps} can be given instead of \code{points} (\code{steps} + 1 points), and
+\code{output\_file='out.csv'} also writes the result to a CSV file. Left out, the start, end and points are 0, 5
+and 51, as in libroadrunner.
+
+\paragraph{Events.} Events are applied at the exact time their trigger becomes true. A trigger that tests
+equality, such as \code{time == 20}, is true only at a single instant, so the event would fire only if an output
+time landed exactly on it; loading such a model gives a warning. Write \code{time >= 20} instead.
+
+\subsection{Reading and changing values}
+
+Values are read and set by id, as with a dictionary:
+
+\begin{lstlisting}[language=Python]
+r['S1']             # 24.542..., the current amount
+r['[S1]']           # the current concentration (the same here)
+r['k2'] = 0.3       # change a parameter
+r.reset()           # back to the initial state; parameter changes are kept
+r.resetAll()        # initial state and the model's own parameter values
+\end{lstlisting}
+
+\code{getValue(id)} and \code{setValue(id, value)} do the same.
+
+\subsection{Many time courses at once}
+
+\code{simulateBatch} runs one time course per parameter set, in parallel on every core, and leaves the model
+unchanged. Every run starts from the model's current state, so reset it first if it has been simulated. The
+values are given as equal-length lists, one per id, and taken together, not as a grid; the ids can be
+parameters, compartments or species, as in \code{r[id] = value}, and a pandas table works too. It returns an
+array of shape (sets, points, selections):
+
+\begin{lstlisting}[language=Python]
+out = r.simulateBatch({'k1': [0.25, 0.5, 1.0]}, 0, 20, 5, selections=['time', 'S2'])
+out.shape            # (3, 5, 2)
+out[:, -1, 1]        # S2 at time 20 for each k1: [ 6.02, 12.05, 24.09]
+\end{lstlisting}
+
+\code{threads} limits the cores used.
+
+\subsection{Integrators}
+
+The default integrator is called \code{'cvode'}, as in libroadrunner, but it is not SUNDIALS CVODE: it is the
+engine's own, a variable-order BDF method for stiff problems together with Rodas4, a Rosenbrock method, switching
+between them as the problem requires, and it locates events and discontinuities exactly.
+\code{r.setIntegrator(name)} selects another: \code{'gillespie'} (stochastic simulation), \code{'rk4'},
+\code{'rk45'} or \code{'euler'}. Settings use libroadrunner's names:
+
+\begin{lstlisting}[language=Python]
+r.integrator.relative_tolerance = 1e-10
+r.integrator.absolute_tolerance = 1e-14
+
+r.setIntegrator('gillespie')       # stochastic runs, reproducible with a seed
+r.setSeed(1)                       # also resets the model
+r.simulate(0, 20, 5)
+\end{lstlisting}
+
+\code{setSeed} resets the model to its initial state, as libroadrunner does, so the stochastic run above starts
+from time 0 rather than from where the last simulation ended. \code{r.setSeed(1, resetModel=False)} keeps the
+current state.
+
+\subsection{Sensitivities along a time course}
+
+\code{timeSeriesSensitivities(start, stop, points, params, species)} integrates the exact derivatives of the
+species with respect to parameters along a time course, rather than approximating them by finite differences:
+
+\begin{lstlisting}[language=Python]
+t, s, pids, sids = r.timeSeriesSensitivities(0, 20, 5, params=['k1', 'k2'])
+s.shape              # (5, 2, 2): time, parameter, species
+\end{lstlisting}
+
+The sensitivities are of amounts. Left out, \code{params} is every global parameter and \code{species} every
+independent floating species. The model is left at \code{stop}.
+
+\section{Steady states}
+
+\code{steadyState()} moves the model to its steady state and returns the size of the rates of change there
+(zero, to rounding, at a steady state). It uses Newton's method on the system reduced by its conservation laws,
+and if Newton's method fails from the current state it integrates towards the steady state and tries again, so
+it finds steady states that Newton's method alone misses.
+
+\begin{lstlisting}[language=Python]
+r.steadyState()                 # 0.0
+r.getSteadyStateValues()        # [25. , 12.5]  (S1, S2)
+r.model.getReactionRates()      # [5., 5., 5.]
+\end{lstlisting}
+
+A model with no steady state, for example one in which a species is only made and never removed, raises a
+\code{ValueError}: ``steady state not found''. The solver and its settings follow libroadrunner's names
+(\code{r.steadyStateSolver}, \code{r.setSteadyStateSolver(name)}).
+
+\section{Jacobians and control analysis}
+
+Matrices come back as named arrays, with \code{rownames} and \code{colnames}:
+
+\begin{lstlisting}[language=Python]
+J = r.getFullJacobian()
+print(J)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+        S1,   S2
+S1 [[ -0.2,    0],
+S2  [  0.2, -0.4]]
+\end{lstlisting}
+
+Control coefficients and elasticities are computed at the steady state, with exact derivatives:
+
+\begin{lstlisting}[language=Python]
+r.getCC('J3', 'k1')     # 1.0: scaled flux control coefficient of k1 on J3
+r.getuCC('S2', 'k2')    # 0.0: S2 = k1 X0 / k3 does not depend on k2
+r.getEE('J2', 'S1')     # 1.0: scaled elasticity of J2 with respect to S1
+r.getScaledFluxControlCoefficientMatrix()
+\end{lstlisting}
+
+Other matrices follow libroadrunner's names, for example:
+
+\begin{lstlisting}[language=Python]
+r.getFullStoichiometryMatrix()
+r.getLinkMatrix()
+r.getReducedJacobian()
+r.getFullEigenValues()
+r.getScaledElasticityMatrix()
+r.getScaledConcentrationControlCoefficientMatrix()
+\end{lstlisting}
+
+As in libroadrunner, \code{getConservationMatrix} raises an error unless conserved moiety analysis is turned on:
+
+\begin{lstlisting}[language=Python]
+r.conservedMoietyAnalysis = True
+r.getConservationMatrix()       # empty here: this pathway has no conserved totals
+\end{lstlisting}

@@ -1,0 +1,91 @@
+\chapter{Installation}
+\label{ch:installation}
+
+\paragraph{Platforms.} roadrunner\_nitro is developed and tested on Windows. It is written to build on macOS and
+Linux as well, and the instructions below cover them, but it has not yet been tested there. Please report any
+problem you meet on those systems.
+
+\section{From PyPI}
+
+The package is not on PyPI yet; the current version is a release candidate, 1.0.0rc2. With the 1.0.0 release,
+the Python package will install ready-built, with no compiler needed:
+
+\begin{lstlisting}[language=bash]
+pip install roadrunner-nitro
+\end{lstlisting}
+
+It is imported as \code{roadrunner\_nitro}. Until that release, build it from source as below. The C library is
+always built from source.
+
+\section{Building from source}
+
+\subsection{Tools}
+
+You need three tools. Open a terminal (macOS: the Terminal app; Windows: PowerShell) and check each:
+
+\begin{enumerate}
+  \item \textbf{git}: \code{git --version}. If it is missing: on macOS run \code{xcode-select --install}; on
+        Windows install it from \url{https://git-scm.com}.
+  \item \textbf{Python 3.10 or newer} (only for the Python package): \code{python3 --version} on macOS and Linux,
+        \code{python --version} on Windows. If it is missing: \url{https://python.org}.
+  \item \textbf{Rust}, which compiles the engine: \code{cargo --version}. If it is missing, install it from
+        \url{https://rustup.rs}. On Windows, accept the offer to install the Visual Studio C++ Build Tools.
+\end{enumerate}
+
+\subsection{Download}
+
+\begin{lstlisting}[language=bash]
+git clone https://github.com/hsauro/libroadrunner_nitro.git
+cd libroadrunner_nitro
+\end{lstlisting}
+
+Run the commands below from inside this folder.
+
+\subsection{The Python package}
+
+Install into a fresh virtual environment, so nothing else on your computer changes. The first build takes one to
+three minutes. On Windows, in PowerShell:
+
+\begin{lstlisting}[language=bash]
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install .
+python -c "import roadrunner_nitro; print('ok')"
+\end{lstlisting}
+
+If activating fails with ``running scripts is disabled on this system'', allow scripts for your own account once
+with \code{Set-ExecutionPolicy -Scope CurrentUser RemoteSigned} and activate again.
+
+On macOS and Linux:
+
+\begin{lstlisting}[language=bash]
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install .
+python -c "import roadrunner_nitro; print('ok')"
+\end{lstlisting}
+
+Activate the environment again in each new terminal.
+
+\paragraph{Optional packages.} The package needs only numpy, which is installed with it. Plotting needs
+matplotlib: \code{pip install ".[plot]"} installs it with the package. Tables of fit results
+(\code{to\_dataframe}, \code{measurement\_table}) and reading data from CSV files need pandas, installed separately
+with \code{pip install pandas}.
+
+\subsection{The C library}
+
+\begin{lstlisting}[language=bash]
+cargo build --release -p roadrunner_nitro_c_api
+\end{lstlisting}
+
+This makes one file in \code{target/release/}: \code{libroadrunner\_nitro\_c\_api.dylib} on macOS,
+\code{libroadrunner\_nitro\_c\_api.so} on Linux and \code{roadrunner\_nitro\_c\_api.dll} (with its import
+library \code{roadrunner\_nitro\_c\_api.dll.lib}) on Windows. The headers are in \code{capi/include/}.
+
+\subsection{Building for other computers}
+
+Both the Python package and the C library are tuned for the processor of the computer that built them, because
+the file \code{.cargo/config.toml} in the repository asks for \code{target-cpu=native}. To build for other
+computers, remove that line (or the file) and build again; the result runs on any computer of the same type.

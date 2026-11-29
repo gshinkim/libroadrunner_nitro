@@ -1,0 +1,69 @@
+\chapter{Troubleshooting}
+\label{ch:troubleshooting}
+
+\section{Installing}
+
+\begin{description}[style=nextline]
+  \item[\code{cargo: command not found}] Rust is not installed, or the terminal was opened before it was
+        installed. Install it (chapter~\ref{ch:installation}) and open a new terminal.
+  \item[\code{pip install .} fails] Read the last lines of the error. Usually Rust is missing or Python is
+        older than 3.10.
+  \item[PowerShell: ``running scripts is disabled on this system''] Windows blocks the script that activates the
+        virtual environment. Allow scripts for your own account once, then activate again:
+        \code{Set-ExecutionPolicy -Scope CurrentUser RemoteSigned}.
+  \item[\code{No module named roadrunner\_nitro}] The virtual environment is not active. Run
+        \code{.venv\textbackslash Scripts\textbackslash activate} (Windows) or \code{source .venv/bin/activate}
+        (macOS, Linux).
+  \item[\code{No module named pandas} or \code{matplotlib}] They are optional and not installed with the package:
+        \code{pip install pandas matplotlib}.
+\end{description}
+
+\section{The C library}
+
+\begin{description}[style=nextline]
+  \item[macOS or Linux: \code{Library not loaded} or \code{cannot open shared object file}] The program cannot
+        find the library file. Compile with the \code{-Wl,-rpath,...} flag of chapter~\ref{ch:capi}, or copy the
+        library next to the program.
+  \item[Windows: ``\code{roadrunner\_nitro\_c\_api.dll} was not found''] Copy the DLL from
+        \code{target\textbackslash release} next to the program, or add that folder to the \code{PATH}.
+\end{description}
+
+\section{Simulation}
+
+\begin{description}[style=nextline]
+  \item[``steady state not found''] The model has no steady state from where it is, for example a species that
+        is made but never removed, or the search did not reach it. Check the model; simulating for a long time
+        shows whether it settles.
+  \item[An event with a trigger such as \code{time == 20} warns at load] Such a trigger is true only at one
+        instant. Write \code{time >= 20}.
+\end{description}
+
+\section{Fitting}
+
+\begin{description}[style=nextline]
+  \item[``model: events are not supported yet'' (or delays, algebraic rules)] Models with events, delays or
+        algebraic rules can be simulated but not yet fitted.
+  \item[A fit reports ``simulation failed''] Some parameter values in the search box make the model impossible
+        to integrate (for example, a rate that overflows). The optimizers treat such points as rejected and
+        continue; if every start fails, narrow the bounds or check the model at its nominal values with
+        \code{p.objective(p.nominal)}.
+  \item[``multistart needs finite bounds'' or ``profiles need finite bounds''] Give every estimated parameter a
+        \code{lower} and an \code{upper} bound.
+  \item[\code{fit\_model} says ``no default range can be taken''] The parameter is zero, negative or
+        not finite in the model, so the default range of 1/1000 to 1000 times its value does not exist. Give
+        the range yourself: \code{params=\{'k1': (0.01, 10)\}}.
+  \item[``outside the support of its prior''] The bounds reach values the prior rules out: a uniform prior
+        narrower than the bounds, or a log prior on a range that includes zero. Keep the bounds inside the
+        prior (section~\ref{sec:priors}).
+  \item[``Fisher intervals need a least-squares problem''] The problem estimates its noise, or uses Laplace
+        noise or non-normal priors. Use the profile or the bootstrap instead.
+  \item[``too large for forward sensitivities''] The exact gradients would need more than 8~GiB of memory. Fit
+        fewer parameters or conditions at once.
+  \item[A PEtab problem is refused] The error names the table, row and column of the feature that is not
+        supported yet. Nothing that affects the fit is silently ignored; initialization priors, which only
+        suggest starting points, are not read.
+  \item[The confidence interval of a parameter is infinite, open or very wide] The data contain little or no
+        information about that parameter (or about a combination of parameters it belongs to). Check it with the
+        profile (section~\ref{sec:intervals}): a profile that stays below the threshold to a bound means the
+        parameter is not identifiable from these data on that side.
+\end{description}

@@ -1,0 +1,806 @@
+//! Parameter estimation (spec: "Spec: parameter estimation in roadrunner_nitro", stage 1).
+//!
+//! - `problem`: problem definition (the native API; PEtab import produces the same `ProblemDef`), compiled once;
+//!   negative log-likelihood, gradient, residuals and residual Jacobian with exact forward sensitivities.
+//! - `trf`: trust-region reflective least squares with bounds.
+//! - `optimize`: Latin hypercube multistart, global then local, and Fisher-information intervals.
+//! - `global`: particle swarm (SPSO-2011), differential evolution (DE/rand/1/bin) and SHADE.
+//! - `profile`: profile likelihood intervals and identifiability.
+//! - `bootstrap`: nonparametric and parametric bootstrap, percentile intervals.
+pub mod bootstrap;
+pub mod global;
+pub mod lbfgsb;
+pub mod optimize;
+pub mod petab;
+pub mod problem;
+pub mod profile;
+#[cfg(feature = "python")]
+pub mod py;
+pub mod trf;
+
+pub use bootstrap::{bootstrap, Bootstrap, BootstrapOptions, Kind, Replicate};
+pub use global::{Global, GlobalOptions, GlobalResult};
+pub use optimize::{fisher, fit, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
+pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
+pub use problem::{Data, Eval, Measurement, Prior, PriorKind, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sbml(ant: &str) -> String { antimony::sbml::write_sbml(&antimony::parse(ant).document) }
+
+    fn par(id: &str, scale: Scale, lb: f64, ub: f64, nominal: f64, estimate: bool) -> ParamDef {
+        ParamDef { id: id.into(), scale, lb, ub, nominal, estimate, prior: None }
+    }
+    fn obs(id: &str, f: &str, noise: &str, dist: Noise, tr: Scale) -> ObservableDef {
+        ObservableDef { id: id.into(), formula: f.into(), noise_formula: noise.into(), noise: dist, transform: tr }
+    }
+
+    const DECAY: &str = "model decay
+        compartment C = 1
+        species S1 in C, S2 in C
+        J1: S1 -> S2; k1*S1
+        J2: S2 -> ; k2*S2
+        S1 = 10; S2 = 0
+        k1 = 0.5; k2 = 0.2
+    end";
+
+    /// Analytic S1, S2 of DECAY.
+    fn decay(t: f64, s10: f64, k1: f64, k2: f64) -> (f64, f64) {
+        let a = s10 * (-k1 * t).exp();
+        (a, s10 * k1 / (k2 - k1) * ((-k1 * t).exp() - (-k2 * t).exp()))
+    }
+
+    const TIMES: [f64; 8] = [0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0];
+
+    /// Three conditions: the model as is, S1(0) estimated, k2 fixed to 0.3. Observables: S1 (lin), scale * S2
+    /// (log10). Data from k1 = 0.4, k2 = 0.25, scale = 3, S1_0 (condition 2) = 20, with a small deterministic
+    /// perturbation.
+    fn decay_problem(perturb: f64) -> ProblemDef {
+        let (k1, k2, sc, s2) = (0.4, 0.25, 3.0, 20.0);
+        let mut meas = vec![];
+        for (c, s10, kk2) in [("c1", 10.0, k2), ("c2", s2, k2), ("c3", 10.0, 0.3)] {
+            for (q, &t) in TIMES.iter().enumerate() {
+                let (a, b) = decay(t, s10, k1, kk2);
+                let e = perturb * ((q as f64 * 1.7 + c.len() as f64).sin());
+                meas.push(Measurement { condition: c.into(), observable: "obsA".into(), time: t, value: a + e, ..Default::default() });
+                if t > 0.0 { meas.push(Measurement { condition: c.into(), observable: "obsB".into(), time: t, value: sc * b * (1.0 + 0.1 * e), ..Default::default() }); }
+            }
+        }
+        ProblemDef {
+            sbml: sbml(DECAY),
+            params: vec![
+                par("k1", Scale::Log10, 1e-3, 1e2, 0.5, true),
+                par("k2", Scale::Log10, 1e-3, 1e2, 0.2, true),
+                par("scale", Scale::Log, 0.1, 10.0, 2.0, true),
+                par("S1_init", Scale::Lin, 1.0, 50.0, 15.0, true),
+                par("sigma", Scale::Lin, 0.0, 1.0, 0.1, false),
+            ],
+            conditions: vec![
+                ("c1".into(), vec![]),
+                ("c2".into(), vec![("S1".into(), Value::Par("S1_init".into()))]),
+                ("c3".into(), vec![("k2".into(), Value::Num(0.3))]),
+            ],
+            observables: vec![obs("obsA", "S1", "sigma", Noise::Normal, Scale::Lin), obs("obsB", "scale*S2", "0.05", Noise::Normal, Scale::Log10)],
+            measurements: meas,
+        }
+    }
+
+    fn fd_check(p: &Problem, theta: &[f64], tol: f64) {
+        let e = p.evaluate(theta, true, p.least_squares).unwrap();
+        let n = theta.len();
+        for f in 0..n {
+            let h = 1e-5 * theta[f].abs().max(1.0);
+            let mut tp = theta.to_vec();
+            tp[f] += h;
+            let ep = p.evaluate(&tp, false, p.least_squares).unwrap();
+            tp[f] -= 2.0 * h;
+            let em = p.evaluate(&tp, false, p.least_squares).unwrap();
+            let fd = (ep.nllh - em.nllh) / (2.0 * h);
+            assert!((e.grad[f] - fd).abs() < tol * (1.0 + fd.abs()), "gradient {f}: {} vs {fd}", e.grad[f]);
+            if p.least_squares {
+                for i in 0..e.res.len() {
+                    let fd = (ep.res[i] - em.res[i]) / (2.0 * h);
+                    let a = e.jac[i * n + f];
+                    assert!((a - fd).abs() < tol * (1.0 + fd.abs()), "jacobian ({i}, {f}): {a} vs {fd}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn objective_matches_analytic_solution() {
+        let mut p = Problem::new(decay_problem(0.02)).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        assert!(p.least_squares);
+        let theta = [0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0];
+        let e = p.evaluate(&theta, false, true).unwrap();
+        let mut nllh = 0.0;
+        for (q, ms) in p.measurements.iter().enumerate() {
+            let (s10, k2) = match ms.condition.as_str() { "c2" => (12.0, 0.15), "c3" => (10.0, 0.3), _ => (10.0, 0.15) };
+            let (a, b) = decay(ms.time, s10, 0.6, k2);
+            let (r, sig, lj) = if ms.observable == "obsA" { (a - ms.value, 0.1, 0.0) } else {
+                ((2.5 * b).log10() - ms.value.log10(), 0.05, (ms.value * std::f64::consts::LN_10).ln())
+            };
+            nllh += 0.5 * (2.0 * std::f64::consts::PI * sig * sig).ln() + lj + 0.5 * (r / sig).powi(2);
+            assert!((e.res[q] - r / sig).abs() < 1e-6, "residual {q}: {} vs {}", e.res[q], r / sig);
+        }
+        assert!((e.nllh - nllh).abs() < 1e-6 * nllh.abs(), "{} vs {nllh}", e.nllh);
+    }
+
+    #[test]
+    fn gradients_match_finite_differences() {
+        let mut p = Problem::new(decay_problem(0.02)).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        fd_check(&p, &[0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0], 1e-5);
+    }
+
+    #[test]
+    fn initial_assignment_and_volume() {
+        // S1(0) = tot * frac by an initial assignment, compartment volume 2, a kinetic law in amount/time
+        let ant = "model ia
+            compartment C = 2
+            species S1 in C, S2 in C
+            J1: S1 -> S2; C*k1*S1/(Km + S1)
+            J2: S2 -> ; k2*S2
+            S1 = tot*frac; S2 = 0
+            tot = 8; frac = 0.75; k1 = 1; Km = 2; k2 = 0.3
+        end";
+        let mut meas = vec![];
+        for (q, &t) in TIMES.iter().enumerate() {
+            meas.push(Measurement { condition: "a".into(), observable: "y".into(), time: t, value: 3.0 + 0.1 * q as f64, ..Default::default() });
+            meas.push(Measurement { condition: "b".into(), observable: "y".into(), time: t, value: 2.0 + 0.2 * q as f64, ..Default::default() });
+        }
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("tot", Scale::Log10, 1.0, 100.0, 8.0, true), par("k1", Scale::Log, 0.01, 10.0, 1.0, true),
+                         par("Km", Scale::Lin, 0.1, 10.0, 2.0, true), par("frac_b", Scale::Lin, 0.1, 1.0, 0.5, true)],
+            conditions: vec![("a".into(), vec![]), ("b".into(), vec![("frac".into(), Value::Par("frac_b".into()))])],
+            observables: vec![obs("y", "S1 + 2*S2", "0.2", Noise::Normal, Scale::Lin)],
+            measurements: meas,
+        };
+        let mut p = Problem::new(def).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        let theta = [12f64.log10(), 0.8f64.ln(), 1.5, 0.4];
+        fd_check(&p, &theta, 1e-5);
+        // at t = 0 the observable is S1(0) = tot * frac: 12 * 0.75 in condition a, 12 * 0.4 in b
+        let y = p.simulate_measurements(&theta).unwrap();
+        assert!((y[0] - 9.0).abs() < 1e-12 && (y[1] - 4.8).abs() < 1e-12, "{y:?}");
+    }
+
+    #[test]
+    fn laplace_and_estimated_noise() {
+        let mut def = decay_problem(0.02);
+        def.params[4].estimate = true; // sigma
+        def.params[4].lb = 0.01;
+        def.observables[1].noise = Noise::Laplace;
+        let mut p = Problem::new(def).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        assert!(!p.least_squares);
+        fd_check(&p, &[0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0, 0.2], 1e-5);
+        assert!(fit(&p, &FitOptions { method: Method::LeastSquares, ..Default::default() }, None).is_err());
+    }
+
+    #[test]
+    fn multistart_recovers_parameters() {
+        let p = Problem::new(decay_problem(0.0)).unwrap();
+        let o = FitOptions { n_starts: 12, seed: 7, ..Default::default() };
+        let r = fit(&p, &o, None).unwrap();
+        let b = r.best();
+        let truth = [0.4f64.log10(), 0.25f64.log10(), 3f64.ln(), 20.0];
+        for k in 0..4 { assert!((b.x[k] - truth[k]).abs() < 1e-4 * truth[k].abs().max(1.0), "{k}: {:?} vs {truth:?}", b.x); }
+        // most starts find the optimum
+        let hits = r.starts.iter().filter(|s| s.nllh - b.nllh < 1e-3).count();
+        assert!(hits >= 6, "{hits} of 12 starts reached the optimum");
+        // same seed, one thread: the same result to the last bit
+        let r1 = fit(&p, &FitOptions { threads: 1, ..o.clone() }, None).unwrap();
+        assert_eq!(r1.best().x, b.x);
+        assert_eq!(r1.best().nllh.to_bits(), b.nllh.to_bits());
+        let fi = fisher(&p, &b.x, 0.95).unwrap();
+        assert!(fi.identifiable.iter().all(|&x| x));
+        for k in 0..4 { assert!(fi.sd[k] > 0.0 && fi.sd[k] < 0.1 * truth[k].abs().max(1.0), "{:?}", fi.sd); }
+    }
+
+    #[test]
+    fn global_then_local() {
+        // each global method, then its 3 best distinct members polished: the multistart optimum, the same on 1 and
+        // 4 threads; without polishing the members come back as the global method left them
+        let p = Problem::new(decay_problem(0.0)).unwrap();
+        let truth = [0.4f64.log10(), 0.25f64.log10(), 3f64.ln(), 20.0];
+        for g in [Global::Pso, Global::De, Global::Shade] {
+            let o = FitOptions { n_starts: 3, seed: 5, global: Some(g), global_opts: GlobalOptions { max_evals: 2000, ..Default::default() }, ..Default::default() };
+            let r = fit(&p, &o, None).unwrap();
+            let gs = r.global.as_ref().unwrap();
+            assert!(gs.nfev >= 2000 || gs.status == trf::Status::Ftol, "{}: {gs:?}", g.name());
+            assert!(r.starts.len() == 3 && r.best().nllh <= gs.best, "{}", g.name());
+            for k in 0..4 { assert!((r.best().x[k] - truth[k]).abs() < 1e-4 * truth[k].abs().max(1.0), "{}: {:?}", g.name(), r.best().x); }
+            let r4 = fit(&p, &FitOptions { threads: 4, ..o.clone() }, None).unwrap();
+            let r1 = fit(&p, &FitOptions { threads: 1, ..o.clone() }, None).unwrap();
+            assert_eq!(r1.best().x, r4.best().x);
+            assert_eq!(r1.best().nllh.to_bits(), r4.best().nllh.to_bits());
+            let raw = fit(&p, &FitOptions { polish: false, ..o.clone() }, None).unwrap();
+            assert_eq!(raw.best().nllh, gs.best);
+            assert!(raw.starts.iter().all(|s| s.nit == 0 && s.x == s.x0));
+        }
+    }
+
+    /// A(t) = A0 exp(-k t), A0 and k estimated, sigma 0.1: data with a deterministic perturbation.
+    fn exp_problem() -> ProblemDef {
+        let ant = "model ex
+            compartment C = 1
+            species A in C
+            J1: A -> ; k*A
+            A = 5; k = 0.3
+        end";
+        ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("A_init", Scale::Lin, 0.5, 50.0, 5.0, true), par("k", Scale::Log10, 1e-3, 10.0, 0.3, true)],
+            conditions: vec![("c".into(), vec![("A".into(), Value::Par("A_init".into()))])],
+            observables: vec![obs("y", "A", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES[1..].iter().enumerate().map(|(q, &t)| Measurement {
+                condition: "c".into(), observable: "y".into(), time: t,
+                value: 5.0 * (-0.3 * t).exp() + 0.05 * ((q as f64) * 2.3).sin(), ..Default::default() }).collect(),
+        }
+    }
+
+    #[test]
+    fn profile_matches_exact() {
+        // the profile of k is exact here: for each k the best A0 is linear least squares,
+        // A0*(k) = sum y e^{-k t} / sum e^{-2 k t}, so PL(k) = nllh(A0*(k), k) in closed form
+        let mut p = Problem::new(exp_problem()).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let def = exp_problem();
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let pr = profile(&p, &r.best().x, &ProfileOptions::default(), None).unwrap();
+        assert!(pr.better.is_none());
+        assert!((pr.threshold - 1.920729).abs() < 1e-5);
+        let exact = |k: f64| -> f64 {
+            let (mut num, mut den) = (0.0, 0.0);
+            for m in &def.measurements { let e = (-k * m.time).exp(); num += m.value * e; den += e * e; }
+            let a = num / den;
+            def.measurements.iter().map(|m| 0.5 * (2.0 * std::f64::consts::PI * 0.01f64).ln() + 0.5 * ((a * (-k * m.time).exp() - m.value) / 0.1).powi(2)).sum()
+        };
+        let pk = &pr.params[1];
+        assert!(pk.identifiable() && pk.points.len() >= 10, "{:?} {:?} {}", pk.end_lower, pk.end_upper, pk.points.len());
+        for q in &pk.points {
+            let e = exact(10f64.powf(q.value));
+            assert!((q.nllh - e).abs() < 1e-6 * (1.0 + e.abs()), "k = 10^{}: {} vs {e}", q.value, q.nllh);
+        }
+        // the interval ends are where the exact profile is f_opt + threshold
+        for v in [pk.lower.unwrap(), pk.upper.unwrap()] {
+            assert!((exact(10f64.powf(v)) - pr.f_opt - pr.threshold).abs() < 0.02, "end {v}");
+        }
+        // close to the Wald interval for this nearly linear problem
+        let fi = fisher(&p, &r.best().x, 0.95).unwrap();
+        assert!((pk.lower.unwrap() - fi.lower[1]).abs() < 0.2 * fi.sd[1] && (pk.upper.unwrap() - fi.upper[1]).abs() < 0.2 * fi.sd[1]);
+        // the same on one thread, to the last bit
+        let p1 = profile(&p, &r.best().x, &ProfileOptions { threads: 1, ..Default::default() }, None).unwrap();
+        assert_eq!(p1.params[1].points.iter().map(|q| q.nllh.to_bits()).collect::<Vec<_>>(), pk.points.iter().map(|q| q.nllh.to_bits()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn profile_flags_non_identifiable() {
+        // observable scale * A with A0 also estimated: only the product is determined, so the profiles of scale and
+        // A0 are flat and reach the bounds
+        let mut def = exp_problem();
+        def.params.push(par("scale", Scale::Log10, 0.1, 10.0, 1.0, true));
+        def.observables[0].formula = "scale * A".into();
+        let p = Problem::new(def).unwrap();
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let pr = profile(&p, &r.best().x, &ProfileOptions { params: vec![0, 2], ..Default::default() }, None).unwrap();
+        for pp in &pr.params {
+            assert!(!pp.identifiable(), "{}", pp.id);
+            assert!(pp.end_lower == End::Bound || pp.end_upper == End::Bound, "{}: {:?} {:?}", pp.id, pp.end_lower, pp.end_upper);
+        }
+        // started away from the optimum, a profile finds lower points and says so
+        let off = [r.best().x[0], r.best().x[1] + 0.05, r.best().x[2]];
+        let pr = profile(&p, &off, &ProfileOptions { params: vec![1], ..Default::default() }, None).unwrap();
+        assert!(pr.better.as_ref().is_some_and(|b| b.0 < pr.f_opt));
+    }
+
+    #[test]
+    fn bootstrap_mechanics() {
+        let p = Problem::new(exp_problem()).unwrap();
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let x = &r.best().x;
+        // weights: every measurement counted twice doubles the objective, its gradient and 0.5 |res|^2
+        let nm = p.measurements.len();
+        let d = Data { values: p.measurements.iter().map(|m| m.value).collect(), weights: vec![2.0; nm] };
+        let (e1, e2) = (p.evaluate(x, true, true).unwrap(), p.evaluate_data(x, true, true, Some(&d)).unwrap());
+        assert!((e2.nllh - 2.0 * e1.nllh).abs() < 1e-12 * e1.nllh.abs().max(1.0));
+        for k in 0..2 { assert!((e2.grad[k] - 2.0 * e1.grad[k]).abs() < 1e-9 * (1.0 + e1.grad[k].abs())); }
+        let ss = |e: &Eval| 0.5 * e.res.iter().map(|v| v * v).sum::<f64>();
+        assert!((ss(&e2) - 2.0 * ss(&e1)).abs() < 1e-9 * (1.0 + ss(&e1)));
+        for kind in [Kind::Nonparametric, Kind::Parametric] {
+            let o = BootstrapOptions { kind, n: 60, seed: 3, ..Default::default() };
+            let b = bootstrap(&p, x, &o, None).unwrap();
+            assert_eq!(b.replicates.len(), 60);
+            assert!(b.n_failed < 3, "{kind:?}: {} failed", b.n_failed);
+            for k in 0..2 { assert!(b.lower[k] < x[k] && x[k] < b.upper[k], "{kind:?} {k}: {} {} {}", b.lower[k], x[k], b.upper[k]); }
+            // the same on one thread, to the last bit
+            let b1 = bootstrap(&p, x, &BootstrapOptions { threads: 1, ..o.clone() }, None).unwrap();
+            assert_eq!(b1.replicates.iter().map(|r| r.nllh.to_bits()).collect::<Vec<_>>(), b.replicates.iter().map(|r| r.nllh.to_bits()).collect::<Vec<_>>());
+        }
+    }
+
+    /// Stage 3 gate: coverage of 95% bootstrap intervals over synthetic data sets drawn from known parameters
+    /// (A(t) = A0 e^{-k t}, 20 times, normal noise 0.1). Slow: run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn bootstrap_coverage() {
+        let times: Vec<f64> = (1..=20).map(|i| 0.5 * i as f64).collect();
+        let (a0, k) = (5.0f64, 0.3f64);
+        let truth = [a0, k.log10()];
+        let mut rng = crate::model::Rng::new(11);
+        let gauss = |r: &mut crate::model::Rng| (-2.0 * r.unif().ln()).sqrt() * (2.0 * std::f64::consts::PI * r.unif()).cos();
+        let datasets: usize = std::env::var("RRN_COVERAGE_DATASETS").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        for kind in [Kind::Parametric, Kind::Nonparametric] {
+            let mut hits = [0usize; 2];
+            let mut wald = [0usize; 2];
+            for ds in 0..datasets {
+                let mut def = exp_problem();
+                def.measurements = times.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t,
+                    value: a0 * (-k * t).exp() + 0.1 * gauss(&mut rng), ..Default::default() }).collect();
+                let p = Problem::new(def).unwrap();
+                let r = fit(&p, &FitOptions { n_starts: 1, x0: Some(truth.to_vec()), ..Default::default() }, None).unwrap();
+                let b = bootstrap(&p, &r.best().x, &BootstrapOptions { kind, n: std::env::var("RRN_COVERAGE_B").ok().and_then(|v| v.parse().ok()).unwrap_or(200), seed: ds as u64, ..Default::default() }, None).unwrap();
+                let fi = fisher(&p, &r.best().x, 0.95).unwrap();
+                for j in 0..2 {
+                    if b.lower[j] <= truth[j] && truth[j] <= b.upper[j] { hits[j] += 1; }
+                    if fi.lower[j] <= truth[j] && truth[j] <= fi.upper[j] { wald[j] += 1; }
+                }
+            }
+            let cov = hits.map(|h| h as f64 / datasets as f64);
+            println!("{kind:?}: bootstrap coverage A0 {:.3}, k {:.3}; Wald coverage A0 {:.3}, k {:.3} ({datasets} data sets)",
+                     cov[0], cov[1], wald[0] as f64 / datasets as f64, wald[1] as f64 / datasets as f64);
+            for c in cov { assert!((0.89..=0.99).contains(&c), "{kind:?}: coverage {c}"); }
+        }
+    }
+
+    #[test]
+    fn model_without_states() {
+        // curve fitting: the model is only an assignment rule over time (no state variables)
+        let ant = "model curve
+            y := (1 - a + a*cos(k*time)) * exp(-b*time)
+            a = 0.2; k = 3; b = 0.1
+        end";
+        let f = |t: f64| (1.0 - 0.5 + 0.5 * (4.0 * t).cos()) * (-0.3 * t).exp();
+        let times: Vec<f64> = (0..=40).map(|i| 0.25 * i as f64).collect();
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("a", Scale::Lin, 0.0, 1.0, 0.2, true), par("k", Scale::Lin, 0.0, 20.0, 3.0, true), par("b", Scale::Lin, 0.0, 5.0, 0.1, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("yo", "y", "0.01", Noise::Normal, Scale::Lin)],
+            measurements: times.iter().map(|&t| Measurement { condition: "c".into(), observable: "yo".into(), time: t, value: f(t), ..Default::default() }).collect(),
+        };
+        let mut p = Problem::new(def).unwrap();
+        assert_eq!(p.model.nx, 0);
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        // the simulation is the function itself, and the gradient matches finite differences
+        let y = p.simulate_measurements(&[0.5, 4.0, 0.3]).unwrap();
+        for (q, &t) in times.iter().enumerate() { assert!((y[q] - f(t)).abs() < 1e-12, "t {t}"); }
+        fd_check(&p, &[0.3, 3.5, 0.2], 1e-5);
+        // fit, profile, bootstrap, Fisher
+        let r = fit(&p, &FitOptions { n_starts: 20, seed: 1, ..Default::default() }, None).unwrap();
+        for (k, want) in [0.5, 4.0, 0.3].iter().enumerate() { assert!((r.best().x[k] - want).abs() < 1e-6, "{:?}", r.best().x); }
+        let pr = profile(&p, &r.best().x, &ProfileOptions::default(), None).unwrap();
+        assert!(pr.params.iter().all(|q| q.identifiable()));
+        let b = bootstrap(&p, &r.best().x, &BootstrapOptions { n: 50, ..Default::default() }, None).unwrap();
+        assert!(b.n_failed < 3);
+        let fi = fisher(&p, &r.best().x, 0.95).unwrap();
+        assert!(fi.identifiable.iter().all(|&v| v));
+    }
+
+    #[test]
+    fn nominal_defaults_to_the_model() {
+        // estimated rows without a nominal value: model symbols take the model's value (a species with only
+        // substance units its amount); an extra parameter has none, and evaluating there names it
+        let ant = "model nd
+            compartment C = 2
+            species S in C, $T in C
+            substanceOnly species Q in C
+            J1: S -> Q; k*S
+            S = 3; T = 1; Q = 0.5; k = 0.4
+        end";
+        let nan = f64::NAN;
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("k", Scale::Log10, 0.01, 10.0, nan, true), par("S", Scale::Lin, 0.1, 10.0, nan, true),
+                         par("Q", Scale::Lin, 0.1, 10.0, nan, true), par("extra", Scale::Lin, 0.1, 10.0, nan, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("y", "extra * S", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+        };
+        let p = Problem::new(def).unwrap();
+        let nominal: Vec<f64> = p.params.iter().map(|q| q.nominal).collect();
+        assert_eq!(&nominal[..3], &[0.4, 3.0, 0.5]);
+        assert!(nominal[3].is_nan());
+        let err = p.evaluate(&p.nominal(), false, false).err().unwrap();
+        assert!(err.contains("parameter 'extra'") && err.contains("nominal value"), "{err}");
+    }
+
+    #[test]
+    fn prior_densities() {
+        use std::f64::consts::PI;
+        let ln2pi = (2.0 * PI).ln();
+        // (prior, scale, theta, expected negative log density)
+        let x = 2.0f64;
+        let cases = [
+            (Prior::new(PriorKind::Normal, 1.5, 0.4).unwrap(), Scale::Lin, x, 0.5 * ln2pi + 0.4f64.ln() + 0.5 * ((x - 1.5) / 0.4).powi(2)),
+            (Prior::new(PriorKind::Normal, 1.5, 0.4).unwrap(), Scale::Log10, x.log10(), 0.5 * ln2pi + 0.4f64.ln() + 0.5 * ((x - 1.5) / 0.4).powi(2)),
+            (Prior::new(PriorKind::Laplace, 1.0, 0.5).unwrap(), Scale::Log, x.ln(), (2.0 * 0.5f64).ln() + (x - 1.0f64).abs() / 0.5),
+            (Prior::new(PriorKind::Uniform, 0.5, 4.0).unwrap(), Scale::Lin, x, 3.5f64.ln()),
+            (Prior::new(PriorKind::LogNormal, 0.2, 0.3).unwrap(), Scale::Log10, x.log10(),
+             x.ln() + 0.5 * ln2pi + 0.3f64.ln() + 0.5 * ((x.ln() - 0.2) / 0.3).powi(2)),
+            (Prior::new(PriorKind::LogLaplace, 0.2, 0.3).unwrap(), Scale::Lin, x, (0.6f64).ln() + x.ln() + (x.ln() - 0.2f64).abs() / 0.3),
+            (Prior::new(PriorKind::ParameterScaleNormal, 0.1, 0.2).unwrap(), Scale::Log10, x.log10(),
+             0.5 * ln2pi + 0.2f64.ln() + 0.5 * ((x.log10() - 0.1) / 0.2).powi(2)),
+            (Prior::new(PriorKind::ParameterScaleLaplace, 0.1, 0.2).unwrap(), Scale::Log10, x.log10(), (0.4f64).ln() + (x.log10() - 0.1f64).abs() / 0.2),
+            (Prior::new(PriorKind::ParameterScaleUniform, -1.0, 1.0).unwrap(), Scale::Log10, x.log10(), 2.0f64.ln()),
+        ];
+        for (pr, sc, th, want) in cases {
+            let (v, d) = pr.nlp(sc, th);
+            assert!((v - want).abs() < 1e-12, "{pr:?} {sc:?}: {v} vs {want}");
+            let h = 1e-6;
+            let fd = (pr.nlp(sc, th + h).0 - pr.nlp(sc, th - h).0) / (2.0 * h);
+            assert!((d - fd).abs() < 1e-6 * (1.0 + fd.abs()), "{pr:?} {sc:?}: derivative {d} vs {fd}");
+        }
+        assert!(Prior::new(PriorKind::Uniform, 0.5, 4.0).unwrap().nlp(Scale::Lin, 5.0).0.is_infinite());
+        assert!(Prior::new(PriorKind::LogNormal, 0.0, 1.0).unwrap().nlp(Scale::Lin, -1.0).0.is_infinite());
+        // PEtab text
+        assert_eq!(Prior::parse("parameterScaleNormal", "0.5;2").unwrap(), Some(Prior::new(PriorKind::ParameterScaleNormal, 0.5, 2.0).unwrap()));
+        assert_eq!(Prior::parse("", "").unwrap(), None);
+        assert!(Prior::parse("normal", "1").is_err() && Prior::parse("normal", "1;0").is_err() && Prior::parse("gauss", "0;1").is_err());
+    }
+
+    #[test]
+    fn priors_in_the_objective() {
+        let mut base = Problem::new(exp_problem()).unwrap();
+        (base.rtol, base.atol) = (1e-11, 1e-14);
+        let theta = [4.6, 0.28f64.log10()];
+        let e0 = base.evaluate(&theta, true, true).unwrap();
+        // a normal prior on k (linear value): still least squares, one more residual, nllh + its negative log density
+        let mut def = exp_problem();
+        def.params[1].prior = Some(Prior::new(PriorKind::Normal, 0.25, 0.05).unwrap());
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        assert!(p.least_squares);
+        let e = p.evaluate(&theta, true, true).unwrap();
+        let want = Prior::new(PriorKind::Normal, 0.25, 0.05).unwrap().nlp(Scale::Log10, theta[1]).0;
+        assert!((e.prior - want).abs() < 1e-12 && (e.nllh - e0.nllh - want).abs() < 1e-6, "{} {} {want}", e.nllh, e0.nllh);
+        assert_eq!(e.res.len(), e0.res.len() + 1);
+        fd_check(&p, &theta, 1e-5);
+        // the fit moves k towards the prior's mean
+        let r = fit(&p, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        let r0 = fit(&base, &FitOptions { n_starts: 4, seed: 1, ..Default::default() }, None).unwrap();
+        assert!((10f64.powf(r.best().x[1]) - 0.25).abs() < (10f64.powf(r0.best().x[1]) - 0.25).abs());
+        // a Laplace prior: not least squares any more, L-BFGS-B, exact gradient
+        let mut def = exp_problem();
+        def.params[0].prior = Some(Prior::new(PriorKind::Laplace, 5.0, 1.0).unwrap());
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        assert!(!p.least_squares);
+        fd_check(&p, &theta, 1e-5);
+        // outside a uniform prior's support: the point cannot be evaluated
+        let mut def = exp_problem();
+        def.params[0].prior = Some(Prior::new(PriorKind::Uniform, 4.0, 6.0).unwrap());
+        let p = Problem::new(def).unwrap();
+        assert!(p.least_squares && p.evaluate(&[3.0, theta[1]], false, false).err().unwrap().contains("outside the support"));
+    }
+
+    #[test]
+    fn lbfgsb_fits_estimated_noise() {
+        // the noise of obsA estimated (not least squares): L-BFGS-B recovers the parameters, and on the least-squares
+        // version of the same problem it reaches the trust-region method's optimum
+        let mut def = decay_problem(0.0);
+        def.params[4] = par("sigma", Scale::Log10, 1e-3, 1.0, 0.1, true);
+        let p = Problem::new(def).unwrap();
+        assert!(!p.least_squares);
+        let r = fit(&p, &FitOptions { n_starts: 12, seed: 5, ..Default::default() }, None).unwrap();
+        let b = r.best();
+        let truth = [0.4f64.log10(), 0.25f64.log10(), 3f64.ln(), 20.0];
+        for k in 0..4 { assert!((b.x[k] - truth[k]).abs() < 1e-3 * truth[k].abs().max(1.0), "{k}: {:?} ({:?})", b.x, b.status); }
+        let q = Problem::new(decay_problem(0.02)).unwrap();
+        let o = FitOptions { n_starts: 8, seed: 2, ..Default::default() };
+        let (a, l) = (fit(&q, &o, None).unwrap(), fit(&q, &FitOptions { method: Method::Lbfgsb, ..o }, None).unwrap());
+        assert!((a.best().nllh - l.best().nllh).abs() < 1e-6 * a.best().nllh.abs(), "{} vs {}", a.best().nllh, l.best().nllh);
+        for k in 0..4 { assert!((a.best().x[k] - l.best().x[k]).abs() < 1e-4 * a.best().x[k].abs().max(1.0)); }
+    }
+
+    #[test]
+    fn unidentifiable_parameter_is_flagged() {
+        // y = a * b * S1: only the product a * b is determined
+        let mut def = decay_problem(0.0);
+        def.params.push(par("a", Scale::Log10, 0.1, 10.0, 1.0, true));
+        def.params.push(par("b", Scale::Log10, 0.1, 10.0, 1.0, true));
+        def.observables[0].formula = "a*b*S1".into();
+        let p = Problem::new(def).unwrap();
+        let x = [0.4f64.log10(), 0.25f64.log10(), 3f64.ln(), 20.0, 0.2, -0.2];
+        let fi = fisher(&p, &x, 0.95).unwrap();
+        assert!(!fi.identifiable[4] && !fi.identifiable[5] && fi.identifiable[3], "{:?}", fi.identifiable);
+    }
+
+    #[test]
+    fn compartment_sizes() {
+        // inflow v0 in amount/time: d[S1]/dt = v0 / C - k [S1]; S1(t) = v0/(k C) + (S1_0 - v0/(k C)) exp(-k t)
+        let ant = "model comp
+            compartment C = 1
+            species S1 in C
+            J0: -> S1; v0
+            J1: S1 -> ; k*S1*C
+            S1 = 2; v0 = 3; k = 0.5
+        end";
+        let s1 = |t: f64, c: f64, v0: f64, k: f64| v0 / (k * c) + (2.0 - v0 / (k * c)) * (-k * t).exp();
+        let def = |table_c: Option<f64>| {
+            let mut params = vec![par("v0", Scale::Log10, 0.01, 100.0, 3.0, true), par("k", Scale::Log10, 0.01, 10.0, 0.5, true),
+                                  par("C_big", Scale::Lin, 0.1, 10.0, 4.0, false)];
+            if let Some(c) = table_c { params.push(par("C", Scale::Lin, 0.1, 10.0, c, false)); }
+            let mut meas = vec![];
+            for c in ["one", "two", "four"] {
+                for &t in &TIMES[1..] { meas.push(Measurement { condition: c.into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }); }
+            }
+            ProblemDef {
+                sbml: sbml(ant), params,
+                conditions: vec![("one".into(), vec![]), ("two".into(), vec![("C".into(), Value::Num(2.0))]),
+                                 ("four".into(), vec![("C".into(), Value::Par("C_big".into()))])],
+                observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
+                measurements: meas,
+            }
+        };
+        let mut p = Problem::new(def(None)).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        let (v0, k) = (2.5f64, 0.4f64);
+        let theta = [v0.log10(), k.log10()];
+        let y = p.simulate_measurements(&theta).unwrap();
+        for (q, ms) in p.measurements.iter().enumerate() {
+            let c = match ms.condition.as_str() { "one" => 1.0, "two" => 2.0, _ => 4.0 };
+            assert!((y[q] - s1(ms.time, c, v0, k)).abs() < 1e-8, "{} t {}: {} vs {}", ms.condition, ms.time, y[q], s1(ms.time, c, v0, k));
+        }
+        fd_check(&p, &theta, 1e-5);
+        // a fixed parameter-table row sets the size for every condition without its own
+        let p = Problem::new(def(Some(3.0))).unwrap();
+        let y = p.simulate_measurements(&theta).unwrap();
+        assert!((y[0] - s1(TIMES[1], 3.0, v0, k)).abs() < 1e-6, "{} vs {}", y[0], s1(TIMES[1], 3.0, v0, k));
+        // estimating a size is refused
+        let mut d = def(Some(3.0));
+        d.params.last_mut().unwrap().estimate = true;
+        assert!(Problem::new(d).err().unwrap().contains("cannot be estimated"));
+    }
+
+    #[test]
+    fn placeholders() {
+        // obsA = observableParameter1 * S1 + observableParameter2 with noise noiseParameter1, filled per condition:
+        // the scale is a free parameter in c1 and c2 and the number 1 in c3; the offset 0.5 or the free 'offset'.
+        // The same problem written with the parameter names directly must give the same objective and gradient.
+        let mut ph = decay_problem(0.02);
+        ph.params.push(par("sA", Scale::Log10, 0.1, 10.0, 1.0, true));
+        ph.params.push(par("offset", Scale::Lin, -1.0, 1.0, 0.0, true));
+        ph.params.push(par("sdA", Scale::Lin, 0.01, 1.0, 0.1, false));
+        ph.observables[0].formula = "observableParameter1_obsA * S1 + observableParameter2_obsA".into();
+        ph.observables[0].noise_formula = "noiseParameter1_obsA".into();
+        let mut direct = ph.clone();
+        direct.observables = vec![
+            obs("obsA_c12", "sA * S1 + 0.5", "sdA", Noise::Normal, Scale::Lin),
+            obs("obsA_c3", "1 * S1 + offset", "0.2", Noise::Normal, Scale::Lin),
+            ph.observables[1].clone(),
+        ];
+        for (mp, md) in ph.measurements.iter_mut().zip(direct.measurements.iter_mut()) {
+            if mp.observable != "obsA" { continue; }
+            if mp.condition == "c3" {
+                mp.observable_parameters = vec![Value::Num(1.0), Value::Par("offset".into())];
+                mp.noise_parameters = vec![Value::Num(0.2)];
+                md.observable = "obsA_c3".into();
+            } else {
+                mp.observable_parameters = vec![Value::Par("sA".into()), Value::Num(0.5)];
+                mp.noise_parameters = vec![Value::Par("sdA".into())];
+                md.observable = "obsA_c12".into();
+            }
+        }
+        let mut p = Problem::new(ph).unwrap();
+        let mut q = Problem::new(direct).unwrap();
+        (p.rtol, p.atol, q.rtol, q.atol) = (1e-11, 1e-14, 1e-11, 1e-14);
+        assert!(p.least_squares); // sdA is fixed
+        let theta = [0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0, 0.2, 0.3];
+        let (a, b) = (p.evaluate(&theta, true, true).unwrap(), q.evaluate(&theta, true, true).unwrap());
+        assert!((a.nllh - b.nllh).abs() < 1e-12 * a.nllh.abs(), "{} vs {}", a.nllh, b.nllh);
+        for f in 0..6 { assert!((a.grad[f] - b.grad[f]).abs() < 1e-9 * (1.0 + a.grad[f].abs()), "{f}: {} vs {}", a.grad[f], b.grad[f]); }
+        fd_check(&p, &theta, 1e-5);
+        // a noise placeholder filled by a free parameter: no longer least squares
+        let mut d = decay_problem(0.02);
+        d.params.push(par("sdA", Scale::Log10, 0.01, 1.0, 0.1, true));
+        d.observables[0].noise_formula = "noiseParameter1_obsA".into();
+        for m in d.measurements.iter_mut().filter(|m| m.observable == "obsA") { m.noise_parameters = vec![Value::Par("sdA".into())]; }
+        let mut p = Problem::new(d).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        assert!(!p.least_squares);
+        fd_check(&p, &[0.6f64.log10(), 0.15f64.log10(), 2.5f64.ln(), 12.0, -1.0], 1e-5);
+    }
+
+    #[test]
+    fn initial_assignment_through_assignment_rule() {
+        // S1(0) = tot, where tot := a1 + 2 * a2 is an assignment rule (as in Zhao_QuantBiol2020)
+        let ant = "model ar
+            compartment C = 1
+            species S1 in C
+            J1: S1 -> ; k*S1
+            tot := a1 + 2*a2
+            S1 = tot
+            a1 = 3; a2 = 1; k = 0.2
+        end";
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("a1", Scale::Log10, 0.1, 100.0, 3.0, true), par("k", Scale::Log10, 0.01, 10.0, 0.2, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+        };
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let theta = [7f64.log10(), 0.3f64.log10()];
+        let y = p.simulate_measurements(&theta).unwrap();
+        for (q, &t) in TIMES.iter().enumerate() { assert!((y[q] - 9.0 * (-0.3 * t).exp()).abs() < 1e-8, "t {t}: {}", y[q]); }
+        fd_check(&p, &theta, 1e-5);
+    }
+
+    #[test]
+    fn switch_times() {
+        // the inflow switches from k1 to k2 at time tsw: with tsw estimated the sensitivities jump at the switch
+        // (s+ = s- + (f- - f+) dtau / dp); without the jump the gradient for tsw would be 0
+        let ant = "model sw
+            compartment C = 1
+            species S1 in C
+            J0: -> S1; piecewise(k1, time < tsw, k2)
+            J1: S1 -> ; kd*S1
+            S1 = 0; k1 = 2; k2 = 0.5; kd = 0.3; tsw = 4.5
+        end";
+        let def = |law: &str| ProblemDef {
+            sbml: sbml(&ant.replace("piecewise(k1, time < tsw, k2)", law)),
+            params: vec![par("k1", Scale::Log10, 0.01, 100.0, 2.0, true), par("kd", Scale::Log10, 0.01, 10.0, 0.3, true),
+                         par("tsw", Scale::Lin, 1.0, 9.0, 4.5, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES[1..].iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+        };
+        // the engine's time breakpoint (time < tsw), and the form Beer_MolBioSystems2014 uses (located as a root)
+        for law in ["piecewise(k1, time < tsw, k2)", "piecewise(k1, time - tsw < 0, k2)"] {
+            let mut p = Problem::new(def(law)).unwrap();
+            (p.rtol, p.atol) = (1e-11, 1e-14);
+            let theta = [0.4f64.log10(), 0.2f64.log10(), 4.3];
+            let e = p.evaluate(&theta, true, true).unwrap();
+            assert!(e.grad[2].abs() > 1.0, "{law}: d nllh / d tsw = {}", e.grad[2]);
+            fd_check(&p, &theta, 1e-5);
+        }
+    }
+
+    #[test]
+    fn state_switch() {
+        // the inflow switches when S1 crosses an estimated threshold: the switch time moves with every parameter
+        // through the state, dtau = -(g_x s + g_p) / (g_x f-)
+        let ant = "model ss
+            compartment C = 1
+            species S1 in C, S2 in C
+            J0: -> S1; piecewise(k1, S1 < thr, 0.2*k1)
+            J1: S1 -> S2; kd*S1
+            J2: S2 -> ; 0.5*S2
+            S1 = 0; S2 = 0; k1 = 2; kd = 0.1; thr = 5
+        end";
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("k1", Scale::Log10, 0.01, 100.0, 2.0, true), par("kd", Scale::Log10, 0.001, 10.0, 0.1, true),
+                         par("thr", Scale::Lin, 1.0, 9.0, 5.0, true)],
+            conditions: vec![("c".into(), vec![])],
+            observables: vec![obs("y1", "S1", "0.1", Noise::Normal, Scale::Lin), obs("y2", "S2", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: TIMES[1..].iter().flat_map(|&t| ["y1", "y2"].map(|o| Measurement { condition: "c".into(), observable: o.into(), time: t, value: 1.0, ..Default::default() })).collect(),
+        };
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        fd_check(&p, &[2.5f64.log10(), 0.12f64.log10(), 4.0], 1e-5);
+    }
+
+    #[test]
+    fn preequilibration() {
+        // inflow k0*u, outflow k1*S1: pre-equilibrated with u = 1 (S1 = k0/k1), then u = 3; condition "set" also
+        // sets S1(0) = 2, which overrides the pre-equilibrated value; "none" starts from the model's S1 = 0
+        let ant = "model pe
+            compartment C = 1
+            species S1 in C
+            J0: -> S1; k0*u
+            J1: S1 -> ; k1*S1
+            S1 = 0; k0 = 1; k1 = 0.5; u = 1
+        end";
+        let ms = |c: &str, pre: &str, t: f64| Measurement { condition: c.into(), preeq_condition: pre.into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() };
+        let mut meas = vec![];
+        for &t in &TIMES { meas.extend([ms("up", "base", t), ms("set", "base", t), ms("up", "", t)]); }
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("k0", Scale::Log10, 0.01, 100.0, 1.0, true), par("k1", Scale::Log10, 0.01, 10.0, 0.5, true)],
+            conditions: vec![("base".into(), vec![("u".into(), Value::Num(1.0))]), ("up".into(), vec![("u".into(), Value::Num(3.0))]),
+                             ("set".into(), vec![("u".into(), Value::Num(3.0)), ("S1".into(), Value::Num(2.0))])],
+            observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: meas,
+        };
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let (k0, k1) = (1.3f64, 0.4f64);
+        let theta = [k0.log10(), k1.log10()];
+        let y = p.simulate_measurements(&theta).unwrap();
+        let s1 = |x0: f64, t: f64| 3.0 * k0 / k1 + (x0 - 3.0 * k0 / k1) * (-k1 * t).exp();
+        for (q, &t) in TIMES.iter().enumerate() {
+            for (k, x0) in [k0 / k1, 2.0, 0.0].into_iter().enumerate() {
+                assert!((y[3 * q + k] - s1(x0, t)).abs() < 1e-8, "t {t}, case {k}: {} vs {}", y[3 * q + k], s1(x0, t));
+            }
+        }
+        fd_check(&p, &theta, 1e-5);
+    }
+
+    #[test]
+    fn steady_state_measurements() {
+        // A <-> B conserves A + B: the steady state depends on the initial state, B* = (A0 + B0) kf / (kf + kb),
+        // with A0 estimated. Measured at t = 2 and at steady state, also after pre-equilibration with kf = 0.6
+        // (pre-equilibration keeps the total).
+        let ant = "model ab
+            compartment C = 1
+            species A in C, B in C
+            J1: A -> B; kf*A
+            J2: B -> A; kb*B
+            A = 1; B = 0.5; kf = 1; kb = 0.5
+        end";
+        let ms = |c: &str, pre: &str, o: &str, t: f64| Measurement { condition: c.into(), preeq_condition: pre.into(), observable: o.into(), time: t, value: 1.0, ..Default::default() };
+        let mut meas = vec![];
+        for t in [2.0, f64::INFINITY] { for o in ["yA", "yB"] { meas.extend([ms("c", "", o, t), ms("c", "half", o, t)]); } }
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("kf", Scale::Log10, 0.01, 100.0, 1.0, true), par("kb", Scale::Log10, 0.01, 10.0, 0.5, true),
+                         par("A0", Scale::Lin, 0.1, 10.0, 1.0, true)],
+            conditions: vec![("c".into(), vec![("A".into(), Value::Par("A0".into()))]),
+                             ("half".into(), vec![("A".into(), Value::Par("A0".into())), ("kf".into(), Value::Num(0.6))])],
+            observables: vec![obs("yA", "A", "0.1", Noise::Normal, Scale::Lin), obs("yB", "B", "0.1", Noise::Normal, Scale::Lin)],
+            measurements: meas,
+        };
+        let mut p = Problem::new(def).unwrap();
+        (p.rtol, p.atol) = (1e-11, 1e-14);
+        let (kf, kb, a0) = (1.2f64, 0.7f64, 2.0f64);
+        let theta = [kf.log10(), kb.log10(), a0];
+        let y = p.simulate_measurements(&theta).unwrap();
+        let tot = a0 + 0.5;
+        let k = kf + kb;
+        // no pre-equilibration: B(t) = B* + (0.5 - B*) e^{-k t}
+        let bs = tot * kf / k;
+        let b2 = bs + (0.5 - bs) * (-k * 2.0).exp();
+        // pre-equilibrated with kf = 0.6: B(0) = tot 0.6 / (0.6 + kb), A(0) = A0 (set by the condition)
+        let bp = tot * 0.6 / (0.6 + kb);
+        let tot2 = a0 + bp;
+        let bs2 = tot2 * kf / k;
+        let b2p = bs2 + (bp - bs2) * (-k * 2.0).exp();
+        let want = [tot - b2, tot2 - b2p, b2, b2p, tot - bs, tot2 - bs2, bs, bs2];
+        for (q, (&a, &b)) in y.iter().zip(&want).enumerate() { assert!((a - b).abs() < 1e-8, "measurement {q}: {a} vs {b}"); }
+        fd_check(&p, &theta, 1e-5);
+        // a steady state of a model whose rates depend on time is not defined
+        let mut def = decay_problem(0.0);
+        def.sbml = sbml(&DECAY.replace("k2*S2", "k2*S2*(1 + time)"));
+        def.measurements[0].time = f64::INFINITY;
+        assert!(Problem::new(def).err().unwrap().contains("do not depend on time"));
+    }
+
+    #[test]
+    fn refuses_unsupported() {
+        let mut def = decay_problem(0.0);
+        def.observables[0].formula = "observableParameter1_obsA * S1".into(); // a placeholder no measurement fills
+        assert!(Problem::new(def).err().unwrap().contains("has 1 placeholder"));
+        let mut def = decay_problem(0.0);
+        def.observables[0].formula = "observableParameter2_obsA * S1".into(); // numbered from 1
+        assert!(Problem::new(def).err().unwrap().contains("observableParameter1_obsA is missing"));
+        let mut def = decay_problem(0.0);
+        def.observables[0].formula = "nope * S1".into();
+        assert!(Problem::new(def).err().unwrap().contains("unknown symbol 'nope'"));
+        let mut def = decay_problem(0.0);
+        def.conditions[0].1.push(("nope".into(), Value::Num(1.0)));
+        assert!(Problem::new(def).err().unwrap().contains("not a parameter"));
+    }
+}

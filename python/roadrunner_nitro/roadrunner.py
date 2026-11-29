@@ -3,6 +3,7 @@
 import os
 import re
 import tempfile
+import warnings
 from xml.sax.saxutils import quoteattr
 
 import numpy as np
@@ -152,6 +153,11 @@ class RoadRunner(object):
             sbml = sbml[len('file://'):]
         self._rr.load(sbml)
         self._changed()
+        eq = self._rr._equality_trigger_events()
+        if eq:
+            warnings.warn('event trigger tests equality (%s): it is true at a single instant, so the event fires only '
+                          'when an output time lands exactly on it; use >= or <= instead (e.g. time >= 20)'
+                          % ', '.join(i or '(unnamed)' for i in eq), stacklevel=2)
         if options is not None and getattr(options, 'conservedMoieties', False):
             self.conservedMoietyAnalysis = True
 
@@ -287,19 +293,42 @@ class RoadRunner(object):
             object.__setattr__(self, '_attrs', a)
         return a
 
+    def _suggest(self, name):
+        """' (did you mean ...?)' for a name close to a model id or a RoadRunner attribute, else ''."""
+        import difflib
+        if name.startswith('_'):
+            return ''
+        try:
+            ids = list(self._attr_map())
+        except Exception:  # no model loaded
+            ids = []
+        m = difflib.get_close_matches(name, ids + [a for a in dir(type(self)) if not a.startswith('_')], n=3)
+        return ' (did you mean %s?)' % ', '.join(repr(x) for x in m) if m else ''
+
+    def _selection_of(self, name):
+        """The selection behind attribute `name` (None: not a model element, or no model loaded)."""
+        try:
+            return self._attr_map().get(name)
+        except ValueError:  # no model loaded
+            return None
+
     def __getattr__(self, name):
         if not name.startswith('__') and name not in _INTERNAL:
-            sel = self._attr_map().get(name)
+            sel = self._selection_of(name)
             if sel is not None:
                 return self._rr.getValue(sel)
-        raise AttributeError("'RoadRunner' object has no attribute '%s'" % name)
+        raise AttributeError("'RoadRunner' object has no attribute '%s'%s" % (name, self._suggest(name)))
 
     def __setattr__(self, name, value):
-        if not name.startswith('__') and name not in _INTERNAL and not hasattr(type(self), name):
-            sel = self._attr_map().get(name)
-            if sel is not None:
-                return self.setValue(sel, value)
-        object.__setattr__(self, name, value)
+        """r.k1 = 0.4 sets a model value. Assigning to a name that is neither a model element nor a RoadRunner
+        attribute is an error, so a misspelled id (r.k_1 = 0.4) does not silently leave the model unchanged."""
+        if name.startswith('_') or name in _INTERNAL or hasattr(type(self), name):
+            return object.__setattr__(self, name, value)
+        sel = self._selection_of(name)
+        if sel is not None:
+            return self.setValue(sel, value)
+        raise AttributeError("'%s' is not an element of the model or an attribute of RoadRunner, so r.%s = ... would "
+                             "change nothing%s" % (name, name, self._suggest(name)))
 
     def __dir__(self):
         return sorted(set(dir(type(self))) | set(self._attr_map()))

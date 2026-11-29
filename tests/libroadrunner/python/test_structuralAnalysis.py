@@ -58,7 +58,7 @@ class StructuralAnalysisTests(RoadRunnerTest):
         testModel = self.loadTestModel(modelName)
         expected = testModel.NrMatrix()
         rr = RoadRunner(testModel.str())
-        rr.setConservedMoietyAnalysis = True
+        rr.conservedMoietyAnalysis = True  # roadrunner_nitro: was rr.setConservedMoietyAnalysis = True, an assignment to the method name that left the analysis off
         actual = rr.getNrMatrix()
         self.checkMatricesEqual(expected, actual)
 
@@ -75,7 +75,7 @@ class StructuralAnalysisTests(RoadRunnerTest):
         testModel = self.loadTestModel(modelName)
         expected = testModel.reducedStoicMatrix()
         rr = RoadRunner(testModel.str())
-        rr.setConservedMoietyAnalysis = True
+        rr.conservedMoietyAnalysis = True  # roadrunner_nitro: was rr.setConservedMoietyAnalysis = True, an assignment to the method name that left the analysis off
         actual = rr.getReducedStoichiometryMatrix()
         self.checkMatricesEqual(expected, actual)
 
@@ -110,7 +110,7 @@ class StructuralAnalysisTests(RoadRunnerTest):
         testModel = self.loadTestModel(modelName)
         expected = testModel.conservationMatrix()
         rr = RoadRunner(testModel.str())
-        rr.setConservedMoietyAnalysis = True
+        rr.conservedMoietyAnalysis = True  # roadrunner_nitro: was rr.setConservedMoietyAnalysis = True, an assignment to the method name that left the analysis off
         actual = rr.getConservationMatrix()
         self.checkMatricesEqual(expected, actual)
 

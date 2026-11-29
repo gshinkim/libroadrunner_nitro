@@ -18,7 +18,17 @@ instead; it includes this engine.
 Your existing `libroadrunner` is not touched: this package has its own name (`roadrunner_nitro`), so both can be
 installed side by side.
 
-Tested on macOS (Apple Silicon). Linux and Windows should work but are untested.
+Tested on macOS (Apple Silicon) and Windows. Linux should work but is untested.
+
+## Quick install (Python)
+
+```bash
+pip install roadrunner-nitro
+```
+
+This installs a ready-built package (`import roadrunner_nitro`); no Rust or compiler is needed. It becomes
+available with the 1.0.0 release on PyPI; until then, build it from source with the steps below. The C library
+is built from source only.
 
 ---
 
@@ -28,7 +38,7 @@ Open a terminal (macOS: the Terminal app; Windows: PowerShell) and check each of
 
 1. **git**: `git --version`. If missing: on macOS run `xcode-select --install`; on Windows get it from
    https://git-scm.com.
-2. **Python 3.9 or newer** (only needed for the Python package): `python3 --version`. If missing:
+2. **Python 3.10 or newer** (only needed for the Python package): `python3 --version`. If missing:
    https://python.org.
 3. **Rust**, which compiles the engine: `cargo --version`. If missing:
    - macOS / Linux: run `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, then close and
@@ -102,9 +112,58 @@ r.reset()                            # put S1 back to its starting amount (k1 st
 print(r.simulate(0, 10, 6))
 ```
 
-The method names are libroadrunner's: `simulate`, `steadyState`, `getCC`, `getValue`, `setValue`,
-`getFloatingSpeciesIds`, `getReactionRates`, `reset`, and so on. One difference: functions that return a matrix
-(for example the Jacobian or the stoichiometry matrix) give back three things, `(array, row names, column names)`.
+The method names are libroadrunner's: `simulate`, `steadyState`, `getCC`, `getValue`, `setValue`, `reset`, and
+so on, with the model's own lists on `r.model` (`r.model.getFloatingSpeciesIds()`, `r.model.getReactionRates()`).
+Matrices (the Jacobian, the stoichiometry matrix, control coefficients) come back as named arrays with
+`rownames` and `colnames`, as in libroadrunner.
+
+### Fit a model to data (parameter estimation, in development)
+
+`roadrunner_nitro.fit` estimates parameters from data: exact gradients, multistart least squares, and confidence
+intervals. For one time course it takes three lines:
+
+```python
+from roadrunner_nitro import fit
+
+data = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
+        'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
+r = fit.fit_model(sbml, data, ['k1', 'k2'])    # the model above (Antimony, SBML, a file or a RoadRunner)
+print(r)                                            # k1, k2 with 95% intervals
+r.plot()                                            # the data and the fitted curve (needs matplotlib)
+```
+
+The parameters are searched from 1/1000 to 1000 times their value in the model, on a log scale; the measurement
+error is estimated from the scatter of the data unless you give it (`sigma=0.5`). `data` can also be a pandas
+table or a `simulate()` result. For several experiments, or a [PEtab](https://petab.readthedocs.io) problem, use
+`fit.Problem`:
+
+```python
+p = fit.Problem.from_petab('problem.yaml')     # or build it by hand, below
+
+p = fit.Problem(sbml)
+p.add_parameter('k1', lower=1e-3, upper=1e3)   # a wide positive range is searched on a log scale
+p.add_parameter('k2', lower=1e-3, upper=1e3)
+p.add_condition('normal')                      # the model as it is
+p.add_condition('half', {'X0': 5})             # an experiment with X0 changed
+p.add_observable('S1_obs', 'S1', noise_formula='0.1')
+p.add_measurements('normal', 'S1_obs', times, values)   # your data
+p.add_measurements('half', 'S1_obs', times, values_half)
+
+r = p.fit(n_starts=20)                         # fits from 20 starting points, on all cores
+print(r)                                       # best parameters, and how many starts found them
+r = p.fit(global_method='shade')               # or search the whole range first ('pso', 'de', 'shade'),
+                                               # then refine its best points
+print(p.fisher(r.best))                        # 95% confidence intervals
+```
+
+Complete examples: `examples/python/fit_simple.py` (the shortest: two rate constants from one time course),
+`examples/python/fit_two_species.py` (two measured species, a missing value, giving the measurement error),
+`examples/python/fit_basic.py` (the whole workflow on a small model, with a plot of the fit)
+and `examples/python/fit_petab.py problem.yaml` (any PEtab problem, including fitting with scipy's optimizers
+driven by the exact gradient). The same fitting is in the C library through `rrc_fit.h` (see
+`capi/examples/fit.c`). PEtab placeholders, pre-equilibration and steady-state measurements (time `inf`) are
+supported; models with events, priors, and problems too large for forward sensitivities come later and are
+refused with a clear error until then.
 
 ---
 
@@ -254,7 +313,7 @@ Only where libroadrunner's behaves wrongly:
 - **`cargo: command not found`**: Rust isn't installed, or the terminal was opened before installing it. Do
   Step 1 again, then open a new terminal.
 - **`pip install .` fails**: read the last lines of the error. Usually Rust is missing (above) or Python is
-  older than 3.9.
+  older than 3.10.
 - **`No module named roadrunner_nitro`**: the virtual environment isn't active. Run
   `source .venv/bin/activate` (Windows: `.venv\Scripts\activate`).
 - **A C program says `Library not loaded` or `cannot open shared object file`**: it can't find the library
