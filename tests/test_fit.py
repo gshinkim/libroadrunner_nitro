@@ -468,6 +468,11 @@ def test_priors():
         assert g[k] == pytest.approx((p.objective(th + e) - p.objective(th - e)) / 2e-6, rel=1e-5, abs=1e-6)
     with pytest.raises(ValueError):
         fit.Problem.from_antimony(MODEL).add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('gauss', 0, 1))
+    # max_nfev caps every local start, L-BFGS-B (this problem) as well as least squares
+    capped = p.fit(n_starts=3, seed=0, max_nfev=4)
+    assert all(1 <= n <= 4 for n in capped.nfev) and max(p.fit(n_starts=3, seed=0).nfev) > 4
+    capped = problem().fit(n_starts=3, seed=0, max_nfev=4)
+    assert all(1 <= n <= 4 for n in capped.nfev)
 
 
 def test_fit_model_problem_carries_the_estimated_error():

@@ -224,6 +224,7 @@ impl PyFitProblem {
         let mut o = FitOptions { n_starts, seed, threads, x0, global, polish,
                                  global_opts: GlobalOptions { population, max_evals, ..Default::default() }, ..Default::default() };
         (o.trf.ftol, o.trf.xtol, o.trf.gtol, o.trf.max_nfev) = (ftol, xtol, gtol, max_nfev);
+        o.lbfgsb.max_fev = max_nfev; // the cap per local start, whichever local method the problem uses
         let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
         let progress = |done: usize, total: usize, best: f64| -> bool {
             let Some(cb) = &callback else { return false };

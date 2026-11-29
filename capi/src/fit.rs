@@ -318,7 +318,7 @@ pub unsafe extern "C" fn fitSetOption(o: FitOptionsHandle, name: *const c_char, 
             "ftol" => o.trf.ftol = tol()?,
             "xtol" => o.trf.xtol = tol()?,
             "gtol" => o.trf.gtol = tol()?,
-            "max_nfev" => o.trf.max_nfev = count("max_nfev")?,
+            "max_nfev" => { let v = count("max_nfev")?; o.trf.max_nfev = v; o.lbfgsb.max_fev = v; }
             "population" => o.global_opts.population = count("population")?,
             "max_evals" => o.global_opts.max_evals = count("max_evals")?,
             "polish" => o.polish = value != 0.0,

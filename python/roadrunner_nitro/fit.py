@@ -321,7 +321,7 @@ class Problem:
         least 10 000).
 
         x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters). callback(finished, total, best) runs after each start, and during a search after each
+        parameters for least squares, 50 000 for L-BFGS-B). callback(finished, total, best) runs after each start, and during a search after each
         generation (evaluations, budget, best); returning True cancels (running starts stop after their current
         iteration and keep their best point). The same seed gives the same result, to the last bit, whatever the
         number of threads.
