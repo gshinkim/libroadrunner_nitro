@@ -50,6 +50,14 @@ Fit of 2 parameters to 10 data points (9 of 10 starts reached the best fit)
   AIC 27.2125, AICc 31.2125, BIC 28.1202
 \end{lstlisting}
 
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{first_fit}
+\caption{\code{result.plot()} for the first fit: the measurements of \code{S1} as points and the fitted model as
+a line.}
+\label{fig:firstfit}
+\end{figure}
+
 The data were made with $k_1 = 0.5$ and $k_2 = 0.2$ plus noise, and the fit comes out close to those values.
 The values $k_1 = k_2 = 1$ in the model are only where the search starts. The output reads as follows.
 
@@ -345,6 +353,14 @@ Fit of 3 parameters to 21 data points (10 of 10 starts reached the best fit)
   AIC 4.96327, AICc 7.46327, BIC 9.14136
 \end{lstlisting}
 
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{two_species}
+\caption{\code{result.plot()} with two measured species: each has its own colour, data as points and fit as a
+line. \code{S2} at time 9 was not measured.}
+\label{fig:twospecies}
+\end{figure}
+
 The data were made with $k_1 = 0.5$, $k_2 = 0.3$, $k_3 = 0.1$ and noise of standard deviation 0.3. The
 \code{nan} marks a value that was not measured: \code{S2} at time 9 is skipped. \code{result.plot()} draws both
 species.
@@ -465,6 +481,13 @@ Fit of 3 parameters to 100 data points (5 of 10 starts reached the best fit)
   AIC -522.749, AICc -522.328, BIC -512.329
 \end{lstlisting}
 
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{damped_cosine}
+\caption{The damped cosine fitted as a model: 100 noisy points and the fitted function.}
+\label{fig:dampedcos}
+\end{figure}
+
 The fit recovers the values the data were made from ($a = 0.5$, $k = 4$, $b = 0.3$) and the noise (0.02), and
 the estimates are lmfit's. So are the standard errors: \code{result.stderr} gives 0.0036, 0.0053 and 0.0031, as
 lmfit prints. The printout's +/- is the half-width of the 95\% interval instead, about twice as large. The AIC
@@ -563,6 +586,14 @@ Fit of 2 parameters to 8 data points (10 of 10 starts reached the best fit)
   measurement error estimated from the scatter of the data: 0.05053
   AIC -21.3604, AICc -15.3604, BIC -21.122
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{against_x}
+\caption{\code{result.plot()} against x for the two examples of this section: the Michaelis-Menten rate
+against the substrate concentration, and the steady state of \code{P} against the ligand dose.}
+\label{fig:againstx}
+\end{figure}
 
 The steady state is $P = (V_m/k_d)\,L/(K + L)$, and the data were made with $V_m = 4$, $K = 2$, $k_d = 0.5$
 and noise of standard deviation about 0.05. Only the ratio $V_m/k_d$ shows in a steady state, so $k_d$ is held at its
@@ -983,6 +1014,16 @@ print(p.profile(r.best))            # all 9 parameters: 2.4 s on 10 cores
   sd_rSTAT5A_rel: [2.2794, 4.74902]
 \end{lstlisting}
 
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{profiles}
+\caption{\code{p.profile(r.best).plot()} for the Boehm problem: the rise of the objective as each parameter is
+moved from the optimum, with the others re-fitted, against the threshold of 1.92 (dashed). Where a profile
+crosses the threshold the interval ends. \code{k\_exp\_hetero} stays below it all the way to its lower bound,
+and \code{k\_imp\_homo} to its upper bound: the data do not bound them on those sides.}
+\label{fig:profiles}
+\end{figure}
+
 \paragraph{Reading the output.} Seven parameters have closed intervals: the data determine them. The data bound
 \code{k\_exp\_hetero} only from above and \code{k\_imp\_homo} only from below. On the open side the profile stays
 below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
@@ -1070,6 +1111,15 @@ print(b)
   sd_pSTAT5B_rel: [3.89267, 8.8142]
   sd_rSTAT5A_rel: [1.92389, 4.16275]
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{bootstrap}
+\caption{\code{b.plot()}: histograms of the 1000 bootstrap estimates of each parameter, with the fit (solid)
+and the 95\% interval (dashed). \code{k\_exp\_hetero} and \code{k\_imp\_homo} pile up at their bounds, where the
+fit sits; their profiles in figure~\ref{fig:profiles} show the data do not bound them there.}
+\label{fig:bootstrap}
+\end{figure}
 
 \paragraph{Two kinds of replicate.} \code{kind} chooses how the replicate data sets are made:
 
@@ -1235,6 +1285,14 @@ Fit of 3 parameters to 10 data points (10 of 10 starts reached the best fit)
   measurement error estimated from the scatter of the data: 0.83
   AIC 29.0846, AICc 37.0846, BIC 30.2949
 \end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{compare_models}
+\caption{The first fit's data with both models fitted. The two curves are almost the same; the information
+criteria decide that the extra parameter of the Michaelis-Menten model is not worth it.}
+\label{fig:compare}
+\end{figure}
 
 The first-order model scored AIC 27.2 and AICc 31.2; the Michaelis--Menten model scores 29.1 and 37.1. The
 extra parameter does not pay for itself, and the intervals show why: with $K_m$ far above the concentrations of

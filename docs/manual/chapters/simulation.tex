@@ -79,8 +79,23 @@ is twice \code{'[S1]'}. The default selections are concentrations. The attribute
 exception: it is the concentration (section~\ref{sec:values}).
 
 \paragraph{Using the result.} A column is read by its name, \code{result['S1']}, and \code{result.colnames} lists
-the names. \code{r.plot()} plots the last time course with matplotlib, one line per column against the first,
-and \code{r.getSimulationData()} returns it again.
+the names. \code{r.plot()} plots the last time course with matplotlib, one line per column against the first
+(figure~\ref{fig:timecourse}), and \code{r.getSimulationData()} returns it again. A plot needs more points than
+the five above:
+
+\begin{lstlisting}[language=Python]
+r.reset()
+r.simulate(0, 30, 301, ['time', 'S1', 'S2'])
+r.plot()
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{time_course}
+\caption{\code{r.plot()} of the linear pathway: \code{S1} rises to its steady state of 25, and \code{S2}, made
+from it, to 12.5.}
+\label{fig:timecourse}
+\end{figure}
 
 \paragraph{Where a simulation starts.} The model is left at the end time: a second \code{simulate} continues from
 the state the first one ended in, unless you reset the model (below). This holds for
@@ -102,7 +117,7 @@ Values are read and set by id. The simplest way, and the one we recommend, is to
 \begin{lstlisting}[language=Python]
 r.k2 = 0.3          # change a parameter
 r.k2                # 0.3
-r.S1                # 24.542..., the current concentration of S1
+r.S1                # the current concentration of S1
 r.J2                # the current rate of reaction J2
 r.reset()           # back to the initial state; parameter changes are kept
 r.resetAll()        # initial state and the model's own parameter values
