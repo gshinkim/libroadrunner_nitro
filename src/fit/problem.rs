@@ -1238,6 +1238,16 @@ impl Problem {
     /// weight 1). The objective is the weighted sum of the measurements' terms; residuals and Jacobian rows are
     /// scaled by the square root of the weight, so 0.5 |res|^2 keeps matching the weighted objective.
     pub fn evaluate_data(&self, theta: &[f64], grad: bool, res: bool, data: Option<&Data>) -> Result<Eval, String> {
+        self.eval_inner(theta, grad, res, res, data)
+    }
+
+    /// The objective and the residuals at theta without their Jacobian: one simulation, no sensitivities (an
+    /// optimizer's trial point). `jac` is empty. Least-squares problems only.
+    pub fn evaluate_residuals(&self, theta: &[f64], data: Option<&Data>) -> Result<Eval, String> {
+        self.eval_inner(theta, false, true, false, data)
+    }
+
+    fn eval_inner(&self, theta: &[f64], grad: bool, res: bool, jac: bool, data: Option<&Data>) -> Result<Eval, String> {
         if res && !self.least_squares { return Err("residuals need normal noise that depends on no free parameter".into()); }
         if let Some(d) = data {
             let nm = self.measurements.len();
@@ -1246,15 +1256,17 @@ impl Problem {
         let nf = self.free.len();
         let stride = 2 + 2 * nf;
         self.with_scratch(|s| {
-            self.run(theta, grad || res, s)?;
+            self.run(theta, grad || jac, s)?;
             let nm = self.measurements.len();
             let mut e = Eval { nllh: 0.0, ..Default::default() };
             if grad { e.grad = vec![0.0; nf]; }
-            if res { e.res = Vec::with_capacity(nm); e.jac = Vec::with_capacity(nm * nf); }
+            if res { e.res = Vec::with_capacity(nm); }
+            if jac { e.jac = Vec::with_capacity(nm * nf); }
             for (q, ms) in self.measurements.iter().enumerate() {
                 let (value, w) = data.map_or((ms.value, 1.0), |d| (d.values[q], d.weights[q]));
                 if w == 0.0 {
-                    if res { e.res.push(0.0); e.jac.extend(std::iter::repeat_n(0.0, nf)); }
+                    if res { e.res.push(0.0); }
+                    if jac { e.jac.extend(std::iter::repeat_n(0.0, nf)); }
                     continue;
                 }
                 let (ci, k) = self.loc[q];
@@ -1290,7 +1302,7 @@ impl Problem {
                 if res {
                     let sw = w.sqrt();
                     e.res.push(sw * r / sig);
-                    e.jac.extend((0..nf).map(|f| sw * dh * dy[f] / sig));
+                    if jac { e.jac.extend((0..nf).map(|f| sw * dh * dy[f] / sig)); }
                 }
             }
             for &(f, pr) in &self.priors {
@@ -1301,7 +1313,7 @@ impl Problem {
                 if res && pr.is_normal() {
                     let (x, dx) = pr.arg(self.params[self.free[f]].scale, theta[f]);
                     e.res.push((x - pr.a) / pr.b);
-                    e.jac.extend((0..nf).map(|g| if g == f { dx / pr.b } else { 0.0 }));
+                    if jac { e.jac.extend((0..nf).map(|g| if g == f { dx / pr.b } else { 0.0 })); }
                 }
             }
             e.nllh += e.prior;

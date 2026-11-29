@@ -178,7 +178,7 @@ pub type Progress<'a> = &'a (dyn Fn(usize, usize, f64) -> bool + Sync);
 struct Lsq<'a> { p: &'a Problem, w: Watch<'a> }
 
 impl Residuals for Lsq<'_> {
-    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.w.note(self.p.evaluate(x, false, true), |e| e.nllh).map(|e| e.res) }
+    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.w.note(self.p.evaluate_residuals(x, None), |e| e.nllh).map(|e| e.res) }
     fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
         self.w.note(self.p.evaluate(x, false, true), |e| e.nllh).map(|e| (e.res, e.jac))
     }

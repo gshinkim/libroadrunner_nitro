@@ -89,7 +89,7 @@ pub struct Bootstrap {
 struct Wrap<'a> { p: &'a Problem, d: &'a Data, stop: &'a AtomicBool }
 
 impl Residuals for Wrap<'_> {
-    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.p.evaluate_data(x, false, true, Some(self.d)).ok().map(|e| e.res) }
+    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.p.evaluate_residuals(x, Some(self.d)).ok().map(|e| e.res) }
     fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> { self.p.evaluate_data(x, false, true, Some(self.d)).ok().map(|e| (e.res, e.jac)) }
     fn cancel(&self, _nit: usize, _cost: f64) -> bool { self.stop.load(Ordering::Relaxed) }
 }

@@ -128,7 +128,7 @@ impl Fixed<'_> {
 }
 
 impl Residuals for Fixed<'_> {
-    fn res(&self, y: &[f64]) -> Option<Vec<f64>> { self.p.evaluate(&self.full(y), false, true).ok().map(|e| e.res) }
+    fn res(&self, y: &[f64]) -> Option<Vec<f64>> { self.p.evaluate_residuals(&self.full(y), None).ok().map(|e| e.res) }
     fn res_jac(&self, y: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
         let e = self.p.evaluate(&self.full(y), false, true).ok()?;
         let n = y.len() + 1;
