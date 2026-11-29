@@ -452,13 +452,16 @@ the values expected for normal errors.}
 
 \code{residuals()} returns one array per measured quantity, laid out like the data: \code{r['S1'][i]} belongs to
 \code{data['time'][i]}, and a value missing in the data (\code{nan}) is \code{nan} here too. The residual at
-time 0 is exactly 0 because both the data and the model start at 0. The others show no trend
-(figure~\ref{fig:residuals}), so this model describes these data.
+time 0 is exactly 0 because both the data and the model start at 0. The others show no clear trend
+(figure~\ref{fig:residuals}); the short runs on one side, from time 4 to 10 and from 15 to 25, are of the kind
+ten noisy points often show by chance. The data are consistent with this model, as they should be: they were
+made from it.
 
 \paragraph{Standardized residuals.} With \code{standardized=True} each residual is divided by the measurement
 error (the one given, or the estimated one). They then have no units, so quantities measured on different scales
 can be compared, and when model and error fit the data they scatter about 0 with a standard deviation of about 1:
-roughly 95\% fall between $-2$ and 2, the dashed lines in the plot. For an observable on a log scale (a PEtab
+roughly 95\% fall between $-2$ and 2, the dashed lines that \code{plot\_residuals(standardized=True)} draws
+against time or against the fitted value. For an observable on a log scale (a PEtab
 \code{log} or \code{log10} transformation) the standardized residual is taken on that scale.
 
 \paragraph{The plots.} \code{plot\_residuals(kind=...)} draws one colour per measured quantity:
