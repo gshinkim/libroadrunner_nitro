@@ -181,6 +181,17 @@ def test_multistart_recovers_and_is_deterministic():
     assert 'best objective' in repr(r)
 
 
+def test_log_scale_zero_message():
+    # a log-scale parameter at 0 (log 0 = -inf): the message names the cause, not a missing nominal value
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 0.0)
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    with pytest.raises(RuntimeError, match="'k1' is 0 or negative.*log10 scale"):
+        q.objective(q.nominal)
+
+
 def test_on_eval_progress():
     p = problem()
     seen = {}

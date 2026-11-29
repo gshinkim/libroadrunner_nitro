@@ -1212,8 +1212,15 @@ impl Problem {
     fn run(&self, theta: &[f64], grad: bool, s: &mut Scratch) -> Result<(), String> {
         if theta.len() != self.free.len() { return Err(format!("expected {} parameter values, got {}", self.free.len(), theta.len())); }
         if let Some(f) = theta.iter().position(|v| !v.is_finite()) {
-            let id = &self.params[self.free[f]].id;
-            return Err(format!("parameter '{id}' is {} (an estimated parameter that is not in the model needs a nominal value)", theta[f]));
+            let (id, scale) = (&self.params[self.free[f]].id, self.params[self.free[f]].scale);
+            return Err(if theta[f].is_nan() {
+                format!("parameter '{id}' has no value: an estimated parameter that is not in the model needs a nominal value")
+            } else if theta[f] == f64::NEG_INFINITY && scale != Scale::Lin {
+                format!("parameter '{id}' is 0 or negative, which has no logarithm: on its {} scale it needs a positive \
+                         nominal value or start", scale.name())
+            } else {
+                format!("parameter '{id}' is {}", theta[f])
+            });
         }
         let Scratch { pv, dpv, conds } = s;
         for (j, p) in self.params.iter().enumerate() { pv[j] = p.nominal; dpv[j] = 0.0; }
