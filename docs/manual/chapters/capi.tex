@@ -113,6 +113,8 @@ Profiles & \code{fitProfile}, \code{fitGetNumProfiles}, \code{fitGetProfileInfo}
   \code{fitGetProfileInterval}, \code{fitGetProfileEndMessage}, \code{fitFreeProfile} \\
 Bootstrap & \code{fitBootstrap}, \code{fitGetBootstrapReplicates}, \code{fitGetBootstrapIntervals},
   \code{fitFreeBootstrap} \\
+Prediction bands & \code{fitCreatePrediction}, \code{fitGetPredictionValues}, \code{fitGetPredictionBandsLinear},
+  \code{fitGetPredictionBandsEnsemble}, \code{fitFreePrediction} (section~\ref{sec:bands}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -189,6 +191,26 @@ freeMatrix(bi);
 fitFreeBootstrap(b);
 \end{lstlisting}
 
+\subsection{Prediction bands}
+
+A prediction is a set of outputs (observable ids or formulas over model symbols) at a set of times in one
+condition (section~\ref{sec:bands}). Linearized bands take a covariance, usually \code{fitFisherCovariance} at
+the fit; ensemble bands take parameter vectors, such as the bootstrap estimates (the columns after the first two
+of \code{fitGetBootstrapReplicates}):
+
+\begin{lstlisting}[language=C]
+const char* outputs[] = {"S1_obs", "2*S1"};      /* an observable and a formula */
+double times[101];
+for (int i = 0; i <= 100; i++) times[i] = 0.3 * i;
+FitPredictionHandle h = fitCreatePrediction(p, "half", NULL, 2, outputs, 101, times);
+RRDoubleMatrixPtr cov = fitFisherCovariance(p, x->Data, x->Count);
+RRDoubleMatrixPtr bands = fitGetPredictionBandsLinear(h, x->Data, x->Count, cov->Data, 0.95);
+/* row k: time, output index, value, sd, lower, upper */
+freeMatrix(bands);
+freeMatrix(cov);
+fitFreePrediction(h);
+\end{lstlisting}
+
 \subsection{Matrix layouts}
 
 Results come back as row-major matrices, all values on the parameters' scales:
@@ -210,6 +232,10 @@ Function & One row per \ldots, columns \\
   measurement, simulation, sigma, residual (measurement minus simulation), standardized residual; the
   observable and condition of each row from \code{fitGetMeasurementObservableIds} and
   \code{fitGetMeasurementConditionIds} \\
+\code{fitGetPredictionValues} & time: the time, then each output \\
+\code{fitGetPredictionBandsLinear} & point (time-major: every output at the first time, then the next): time,
+  output index, value, standard deviation, lower, upper \\
+\code{fitGetPredictionBandsEnsemble} & point, in the same order: time, output index, median, lower, upper \\
 \bottomrule
 \end{tabularx}
 \end{center}

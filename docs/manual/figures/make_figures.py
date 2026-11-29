@@ -71,6 +71,13 @@ def residuals():
     save('residuals', (9.0, 3.4))
 
 
+def bands():
+    """Section 4.1.x: the first fit with its 95% prediction band."""
+    result = fit.fit_model(FIRST_MODEL, FIRST_DATA, ['k1', 'k2'])
+    result.plot(bands='linear')
+    save('bands')
+
+
 def two_species():
     """Section 4.1.7: two measured species."""
     nan = float('nan')
@@ -157,6 +164,7 @@ if __name__ == '__main__':
     time_course()
     first_fit()
     residuals()
+    bands()
     two_species()
     damped_cosine()
     against_x()
