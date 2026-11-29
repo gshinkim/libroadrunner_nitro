@@ -653,7 +653,7 @@ def test_residual_table():
 
 
 def test_fit_model_residuals_and_plots():
-    import matplotlib
+    matplotlib = pytest.importorskip('matplotlib')
     matplotlib.use('Agg')
     y = Y10.copy()
     y[3] = np.nan
