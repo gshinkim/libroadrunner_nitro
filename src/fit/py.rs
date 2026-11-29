@@ -1,7 +1,7 @@
 //! Python binding of the fitting core: `roadrunner_nitro.core.FitProblem`. The public, documented layer is
 //! python/roadrunner_nitro/fit.py; this class takes and returns plain values and numpy arrays.
 use super::global::{Global, GlobalOptions};
-use super::optimize::{fisher, fit, FitOptions};
+use super::optimize::{fisher, fit_observed, FitOptions};
 use super::bootstrap::{bootstrap, BootstrapOptions, Kind};
 use super::predict::{PredPoint, Prediction};
 use super::profile::{profile, ProfileOptions};
@@ -211,13 +211,14 @@ impl PyFitProblem {
 
     /// Multistart least squares, or a global method then local polishing. callback(finished, total, best) is
     /// called after each start, and during a global stage after each generation (evaluations, budget, best), from
-    /// a worker thread holding the GIL; a true return value cancels. Returns a dict of per-start results, best first.
+    /// a worker thread holding the GIL; a true return value cancels. on_eval(start, nfev, value) is called after every
+    /// evaluation of a local start (progress inside long starts), likewise. Returns a dict of per-start results, best first.
     #[pyo3(signature = (n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
-                        global_method=None, population=0, max_evals=0, polish=true))]
+                        global_method=None, population=0, max_evals=0, polish=true, on_eval=None))]
     #[allow(clippy::too_many_arguments)]
     fn fit<'py>(&mut self, py: Python<'py>, n_starts: usize, seed: u64, threads: usize, x0: Option<Vec<f64>>, ftol: f64, xtol: f64,
                 gtol: f64, max_nfev: usize, callback: Option<Py<PyAny>>, global_method: Option<String>, population: usize,
-                max_evals: usize, polish: bool) -> PyResult<Bound<'py, PyDict>> {
+                max_evals: usize, polish: bool, on_eval: Option<Py<PyAny>>) -> PyResult<Bound<'py, PyDict>> {
         if n_starts == 0 { return Err(verr("n_starts must be >= 1".into())); }
         let global = global_method.as_deref().map(Global::parse).transpose().map_err(verr)?;
         let p = self.get()?;
@@ -233,7 +234,15 @@ impl PyFitProblem {
                 Err(e) => { cb_err.lock().unwrap().get_or_insert(e); true }
             })
         };
-        let r = py.detach(|| fit(p, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
+        let eval_cb = |start: usize, nfev: usize, value: f64| -> bool {
+            let Some(cb) = &on_eval else { return false };
+            Python::attach(|py| match cb.call1(py, (start, nfev, value)).and_then(|r| r.is_truthy(py)) {
+                Ok(stop) => stop,
+                Err(e) => { cb_err.lock().unwrap().get_or_insert(e); true }
+            })
+        };
+        let r = py.detach(|| fit_observed(p, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync)),
+                                          on_eval.is_some().then_some(&eval_cb as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
             .map_err(verr)?;
         if let Some(e) = cb_err.into_inner().unwrap() { return Err(e); }
         let (ns, n) = (r.starts.len(), r.ids.len());

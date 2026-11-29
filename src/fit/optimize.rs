@@ -6,7 +6,7 @@ use super::trf::{trf, Residuals, Status, TrfOptions};
 use crate::model::Rng;
 use nalgebra::{DMatrix, SymmetricEigen};
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Clone, Debug)]
 pub struct FitOptions {
@@ -55,11 +55,32 @@ impl Method {
     }
 }
 
-struct Nllh<'a> { p: &'a Problem, stop: &'a AtomicBool }
+/// Per-evaluation progress of the local starts: (start index, evaluations of that start so far, objective of this
+/// evaluation; infinity if it failed) -> true cancels. Called from the worker running the start, after every
+/// evaluation (trial points included, so the best so far is the running minimum).
+pub type EvalProgress<'a> = &'a (dyn Fn(usize, usize, f64) -> bool + Sync);
+
+/// Counts one start's evaluations and reports each to the EvalProgress callback.
+struct Watch<'a> { start: usize, n: AtomicUsize, on_eval: Option<EvalProgress<'a>>, stop: &'a AtomicBool }
+
+impl Watch<'_> {
+    fn note<T>(&self, r: Result<T, String>, f: impl Fn(&T) -> f64) -> Option<T> {
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(cb) = self.on_eval {
+            let v = r.as_ref().map_or(f64::INFINITY, &f);
+            if cb(self.start, n, v) { self.stop.store(true, Ordering::Relaxed); }
+        }
+        r.ok()
+    }
+}
+
+struct Nllh<'a> { p: &'a Problem, w: Watch<'a> }
 
 impl Objective for Nllh<'_> {
-    fn eval(&self, x: &[f64]) -> Option<(f64, Vec<f64>)> { self.p.evaluate(x, true, false).ok().map(|e| (e.nllh, e.grad)) }
-    fn cancel(&self, _nit: usize, _f: f64) -> bool { self.stop.load(Ordering::Relaxed) }
+    fn eval(&self, x: &[f64]) -> Option<(f64, Vec<f64>)> {
+        self.w.note(self.p.evaluate(x, true, false), |e| e.nllh).map(|e| (e.nllh, e.grad))
+    }
+    fn cancel(&self, _nit: usize, _f: f64) -> bool { self.w.stop.load(Ordering::Relaxed) }
 }
 
 #[derive(Clone, Debug)]
@@ -154,12 +175,14 @@ impl FitResult {
 /// running finish their current iteration and keep their best point.
 pub type Progress<'a> = &'a (dyn Fn(usize, usize, f64) -> bool + Sync);
 
-struct Lsq<'a> { p: &'a Problem, stop: &'a AtomicBool }
+struct Lsq<'a> { p: &'a Problem, w: Watch<'a> }
 
 impl Residuals for Lsq<'_> {
-    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.p.evaluate(x, false, true).ok().map(|e| e.res) }
-    fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> { self.p.evaluate(x, false, true).ok().map(|e| (e.res, e.jac)) }
-    fn cancel(&self, _nit: usize, _cost: f64) -> bool { self.stop.load(Ordering::Relaxed) }
+    fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.w.note(self.p.evaluate(x, false, true), |e| e.nllh).map(|e| e.res) }
+    fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
+        self.w.note(self.p.evaluate(x, false, true), |e| e.nllh).map(|e| (e.res, e.jac))
+    }
+    fn cancel(&self, _nit: usize, _cost: f64) -> bool { self.w.stop.load(Ordering::Relaxed) }
 }
 
 /// Latin hypercube sample of n points in the box [lb, ub] (finite bounds), from one seeded stream.
@@ -180,7 +203,11 @@ pub fn latin_hypercube(n: usize, lb: &[f64], ub: &[f64], seed: u64) -> Vec<Vec<f
 
 /// Multistart trust-region reflective least squares. Each start is independent and deterministic, so the
 /// result for a given seed does not depend on the number of threads.
-pub fn fit(p: &Problem, o: &FitOptions, progress: Option<Progress>) -> Result<FitResult, String> {
+pub fn fit(p: &Problem, o: &FitOptions, progress: Option<Progress>) -> Result<FitResult, String> { fit_observed(p, o, progress, None) }
+
+/// `fit`, with `on_eval` also called after every evaluation of the local starts (see EvalProgress): progress
+/// inside a start, for long fits whose starts take hours.
+pub fn fit_observed(p: &Problem, o: &FitOptions, progress: Option<Progress>, on_eval: Option<EvalProgress>) -> Result<FitResult, String> {
     let least_squares = match o.method {
         Method::Auto => p.least_squares,
         Method::LeastSquares if !p.least_squares => {
@@ -230,12 +257,12 @@ pub fn fit(p: &Problem, o: &FitOptions, progress: Option<Progress>) -> Result<Fi
             let s = if stop.load(Ordering::Relaxed) {
                 StartResult { start: i, x0: x0.clone(), x: x0.clone(), nllh: f64::INFINITY, nfev: 0, njev: 0, nit: 0, status: Status::Cancelled }
             } else if least_squares {
-                let r = trf(&Lsq { p, stop: &stop }, x0, &lb, &ub, &o.trf);
+                let r = trf(&Lsq { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.trf);
                 // nllh from the objective itself (cost + the constant terms)
                 let nllh = if r.status == Status::Failed { f64::INFINITY } else { p.evaluate(&r.x, false, false).map_or(f64::INFINITY, |e| e.nllh) };
                 StartResult { start: i, x0: x0.clone(), x: r.x, nllh, nfev: r.nfev, njev: r.njev, nit: r.nit, status: r.status }
             } else {
-                let r = lbfgsb(&Nllh { p, stop: &stop }, x0, &lb, &ub, &o.lbfgsb);
+                let r = lbfgsb(&Nllh { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.lbfgsb);
                 let status = match r.status {
                     LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval,
                     LbfgsbStatus::Gtol => Status::Gtol, LbfgsbStatus::Ftol => Status::Ftol,

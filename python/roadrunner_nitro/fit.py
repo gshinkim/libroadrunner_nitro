@@ -310,7 +310,7 @@ class Problem:
     # ------------------------------------------------------------ fitting and uncertainty
 
     def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
-            global_method=None, population=0, max_evals=0, polish=True):
+            global_method=None, population=0, max_evals=0, polish=True, on_eval=None):
         """Multistart local fitting from Latin hypercube starts within the bounds (trust-region least squares, or
         L-BFGS-B for problems that are not least squares).
 
@@ -321,14 +321,16 @@ class Problem:
         least 10 000).
 
         x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters for least squares, 50 000 for L-BFGS-B). callback(finished, total, best) runs after each start, and during a search after each
-        generation (evaluations, budget, best); returning True cancels (running starts stop after their current
-        iteration and keep their best point). The same seed gives the same result, to the last bit, whatever the
+        parameters for least squares, 50 000 for L-BFGS-B). callback(finished, total, best) runs after each start,
+        and during a search after each generation (evaluations, budget, best); returning True cancels (running
+        starts stop after their current iteration and keep their best point). on_eval(start, nfev, value) runs
+        after every evaluation of a local start (value: that evaluation's objective, trial points included; inf if
+        it failed), for progress inside long starts; returning True cancels likewise. The same seed gives the same result, to the last bit, whatever the
         number of threads.
         """
         x0 = None if x0 is None else [float(v) for v in np.asarray(x0, dtype=float).ravel()]
         d = self._p.fit(int(n_starts), int(seed), int(threads), x0, ftol, xtol, gtol, int(max_nfev), callback,
-                        global_method, int(population), int(max_evals), bool(polish))
+                        global_method, int(population), int(max_evals), bool(polish), on_eval)
         return FitResult(problem=self, **d)
 
     def profile(self, theta, level=0.95, params=None, max_points=100, threads=0, callback=None):

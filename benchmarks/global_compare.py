@@ -13,7 +13,8 @@ when its best objective is within --tol of the best any run found on that proble
 it is within --tol of (or below) the objective at the published parameters.
 
 Each problem runs in a child process stopped at --timeout seconds. The log shows its progress as it goes (each
-finished start; a global stage every 30 s), and the output file is rewritten after every problem. A problem stopped
+finished start; a global stage every 30 s; inside the local starts, an "evals" line every 30 s with evaluations
+so far, the cap per start if any, and the best objective seen), and the output file is rewritten after every problem. A problem stopped
 at the limit keeps its finished runs, and the run it was in is recorded as partial (starts done, best so far).
 
 usage: python benchmarks/global_compare.py <collection>/problems [--only NAME ...] [--seeds 3] [--starts 20]
@@ -74,14 +75,28 @@ def run_problem(name, root, seeds, starts, polish, methods=METHODS, max_nfev=0):
                     emit('progress', method=m, seed=s, done=done, total=total, best=best, s=now - t)
                 return False
 
+            ev = {'n': 0, 'best': float('inf'), 'last': 0.0}  # evaluations of the local starts, all starts together
+
+            def on_eval(start, nfev, value, m=m, s=s, t=t, ev=ev):
+                # inside the local starts: evaluations so far and the best objective seen, every PROGRESS_EVERY s
+                ev['n'] += 1
+                ev['best'] = min(ev['best'], value)
+                now = time.perf_counter()
+                if now - ev['last'] >= PROGRESS_EVERY:
+                    ev['last'] = now
+                    emit('evals', method=m, seed=s, evals=ev['n'], cap_per_start=max_nfev or None,
+                         best=ev['best'] if ev['best'] < float('inf') else None, s=now - t)
+                return False
+
             emit('progress', method=m, seed=s, done=0, total=starts if m == 'multistart' else None, best=None, s=0.0)
             try:
                 if m == 'nominal':
-                    r = p.fit(n_starts=1, seed=s, x0=p.nominal, max_nfev=max_nfev, callback=progress)
+                    r = p.fit(n_starts=1, seed=s, x0=p.nominal, max_nfev=max_nfev, callback=progress, on_eval=on_eval)
                 elif m == 'multistart':
-                    r = p.fit(n_starts=starts, seed=s, max_nfev=max_nfev, callback=progress)
+                    r = p.fit(n_starts=starts, seed=s, max_nfev=max_nfev, callback=progress, on_eval=on_eval)
                 else:
-                    r = p.fit(n_starts=polish, seed=s, global_method=m, max_nfev=max_nfev, callback=progress)
+                    r = p.fit(n_starts=polish, seed=s, global_method=m, max_nfev=max_nfev, callback=progress,
+                              on_eval=on_eval)
                 g = r.global_stage or {}
                 emit('run', method=m, seed=s, best=r.best_value, s=time.perf_counter() - t,
                      global_best=g.get('best'), global_nfev=g.get('nfev'), global_generations=g.get('generations'),
@@ -102,7 +117,7 @@ def run_child(cmd, timeout, name):
         for line in proc.stdout:
             line = line.rstrip('\n')
             lines.append(line)
-            if line.startswith('{"event": "progress"') or line.startswith('{"event": "run"'):
+            if line.startswith(('{"event": "progress"', '{"event": "run"', '{"event": "evals"')):
                 print(f'  {name}: {line}', flush=True)
             elif line and not line.startswith('{'):
                 print(f'  {name} (stderr): {line}', flush=True)

@@ -181,6 +181,24 @@ def test_multistart_recovers_and_is_deterministic():
     assert 'best objective' in repr(r)
 
 
+def test_on_eval_progress():
+    p = problem()
+    seen = {}
+    r = p.fit(n_starts=3, seed=1, threads=1, on_eval=lambda st, n, v: seen.setdefault(st, []).append((n, v)) and False)
+    assert sorted(seen) == [0, 1, 2]
+    for st, calls in seen.items():
+        assert [n for n, _ in calls] == list(range(1, len(calls) + 1))  # counted per start, one by one
+        assert all(np.isfinite(v) for _, v in calls)
+    by_start = dict(zip(r.start, zip(r.nfev, r.njev)))
+    for st, calls in seen.items():
+        # every residual and Jacobian evaluation (least squares counts the first one in both nfev and njev)
+        assert len(calls) == by_start[st][0] + by_start[st][1] - 1
+    assert min(v for c in seen.values() for _, v in c) == pytest.approx(r.best_value, rel=1e-9)
+    # returning True cancels: the start ends after its current iteration
+    stopped = p.fit(n_starts=1, seed=1, on_eval=lambda st, n, v: n >= 2)
+    assert stopped.nit[0] == 1 < max(r.nit)
+
+
 def test_dataframes():
     pd = pytest.importorskip('pandas')
     p = problem(noise=0.05)
