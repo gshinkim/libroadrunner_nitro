@@ -1572,6 +1572,13 @@ impl Model {
         Ok(())
     }
 
+    /// Every event's trigger value at the state in w and time t (as the trigger state a later run continues from).
+    pub fn trigger_values(&self, w: &mut Work, t: f64) -> Vec<bool> {
+        let Work { ra, s, hist, .. } = w;
+        self.aux_at(hist, ra, s, t);
+        self.events.iter().map(|ev| ra[ev.trig as usize] != 0.0).collect()
+    }
+
     /// Reset event bookkeeping for a run starting at t0 (trigger state before t0 = initialValue).
     pub fn events_reset(&self, w: &mut Work) {
         w.hist.clear(); // a fresh run: delay() sees the initial state before it
@@ -2676,6 +2683,18 @@ impl Model {
     /// every output time. Events jump the sensitivities (`events_at`); delayed events, events that assign to
     /// parameters, delays and algebraic rules are not supported (false).
     pub fn simulate_sens(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64]) -> bool {
+        self.simulate_sens_run(w, times, rtol, atol, outs, out, false)
+    }
+
+    /// `simulate_sens` keeping the event state in `w` (trigger values: a run continuing an earlier one, e.g. after
+    /// pre-equilibration), as `simulate_cont`.
+    pub fn simulate_sens_cont(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64]) -> bool {
+        self.simulate_sens_run(w, times, rtol, atol, outs, out, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn simulate_sens_run(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64], cont: bool) -> bool {
+        let run = |w: &mut Work, out: &mut [f64]| if cont { self.simulate_cont(w, times, rtol, atol, outs, out) } else { self.simulate(w, times, rtol, atol, outs, out) };
         if self.events_sens_support().is_err() || self.has_delays() || self.has_algebraic() { return false; }
         let nx = self.nx;
         let Some(st) = w.sens.as_deref_mut() else { return false };
@@ -2690,11 +2709,11 @@ impl Model {
             // Events assigning direction parameters would need the jumps of c: not done without states
             if st.setup.c_moves { return false; }
             let sv = w.sens.take();
-            let ok = self.simulate(w, times, rtol, atol, outs, out);
+            let ok = run(w, out);
             w.sens = sv;
             return ok;
         }
-        let ok = self.simulate(w, times, rtol, atol, outs, out);
+        let ok = run(w, out);
         ok && !w.sens.as_deref().is_some_and(|st| st.failed)
     }
 

@@ -88,6 +88,7 @@ mod tests {
             ],
             observables: vec![obs("obsA", "S1", "sigma", Noise::Normal, Scale::Lin), obs("obsB", "scale*S2", "0.05", Noise::Normal, Scale::Log10)],
             measurements: meas,
+            ..Default::default()
         }
     }
 
@@ -200,6 +201,7 @@ mod tests {
             conditions: vec![("a".into(), vec![]), ("b".into(), vec![("frac".into(), Value::Par("frac_b".into()))])],
             observables: vec![obs("y", "S1 + 2*S2", "0.2", Noise::Normal, Scale::Lin)],
             measurements: meas,
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         p.rtol = 1e-11;
@@ -284,6 +286,7 @@ mod tests {
             measurements: TIMES[1..].iter().enumerate().map(|(q, &t)| Measurement {
                 condition: "c".into(), observable: "y".into(), time: t,
                 value: 5.0 * (-0.3 * t).exp() + 0.05 * ((q as f64) * 2.3).sin(), ..Default::default() }).collect(),
+            ..Default::default()
         }
     }
 
@@ -355,6 +358,7 @@ mod tests {
             conditions: vec![("c".into(), vec![])],
             observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
             measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }],
+            ..Default::default()
         };
         let pts: Vec<PredPoint> = times.iter().flat_map(|&t| outs.iter().map(move |o| PredPoint {
             condition: "c".into(), preeq: String::new(), output: o.to_string(), time: t })).collect();
@@ -384,6 +388,7 @@ mod tests {
             observables: vec![obs("o", "V", "1", Noise::Normal, Scale::Lin)],
             measurements: ["keep", "zero", "est"].iter().map(|c| Measurement { condition: c.to_string(), observable: "o".into(),
                 time: 0.0, value: 1.0, ..Default::default() }).collect(),
+            ..Default::default()
         };
         let p = Problem::new(def).unwrap();
         let (y, dy) = p.predict_sens(&[2.0]).unwrap();
@@ -446,7 +451,7 @@ mod tests {
             let m = a.replace("E1: at (time >= T): x = x + d", ev);
             let def = ProblemDef { sbml: sbml(&m), params: vec![par("k", Scale::Lin, 0.1, 1.0, 0.3, true)],
                 conditions: vec![("c".into(), vec![])], observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
-                measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }] };
+                measurements: vec![Measurement { condition: "c".into(), observable: "o".into(), time: 1.0, value: 1.0, ..Default::default() }], ..Default::default() };
             let e = Problem::new(def).err().unwrap();
             assert!(e.contains(why), "{e}");
         }
@@ -462,6 +467,7 @@ mod tests {
             observables: obs_f.iter().map(|&(id, f)| obs(id, f, "1", Noise::Normal, Scale::Lin)).collect(),
             measurements: times.iter().flat_map(|&t| obs_f.iter().map(move |&(id, _)| Measurement { condition: "c".into(),
                 observable: id.into(), time: t, value: 1.0, ..Default::default() })).collect(),
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         p.rtol = 1e-11;
@@ -698,6 +704,7 @@ mod tests {
             conditions: vec![("c".into(), vec![])],
             observables: vec![obs("yo", "y", "0.01", Noise::Normal, Scale::Lin)],
             measurements: times.iter().map(|&t| Measurement { condition: "c".into(), observable: "yo".into(), time: t, value: f(t), ..Default::default() }).collect(),
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         assert_eq!(p.model.nx, 0);
@@ -736,6 +743,7 @@ mod tests {
             conditions: vec![("c".into(), vec![])],
             observables: vec![obs("y", "extra * S", "0.1", Noise::Normal, Scale::Lin)],
             measurements: TIMES.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+            ..Default::default()
         };
         let p = Problem::new(def).unwrap();
         let nominal: Vec<f64> = p.params.iter().map(|q| q.nominal).collect();
@@ -871,6 +879,7 @@ mod tests {
                                  ("four".into(), vec![("C".into(), Value::Par("C_big".into()))])],
                 observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
                 measurements: meas,
+                ..Default::default()
             }
         };
         let mut p = Problem::new(def(None)).unwrap();
@@ -960,6 +969,7 @@ mod tests {
             conditions: vec![("c".into(), vec![])],
             observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
             measurements: TIMES.iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         (p.rtol, p.atol) = (1e-11, 1e-14);
@@ -987,6 +997,7 @@ mod tests {
             conditions: vec![("c".into(), vec![])],
             observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
             measurements: TIMES[1..].iter().map(|&t| Measurement { condition: "c".into(), observable: "y".into(), time: t, value: 1.0, ..Default::default() }).collect(),
+            ..Default::default()
         };
         // the engine's time breakpoint (time < tsw), and the form Beer_MolBioSystems2014 uses (located as a root)
         for law in ["piecewise(k1, time < tsw, k2)", "piecewise(k1, time - tsw < 0, k2)"] {
@@ -1018,6 +1029,7 @@ mod tests {
             conditions: vec![("c".into(), vec![])],
             observables: vec![obs("y1", "S1", "0.1", Noise::Normal, Scale::Lin), obs("y2", "S2", "0.1", Noise::Normal, Scale::Lin)],
             measurements: TIMES[1..].iter().flat_map(|&t| ["y1", "y2"].map(|o| Measurement { condition: "c".into(), observable: o.into(), time: t, value: 1.0, ..Default::default() })).collect(),
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         (p.rtol, p.atol) = (1e-11, 1e-14);
@@ -1045,6 +1057,7 @@ mod tests {
                              ("set".into(), vec![("u".into(), Value::Num(3.0)), ("S1".into(), Value::Num(2.0))])],
             observables: vec![obs("y", "S1", "0.1", Noise::Normal, Scale::Lin)],
             measurements: meas,
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         (p.rtol, p.atol) = (1e-11, 1e-14);
@@ -1083,6 +1096,7 @@ mod tests {
                              ("half".into(), vec![("A".into(), Value::Par("A0".into())), ("kf".into(), Value::Num(0.6))])],
             observables: vec![obs("yA", "A", "0.1", Noise::Normal, Scale::Lin), obs("yB", "B", "0.1", Noise::Normal, Scale::Lin)],
             measurements: meas,
+            ..Default::default()
         };
         let mut p = Problem::new(def).unwrap();
         (p.rtol, p.atol) = (1e-11, 1e-14);

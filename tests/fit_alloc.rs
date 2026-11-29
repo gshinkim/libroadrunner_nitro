@@ -54,6 +54,7 @@ fn problem(n: usize, tend: f64) -> Problem {
             ObservableDef { id: "y3".into(), formula: "scale*S3".into(), noise_formula: "0.1".into(), noise: Noise::Normal, transform: Scale::Log },
         ],
         measurements: meas,
+        ..Default::default()
     }).unwrap()
 }
 

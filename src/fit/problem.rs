@@ -322,6 +322,9 @@ pub struct ProblemDef {
     pub conditions: Vec<(String, Vec<(String, Value)>)>,
     pub observables: Vec<ObservableDef>,
     pub measurements: Vec<Measurement>,
+    /// (condition id, the time its simulation starts at) for conditions not starting at 0 (PEtab v2 experiments).
+    /// Measurements of such a condition are at or after it. Initial assignments are still evaluated at time 0.
+    pub start_times: Vec<(String, f64)>,
 }
 
 /// Where an input of a condition comes from: a constant, or a parameter-table row (its value times `f`).
@@ -349,7 +352,8 @@ struct Cond {
     sim: usize,
     pre: Option<usize>,
     model: usize,
-    /// 0, then the distinct finite measurement times, then inf if a measurement is at steady state
+    /// the start time (0 unless ProblemDef.start_times sets it), then the distinct finite measurement times, then
+    /// inf if a measurement is at steady state
     times: Vec<f64>,
     /// number of finite times
     nfin: usize,
@@ -892,8 +896,14 @@ impl Problem {
             conds[c].meas.push((0, o, q));
         }
         for c in &mut conds {
+            let sim_id = &tconds[c.sim].id;
+            let t0 = def.start_times.iter().find(|(id, _)| id == sim_id).map_or(0.0, |e| e.1);
+            if !t0.is_finite() { return Err(format!("condition '{sim_id}': start time {t0}")); }
+            if let Some(&(_, _, q)) = c.meas.iter().find(|&&(_, _, q)| def.measurements[q].time < t0) {
+                return Err(format!("measurement {}: time {} is before its condition's start time {t0}", q + 1, def.measurements[q].time));
+            }
             let mut ts: Vec<f64> = c.meas.iter().map(|&(_, _, q)| def.measurements[q].time).collect();
-            ts.push(0.0);
+            ts.push(t0);
             ts.sort_by(f64::total_cmp);
             ts.dedup();
             for e in &mut c.meas { e.0 = ts.partition_point(|&t| t < def.measurements[e.2].time); }
@@ -1076,10 +1086,17 @@ impl Problem {
         // are integrated with the problem's own integrator until neither changes over a decade of time and the
         // rates are zero to the tolerances (AMICI's integrate-if-Newton-fails). Objective and gradient then take
         // the same path, the sensitivities staying those of the integrated state.
-        let steady = |w: &mut Work, st: &mut Option<Box<SensState>>, s0: &mut [f64], xss: &mut Vec<f64>| -> bool {
+        // `cont`: the integration fallback continues the event state in w (trigger values) instead of starting
+        // afresh; `integrated` tells whether the steady state came from it (else from Newton, no events run)
+        let steady = |w: &mut Work, st: &mut Option<Box<SensState>>, s0: &mut [f64], xss: &mut Vec<f64>, cont: bool,
+                      integrated: &mut bool| -> bool {
+            *integrated = false;
             s0[..nx].copy_from_slice(&w.s);
             if grad { if let Some(sv) = st.as_deref() { s0[nx..].copy_from_slice(&sv.s); } }
-            if m.steady_state(w) {
+            // with events, Newton alone: the engine's own integration towards a steady state runs no events, so
+            // where Newton fails the integration below (which does) takes over
+            let newton = if m.has_events() { m.newton_solve(w, &crate::model::NewtonOpts::default()) } else { m.steady_state(w) };
+            if newton {
                 if !grad { return true; }
                 w.sens = st.take();
                 let ok = m.steady_state_sens(w);
@@ -1094,13 +1111,17 @@ impl Problem {
                 let sv = st.as_deref_mut().unwrap();
                 sv.s.copy_from_slice(&s0[nx..]);
                 w.sens = st.take();
-                let ok = m.simulate_sens(w, &TSS, self.rtol, self.atol, &self.state_outs, xss);
+                let ok = if cont { m.simulate_sens_cont(w, &TSS, self.rtol, self.atol, &self.state_outs, xss) }
+                         else { m.simulate_sens(w, &TSS, self.rtol, self.atol, &self.state_outs, xss) };
                 *st = w.sens.take();
                 ok
+            } else if cont {
+                m.simulate_cont(w, &TSS, self.rtol, self.atol, &self.state_outs, xss)
             } else {
                 m.simulate(w, &TSS, self.rtol, self.atol, &self.state_outs, xss)
             };
             if !ok { return false; }
+            *integrated = true;
             let n = nf * nx;
             let (rtol, atol) = (self.rtol, self.atol);
             let same = |a: &[f64], b: &[f64], asc: &[f64]| {
@@ -1133,11 +1154,18 @@ impl Problem {
         };
         // pre-equilibration: the steady state of the pre-equilibration condition, from which the simulation starts
         // (states the simulation condition sets excepted)
+        let mut carried: Option<Vec<bool>> = None;
         if let Some(p) = c.pre {
             self.pre_values(&self.tconds[p], regs, pvals, pdpre, dleaf, pv, dpv, grad);
             m.load(w, &self.base_keys, pvals);
             if let Some(sv) = st.as_deref_mut() { if grad { seed(sv, pdpre); } }
-            if !steady(w, st, ss0, xss) { return Err(format!("no steady state in pre-equilibration for condition '{}'", c.id)); }
+            let mut integrated = false;
+            if !steady(w, st, ss0, xss, false, &mut integrated) { return Err(format!("no steady state in pre-equilibration for condition '{}'", c.id)); }
+            // the main simulation continues the triggers' state (PEtab: events that fired during pre-equilibration
+            // do not fire again because the run restarts): as integrated, or at the steady state if Newton found it
+            if m.has_events() {
+                carried = Some(if integrated { m.event_state(w).0 } else { m.trigger_values(w, c.times[0]) });
+            }
             for i in 0..nx {
                 if tc.fixed_init[i] { continue; }
                 vals[np + i] = w.s[i];
@@ -1146,6 +1174,8 @@ impl Problem {
         }
         // the model, with the sensitivities of every free parameter integrated alongside it if `grad`
         m.load(w, &self.base_keys, vals);
+        let cont = carried.is_some();
+        if let Some(prev) = carried { m.set_event_state(w, prev, vec![])?; }
         let fin = &c.times[..c.nfin];
         // rows of x: the states, then the event-assigned parameters (their values at each output time)
         let (na, nw) = (self.asg.len(), nx + self.asg.len());
@@ -1153,9 +1183,12 @@ impl Problem {
             let sv = st.as_deref_mut().unwrap();
             seed(sv, dpre);
             w.sens = st.take();
-            let ok = m.simulate_sens(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw]);
+            let ok = if cont { m.simulate_sens_cont(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw]) }
+                     else { m.simulate_sens(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw]) };
             *st = w.sens.take();
             ok
+        } else if cont {
+            m.simulate_cont(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw])
         } else {
             m.simulate(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw])
         };
@@ -1167,7 +1200,10 @@ impl Problem {
             if let Some(sv) = st.as_deref_mut() {
                 if grad { let n = nf * nx; sv.s.copy_from_slice(&sv.out[last * n..c.nfin * n]); }
             }
-            if !steady(w, st, ss0, xss) { return Err(format!("no steady state in condition '{}'", c.id)); }
+            // continuing the run's event state (an event that fired before does not fire again at a restart); only
+            // with events, so a model with delays still starts the fallback's delay history afresh
+            let mut integrated = false;
+            if !steady(w, st, ss0, xss, m.has_events(), &mut integrated) { return Err(format!("no steady state in condition '{}'", c.id)); }
             for ti in c.nfin..c.times.len() {
                 x[ti * nw..ti * nw + nx].copy_from_slice(&w.s);
                 for (a, &(k, _)) in self.asg.iter().enumerate() { x[ti * nw + nx + a] = m.param_value(w, k); }

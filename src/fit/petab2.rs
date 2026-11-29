@@ -6,8 +6,8 @@
 //!   continue each other, so the parameters a pre-equilibration period sets stay set in the main period (unlike
 //!   v1, where the simulation condition starts from the model's values); its species carry over in the state.
 //!   A period after the first becomes a model event at its start time, gated to its experiment
-//!   (`add_period_events`). Experiments starting at a time other than 0, or of only a pre-equilibration
-//!   period, are refused for now;
+//!   (`add_period_events`). An experiment's first period may start at any time (ProblemDef.start_times); an
+//!   experiment of only a pre-equilibration period continues from it at time 0, changing nothing;
 //! - long-format conditions, whose values may be formulas over parameter-table ids;
 //! - noiseDistribution log-normal and log-laplace: normal and Laplace noise on the natural log;
 //! - declared placeholders, renamed to v1's `observableParameter{n}_{id}` / `noiseParameter{n}_{id}`; a noise formula
@@ -241,6 +241,8 @@ pub(crate) fn load_v2(y: &HashMap<String, Vec<String>>, dir: &Path) -> Result<Pr
     names.sort();
     // periods after the first: (experiment number, start time, changes), made model events below
     let mut later: Vec<(usize, f64, Vec<(String, Value)>)> = vec![];
+    // experiments whose first period starts at a time other than 0
+    let mut start_times: Vec<(String, f64)> = vec![];
     for (j, name) in names.into_iter().enumerate() {
         let rows = &periods[name];
         let what = format!("experiment '{name}'");
@@ -249,13 +251,14 @@ pub(crate) fn load_v2(y: &HashMap<String, Vec<String>>, dir: &Path) -> Result<Pr
         times.dedup();
         let at = |tm: f64| -> Vec<&(f64, String, usize)> { rows.iter().filter(|r| r.0 == tm).collect() };
         let (pre, main_t, rest) = match times[..] {
-            [t0] if t0 == f64::NEG_INFINITY => return Err(format!("{what}: an experiment of only a pre-equilibration period is not supported yet")),
+            // only a pre-equilibration: the simulation continues from it at time 0, changing nothing
+            [f64::NEG_INFINITY] => (Some(merge(&at(f64::NEG_INFINITY), &what)?), 0.0, &[][..]),
             [f64::NEG_INFINITY, t0, ref rest @ ..] => (Some(merge(&at(f64::NEG_INFINITY), &what)?), t0, rest),
             [t0, ref rest @ ..] => (None, t0, rest),
             [] => continue,
         };
-        if main_t != 0.0 { return Err(format!("{what}: starts at time {main_t}: start times other than 0 are not supported yet")); }
-        let mut main = merge(&at(main_t), &what)?;
+        if main_t != 0.0 { start_times.push((name.clone(), main_t)); }
+        let mut main = if at(main_t).is_empty() { vec![] } else { merge(&at(main_t), &what)? };
         if !rest.is_empty() {
             // its later periods fire only in this experiment: events gated by __petab_experiment = j + 1
             for &tk in rest {
@@ -295,7 +298,7 @@ pub(crate) fn load_v2(y: &HashMap<String, Vec<String>>, dir: &Path) -> Result<Pr
                 return Err(format!("{}: model '{}' is not in model_files", t.at(r, "modelId"), row[k]));
             } }
             let time = num(&row[tm], || t.at(r, "time"))?;
-            if !(time >= 0.0) { return Err(format!("{}: time {time} (0 or more, or inf)", t.at(r, "time"))); }
+            if time.is_nan() || time == f64::NEG_INFINITY { return Err(format!("{}: time {time} (a number, or inf)", t.at(r, "time"))); }
             let (cond, pre) = if row[e].is_empty() {
                 default_used = true;
                 ("__petab_default".to_string(), String::new())
@@ -315,7 +318,7 @@ pub(crate) fn load_v2(y: &HashMap<String, Vec<String>>, dir: &Path) -> Result<Pr
     if default_used { defs.push(("__petab_default".into(), vec![])); }
     let used: HashSet<&str> = measurements.iter().flat_map(|m| [m.condition.as_str(), m.preeq_condition.as_str()]).collect();
     let conditions = defs.into_iter().filter(|(id, _)| used.contains(id.as_str())).collect();
-    Ok(ProblemDef { sbml, params, conditions, observables, measurements })
+    Ok(ProblemDef { sbml, params, conditions, observables, measurements, start_times })
 }
 
 fn parameters(t: &Table, al: &dyn Fn(&str) -> String) -> Result<Vec<ParamDef>, String> {
@@ -460,11 +463,14 @@ mod tests {
             let fd = (p.evaluate(&a, false, false).unwrap().nllh - p.evaluate(&b, false, false).unwrap().nllh) / (2.0 * h);
             assert!((e.grad[f] - fd).abs() < 1e-5 * (1.0 + fd.abs()), "period gradient {f}: {} vs {fd}", e.grad[f]);
         }
-        // refused: a start time other than 0, a required extension, two models
+        // a start time other than 0: kept with the problem; e1's measurement at time 1 is then before it
         let mut bad = tables.to_vec();
         bad[4] = ("experiments.tsv", "experimentId\ttime\tconditionId\ne1\t3\tmain\ne2\t0\tmain\n");
         write(&dir, &bad);
-        assert!(crate::fit::petab::load(&dir.join("problem.yaml")).err().unwrap().contains("start times"));
+        let def = crate::fit::petab::load(&dir.join("problem.yaml")).unwrap();
+        assert_eq!(def.start_times, vec![("e1".to_string(), 3.0)]);
+        assert!(Problem::new(def).err().unwrap().contains("before its condition's start time 3"));
+        // refused: a required extension, two models
         let ext = format!("{YAML}extensions:\n  sciml:\n    version: 1.0.0\n    required: true\n");
         write(&dir, &[("problem.yaml", &ext)]);
         assert!(crate::fit::petab::load(&dir.join("problem.yaml")).err().unwrap().contains("extension"));
