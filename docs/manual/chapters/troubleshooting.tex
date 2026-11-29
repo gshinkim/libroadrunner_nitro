@@ -41,8 +41,9 @@
 \section{Fitting}
 
 \begin{description}[style=nextline]
-  \item[``model: events are not supported yet'' (or delays, algebraic rules)] Models with events, delays or
-        algebraic rules can be simulated but not yet fitted.
+  \item[``model: events with a delay are not supported with sensitivities yet'' (or delays, algebraic rules)]
+        Models with delays, algebraic rules, events with a delay, or events that assign to a parameter or a
+        compartment can be simulated but not yet fitted. Other events can be fitted.
   \item[A fit reports ``simulation failed''] Some parameter values in the search box make the model impossible
         to integrate (for example, a rate that overflows). The optimizers treat such points as rejected and
         continue; if every start fails, narrow the bounds or check the model at its nominal values with

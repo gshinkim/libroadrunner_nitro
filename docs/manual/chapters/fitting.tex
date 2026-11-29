@@ -85,7 +85,8 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
 The complete program is \code{examples/python/fit\_simple.py}.
 
 \paragraph{The model} can be Antimony text, SBML text, the name of a model file, or a \code{RoadRunner} object.
-Models with events, delays or algebraic rules cannot be fitted yet; they are refused with an error
+Models with events can be fitted, except events with a delay or events that assign to a parameter or a
+compartment; models with delays or algebraic rules cannot be fitted yet. Such models are refused with an error
 (section~\ref{sec:problem}).
 
 \subsection{One step at a time: \code{ModelFitter}}
@@ -538,7 +539,9 @@ disagree, trust the bootstrap.
 \paragraph{The result.} \code{prediction\_bands} returns a \code{PredictionBands}: \code{x} (the times, or the
 values of x for a fit with \code{x=}), \code{outputs} (the measured quantities), and \code{value},
 \code{lower} and \code{upper}, arrays with one row per point of \code{x} and one column per output;
-\code{bands['S1']} gives the three columns of one output. \code{plot()} draws each output with its band.
+\code{bands['S1']} gives the three columns of one output. A linear band also has \code{sd}, the standard
+deviation of the curve at each point; a bootstrap band has \code{n\_failed}, the number of replicates whose fit
+failed and which are left out. \code{plot()} draws each output with its band.
 Options: \code{level} (default the fit's, 0.95), \code{points} (default 201) and \code{end} (default the last
 data time or largest x). With \code{x=} (section~\ref{sec:xvar}) the band runs over x.
 
@@ -760,8 +763,10 @@ Measurements & the data: condition, observable, time, value \\
 \end{tabularx}
 \end{center}
 
-The model can use most of SBML, but not yet events, delays or algebraic rules: a model with any of them is
-refused when the problem is built. This applies to every fit, including \code{fit\_model}.
+The model can use most of SBML, including events: when an event fires, the sensitivities jump with the state, so
+gradients stay exact, also for an event time that depends on estimated parameters. Not supported yet: events with
+a delay, events that assign to a parameter or a compartment, delays and algebraic rules. A model with any of them
+is refused when the problem is built. This applies to every fit, including \code{fit\_model}.
 
 \subsection{Building a problem}
 
@@ -957,14 +962,14 @@ values published with the PEtab Benchmark Collection. A fit's \code{log\_likelih
 
 \subsection{PEtab problems}
 
-PEtab is a standard file format for fitting problems (\url{https://petab.readthedocs.io}). A PEtab version 1
-problem is read from its YAML file:
+PEtab is a standard file format for fitting problems (\url{https://petab.readthedocs.io}). A PEtab problem,
+version 1 or 2, is read from its YAML file; the version is taken from the file:
 
 \begin{lstlisting}[language=Python]
 p = fit.Problem.from_petab('problem.yaml')
 \end{lstlisting}
 
-Supported: the parameter, condition, observable and measurement tables; parameter scales and observable
+\paragraph{Version 1.} Supported: the parameter, condition, observable and measurement tables; parameter scales and observable
 transformations; normal and Laplace noise; observable and noise parameter placeholders
 (\code{observableParameters}, \code{noiseParameters}); pre-equilibration; steady-state measurements; condition
 values for parameters, initial values and compartment sizes; priors (\code{objectivePriorType},
@@ -972,9 +977,25 @@ values for parameters, initial values and compartment sizes; priors (\code{objec
 (\code{initializationPriorType}), which some tools use to draw starting points, are not read: starting points
 come from the bounds (section~\ref{sec:optimizers}).
 
-Not supported yet: PEtab version 2, more than one file per table, and models with events, delays or
-algebraic rules. Estimated parameters need both bounds. What is not supported is refused with an error naming
-the table, row and column, never silently ignored.
+Not supported yet: more than one file per table.
+
+\paragraph{Version 2.} Supported: the parameter, experiment, condition, observable, measurement and mapping
+tables. Each experiment becomes a simulation, with its \code{-inf} period as pre-equilibration; parameters the
+pre-equilibration sets stay set in the main period, and its species carry over. Condition values may be
+formulas of parameter-table ids. Log-normal and log-Laplace noise, declared placeholders, the mapping table's
+aliases, and priors (\code{priorDistribution}, all eleven distributions, truncated to the bounds; once any
+prior is given, estimated parameters without one get a uniform prior on their bounds). Version 2 has no
+parameter scales, so parameters are estimated on their linear values. Not supported yet: experiments with a
+period after the first or starting at a time other than 0, more than one model, a model that is not SBML, and
+extensions marked as required. On the official PEtab version 2 test suite, 24 of the 32 cases give the
+reference log-likelihood and simulations, and the other 8 are refused with a message; the Boehm and Schwen
+problems in version 2 form give the same likelihood as their version 1 form
+(\code{benchmarks/results/2026-11-28\_petab\_v2\_test\_suite.json}).
+
+\paragraph{Both versions.} The model may use events, but not events with a delay or events that assign to a
+parameter or a compartment, nor delays or algebraic rules (section~\ref{sec:problem}). Estimated parameters
+need both bounds. What is not supported is refused with an error naming the table, row and column, never
+silently ignored.
 
 \section{The objective and its gradient}
 \label{sec:objective}
@@ -1063,12 +1084,12 @@ local optimizer:
 \toprule
 \code{global\_method} & Method \\
 \midrule
-\code{'pso'} & particle swarm optimization, SPSO-2011 (Clerc 2011; Zambrano-Bigiarini, Clerc and Rojas 2013):
-  40 particles, adaptive random topology \\
-\code{'de'} & differential evolution, DE/rand/1/bin (Storn and Price 1997): $F = 0.5$, $CR = 0.9$, population
-  10 per parameter between 20 and 200 \\
-\code{'shade'} & SHADE (Tanabe and Fukunaga 2013), differential evolution that adapts its own $F$ and $CR$:
-  population 100 \\
+\code{'pso'} & particle swarm optimization, SPSO-2011 \citep{clerc2012, zambrano2013}: 40 particles, adaptive
+  random topology \\
+\code{'de'} & differential evolution, DE/rand/1/bin \citep{storn1997}: $F = 0.5$, $CR = 0.9$, population 10 per
+  parameter between 20 and 200 \\
+\code{'shade'} & SHADE \citep{tanabe2013}, differential evolution that adapts its own $F$ and $CR$: population
+  100 \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1158,7 +1179,7 @@ step, until the objective has risen by a threshold. The interval is where the pr
 threshold comes from the likelihood-ratio test: the objective is a negative log-likelihood, so the threshold is
 half the chi-square quantile with one degree of freedom, $3.84/2 = 1.92$ for 95\% intervals.
 
-The example is the Boehm et al.\ (2014) problem, a model of STAT5 dimerization with 9 estimated parameters,
+The example is the \citet{boehm2014} problem, a model of STAT5 dimerization with 9 estimated parameters,
 from the PEtab Benchmark Collection
 (\url{https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab}):
 
@@ -1195,7 +1216,7 @@ and \code{k\_imp\_homo} to its upper bound: the data do not bound them on those 
 below the threshold all the way to the parameter's bound, so any value out to the bound fits the data about as
 well: the parameter is not identifiable on that side, and an interval there would be misleading.
 
-These profiles agree with those Boehm et al.\ published, computed with Data2Dynamics (their Supplementary
+These profiles agree with those \citet{boehm2014} published, computed with Data2Dynamics (their Supplementary
 Figure S5C): the seven parameters profiled there are identifiable in both, and the 14 interval ends agree to
 within 0.010 log10 units, about one line width of the published figure. The comparison and its script are in
 the repository (\code{benchmarks/boehm\_profiles.py},
