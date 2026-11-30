@@ -240,7 +240,8 @@ the libroadrunner developers. roadrunner_nitro's exact Jacobian: 0.06 ms at 100 
 ## 4. Parameter estimation
 
 Exact gradients from forward sensitivities integrated with the state (CVODES-style staggered direct method on the
-state's own BDF steps); trust-region least squares or L-BFGS-B per start, multistart and PSO / DE / SHADE; PEtab v1
+state's own BDF steps); per start trust-region reflective least squares (the default for least-squares problems),
+Levenberg-Marquardt, L-BFGS-B (the default otherwise) or Nelder-Mead; multistart and PSO / DE / SHADE; PEtab v1
 and v2 import. The data are in `benchmarks/results/` (gate files 2026-11-27 onwards).
 
 - **Correctness against AMICI on the PEtab Benchmark Collection** (35 problems, collection @ 4990095). 33 of 34
@@ -264,14 +265,30 @@ and v2 import. The data are in `benchmarks/results/` (gate files 2026-11-27 onwa
 - **Sensitivities through events**: jumps at events that assign states, parameters (piecewise-constant parameter
   derivatives) and compartment sizes (product rule for the rescaled concentrations), triggered at fixed times or
   by the state (the event-time shift dtau from the trigger's derivatives). Checked against closed-form solutions
-  and finite differences (`src/fit/mod.rs` tests). Delayed events are refused for now.
+  and finite differences (`src/fit/mod.rs` tests). Delayed events are refused for now. Pre-equilibration with
+  events: a parameter an event changed keeps that value and derivative in the main simulation (unless its
+  condition sets it), and the trigger states carry over; steady states of models with events are found by
+  integration, since Newton's method would jump past events the trajectory fires (x' = p - x from 0 with an event
+  at x > 0.5: Newton gives the pre-event steady state).
+- **The local methods compared** (four collection problems, 10 starts, defaults; `benchmarks/local_methods_compare.py`,
+  `benchmarks/results/2026-11-29_local_methods.txt`). Levenberg-Marquardt (bounds by projecting each step, an
+  active set at the bounds) reaches the trust-region method's best on two of three least-squares problems but
+  with fewer starts converging, and is worse on the third, so trf stays the default. Nelder-Mead with the
+  standard coefficients converges early to worse points in 9 to 13 dimensions (Bruno 150.7 against -46.7 even at
+  20000 evaluations per start). With Gao and Han's adaptive coefficients, restarts after convergence and 2000
+  evaluations per parameter it reaches the gradient methods' best on all four (on Crauste slightly below it,
+  291.725267 against 291.726549), from 2 to 5 of the 10 starts, at 5x to over 50x their time.
 - **Least squares: trial points without sensitivities.** Running the sensitivity solve only at accepted steps
   (one simulation per trial point) made least-squares fits 2.0x to 2.3x faster on four collection problems with
   the same results to 10 digits (Alkan 138.0 -> 59.6 s; `benchmarks/trf_speed.py`).
 - **Cost of the largest problem.** Chen_MSB2009 (least squares, 155 estimated parameters): one objective 0.34 s
   and one gradient about 28 s on a 16-thread laptop CPU (Intel i7-1360P); a 20-start multistart did not finish in
-  12 h on the desktop, and one local fit from the nominal parameters needs hours. Measure the time per step with a capped run
-  (`global_compare.py --max-nfev 10`) before planning a long one.
+  12 h on the desktop, and one local fit from the nominal parameters needs hours. Measure the time per step with
+  a capped run (`global_compare.py --max-nfev 10`) before planning a long one. One local fit from the nominal
+  parameters, in chunks of 200 accepted steps with the point saved after each (`benchmarks/continue_fit.py`, on the
+  i7-1360P at 12 threads, about 35 s per step): 130591.75 -> 1132.64 after one chunk, 304.84 after two, 278.46
+  within the third (interim, 2026-11-29 21:29; the run continues until it converges). 12 threads were as fast
+  per step as 16: about 8 are busy on average.
 
 ## 5. Caveats to state in a paper
 
