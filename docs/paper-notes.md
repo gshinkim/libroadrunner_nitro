@@ -247,8 +247,13 @@ and v2 import. The data are in `benchmarks/results/` (gate files 2026-11-27 onwa
   load (Chen measured separately; Froehlich waits for adjoint sensitivities). Objectives at the nominal parameters
   match AMICI's reference log-likelihoods where those are valid (for example Smith 888198.438083 against
   888198.436541, relative 1.7e-9; Isensee's likelihood part to 3e-10); gradients agree with finite differences
-  away from the optimum (2e-9 to 7e-7). Open before publishing: Chen, 130591.75 against AMICI's listed
-  115700.12 (difference 14891.6; AMICI's file notes that the collection's reference ignores a factor 1/2).
+  away from the optimum (2e-9 to 7e-7). The exception is Chen: 130591.75 against AMICI's listed 115700.12, a
+  value AMICI derived from the chi-squared the collection reports ("ignores factor 1/2"), not from a simulation.
+  The standard likelihood with the collection's own simulated values gives 130669.49, and no standard form gives
+  115700. The objective is dominated by two measurements of 0.0 with sigma 0.1 (AKT_PP at t = 1950, together
+  about 126 000), where libroadrunner 2.11 (rtol 1e-10) and roadrunner_nitro agree to all printed digits (46.914738,
+  17.722760) and the collection's simulations.tsv differs from both by up to 3e-3 (46.912848, 17.771754): our
+  value is the likelihood of the problem as published (`benchmarks/chen_reference_check.py`).
   Reproduce: `python benchmarks/petab_gate.py <collection>/problems --amici-ref benchmark_models.yaml --starts 0`.
 - **PEtab v2: the official test suite passes 32 of 32 cases** (petab_test_suite @ bcd4848), objectives, chi2 and
   simulations within each case's tolerances. This covers experiments with several periods (condition changes
