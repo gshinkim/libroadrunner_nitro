@@ -1,0 +1,218 @@
+{
+ "about": "Single local fits from the nominal parameters, run off the desktop (Theo over SSH, benchmarks/theo.ps1; GitHub workflow fit-benchmark.yml). Collection @ 4990095.",
+ "runs": [
+  {
+   "run": "timing_chen_lucarelli",
+   "machine": "Theo (i7-1360P, 16 threads, 64 GB, Windows 11)",
+   "code": "develop 1c9dc73 (before the least-squares fix 5063237: two sensitivity solves per accepted step)",
+   "command": "global_compare.py --only Chen_MSB2009 Lucarelli_CellSystems2018 --methods nominal --max-nfev 10",
+   "note": "Chen measured; Lucarelli failed (script newer than the installed package, on_eval): rerun as timing_lucarelli, 10 evaluations in 1.0 s",
+   "results": {
+    "meta": {
+     "methods": [
+      "nominal"
+     ],
+     "seeds": 3,
+     "starts": 20,
+     "polish": 5,
+     "tol": 0.001,
+     "timeout": 10800.0,
+     "max_nfev": 10,
+     "threads": "all",
+     "python": "3.12.10"
+    },
+    "problems": [
+     {
+      "problem": "Chen_MSB2009",
+      "runs": [
+       {
+        "method": "nominal",
+        "seed": 0,
+        "best": 3881.0840935372107,
+        "s": 579.1965611000005,
+        "global_best": null,
+        "global_nfev": null,
+        "global_generations": null,
+        "global_message": null,
+        "local_nfev": 10,
+        "local_njev": 10,
+        "reaches_best": true,
+        "reaches_nominal": true
+       }
+      ],
+      "n_free": 155,
+      "least_squares": true,
+      "nominal": 130591.75300851997,
+      "objective_s": 0.3432867999999871,
+      "gradient_s": 27.707832500000222,
+      "best_known": 3881.0840935372107
+     },
+     {
+      "problem": "Lucarelli_CellSystems2018",
+      "runs": [
+       {
+        "method": "nominal",
+        "seed": 0,
+        "error": "Problem.fit() got an unexpected keyword argument 'on_eval'",
+        "s": 2.5100000129896216e-05
+       }
+      ],
+      "n_free": 84,
+      "least_squares": false,
+      "nominal": 1681.6059864334088,
+      "objective_s": 0.0047969999995984836,
+      "gradient_s": 0.09379019999960292,
+      "best_known": Infinity
+     }
+    ]
+   },
+   "log": [
+    "  Chen_MSB2009 (stderr):   Chen_MSB2009: objective 0.343 s, gradient 27.708 s at the nominal parameters",
+    "  Chen_MSB2009: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 0, \"total\": null, \"best\": null, \"s\": 0.0}",
+    "  Chen_MSB2009: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 1, \"total\": 1, \"best\": 3881.0840935372107, \"s\": 579.1957459000005}",
+    "  Chen_MSB2009: {\"event\": \"run\", \"method\": \"nominal\", \"seed\": 0, \"best\": 3881.0840935372107, \"s\": 579.1965611000005, \"global_best\": null, \"global_nfev\": null, \"global_generations\": null, \"global_message\": null, \"local_nfev\": 10, \"local_njev\": 10}",
+    "Chen_MSB2009                         best    3881.084094 nominal  130591.753009  nominal 1/1  579.2s",
+    "  Lucarelli_CellSystems2018 (stderr):   Lucarelli_CellSystems2018: objective 0.005 s, gradient 0.094 s at the nominal parameters",
+    "  Lucarelli_CellSystems2018: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 0, \"total\": null, \"best\": null, \"s\": 0.0}",
+    "  Lucarelli_CellSystems2018: {\"event\": \"run\", \"method\": \"nominal\", \"seed\": 0, \"error\": \"Problem.fit() got an unexpected keyword argument 'on_eval'\", \"s\": 2.5100000129896216e-05}",
+    "Lucarelli_CellSystems2018            best            inf nominal    1681.605986  nominal 0/1    0.0s",
+    "",
+    "nominal    reaches best 1/2, reaches nominal 1/2, total 579 s"
+   ]
+  },
+  {
+   "run": "lucarelli_nominal",
+   "machine": "Theo (i7-1360P, 16 threads, 64 GB, Windows 11)",
+   "code": "develop 5063237",
+   "command": "global_compare.py --only Lucarelli_CellSystems2018 --methods nominal (uncapped)",
+   "note": "converged after 104 evaluations, 14.8 s",
+   "results": {
+    "meta": {
+     "methods": [
+      "nominal"
+     ],
+     "seeds": 3,
+     "starts": 20,
+     "polish": 5,
+     "tol": 0.001,
+     "timeout": 10800.0,
+     "max_nfev": 0,
+     "threads": "all",
+     "python": "3.12.10"
+    },
+    "problems": [
+     {
+      "problem": "Lucarelli_CellSystems2018",
+      "runs": [
+       {
+        "method": "nominal",
+        "seed": 0,
+        "best": 1681.605968872295,
+        "s": 14.831530699999348,
+        "global_best": null,
+        "global_nfev": null,
+        "global_generations": null,
+        "global_message": null,
+        "local_nfev": 104,
+        "local_njev": 104,
+        "reaches_best": true,
+        "reaches_nominal": true
+       }
+      ],
+      "n_free": 84,
+      "least_squares": false,
+      "nominal": 1681.6059864334088,
+      "objective_s": 0.004203500000585336,
+      "gradient_s": 0.09304009999868867,
+      "best_known": 1681.605968872295
+     }
+    ]
+   },
+   "log": [
+    "  Lucarelli_CellSystems2018 (stderr):   Lucarelli_CellSystems2018: objective 0.004 s, gradient 0.093 s at the nominal parameters",
+    "  Lucarelli_CellSystems2018: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 0, \"total\": null, \"best\": null, \"s\": 0.0}",
+    "  Lucarelli_CellSystems2018: {\"event\": \"evals\", \"method\": \"nominal\", \"seed\": 0, \"evals\": 1, \"cap_per_start\": null, \"best\": 1681.6059864334088, \"s\": 0.09357690000069852}",
+    "  Lucarelli_CellSystems2018: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 1, \"total\": 1, \"best\": 1681.605968872295, \"s\": 14.831301899999744}",
+    "  Lucarelli_CellSystems2018: {\"event\": \"run\", \"method\": \"nominal\", \"seed\": 0, \"best\": 1681.605968872295, \"s\": 14.831530699999348, \"global_best\": null, \"global_nfev\": null, \"global_generations\": null, \"global_message\": null, \"local_nfev\": 104, \"local_njev\": 104}",
+    "Lucarelli_CellSystems2018            best    1681.605969 nominal    1681.605986  nominal 1/1   14.8s",
+    "",
+    "nominal    reaches best 1/1, reaches nominal 1/1, total 15 s"
+   ]
+  },
+  {
+   "run": "github_46294459968",
+   "machine": "GitHub-hosted windows-latest (Windows Server 2025, 4 cores)",
+   "code": "develop e1dd648 (before the least-squares fix)",
+   "command": "fit-benchmark workflow: Chen_MSB2009 Lucarelli_CellSystems2018, methods nominal, 9900 s per problem",
+   "note": "Chen over the 9900 s limit with no finished start; Lucarelli converged, 104 evaluations, 30.5 s",
+   "results": {
+    "meta": {
+     "methods": [
+      "nominal"
+     ],
+     "seeds": 1,
+     "starts": 20,
+     "polish": 5,
+     "tol": 0.001,
+     "timeout": 9900.0,
+     "threads": "all",
+     "python": "3.12.10"
+    },
+    "problems": [
+     {
+      "problem": "Chen_MSB2009",
+      "runs": [
+       {
+        "method": "nominal",
+        "seed": 0,
+        "partial": true,
+        "best_so_far": null,
+        "done": 0,
+        "total": null,
+        "s": 0.0
+       }
+      ],
+      "n_free": 155,
+      "least_squares": true,
+      "nominal": 130591.75300851997,
+      "error": "over the 9900 s limit",
+      "best_known": Infinity
+     },
+     {
+      "problem": "Lucarelli_CellSystems2018",
+      "runs": [
+       {
+        "method": "nominal",
+        "seed": 0,
+        "best": 1681.605968872295,
+        "s": 30.530198099999325,
+        "global_best": null,
+        "global_nfev": null,
+        "global_generations": null,
+        "global_message": null,
+        "local_nfev": 104,
+        "local_njev": 104,
+        "reaches_best": true,
+        "reaches_nominal": true
+       }
+      ],
+      "n_free": 84,
+      "least_squares": false,
+      "nominal": 1681.6059864334088,
+      "best_known": 1681.605968872295
+     }
+    ]
+   },
+   "log": [
+    "  Chen_MSB2009: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 0, \"total\": null, \"best\": null, \"s\": 0.0}",
+    "Chen_MSB2009                         best            inf nominal  130591.753009  nominal 0/1    0.0s",
+    "  Lucarelli_CellSystems2018: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 0, \"total\": null, \"best\": null, \"s\": 0.0}",
+    "  Lucarelli_CellSystems2018: {\"event\": \"progress\", \"method\": \"nominal\", \"seed\": 0, \"done\": 1, \"total\": 1, \"best\": 1681.605968872295, \"s\": 30.529954599998746}",
+    "  Lucarelli_CellSystems2018: {\"event\": \"run\", \"method\": \"nominal\", \"seed\": 0, \"best\": 1681.605968872295, \"s\": 30.530198099999325, \"global_best\": null, \"global_nfev\": null, \"global_generations\": null, \"global_message\": null, \"local_nfev\": 104, \"local_njev\": 104}",
+    "Lucarelli_CellSystems2018            best    1681.605969 nominal    1681.605986  nominal 1/1   30.5s",
+    "",
+    "nominal    reaches best 1/2, reaches nominal 1/2, total 31 s"
+   ]
+  }
+ ]
+}

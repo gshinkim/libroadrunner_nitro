@@ -1,0 +1,14 @@
+# Least-squares fits before and after residual-only trial points (commit 5063237)
+# Same starts and evaluation caps (trf_speed.py: Alkan 4 starts cap 60; SalazarCavazos 4; Fujita 10; Crauste 10), seed 0,
+# 10 of 20 threads, desktop (Windows 10, x86-64). Before: develop 45533c7. After: 5063237.
+# columns: problem, wall time, best objective, total residual evaluations (nfev), Jacobian evaluations (njev)
+## before
+Alkan_SciSignal2018          137.98 s  best 68.65312174  nfev 238 njev 195
+SalazarCavazos_MBoC2020       18.70 s  best 366.8616045  nfev 189 njev 153
+Fujita_SciSignal2010          68.87 s  best -66.57615985  nfev 8537 njev 7844
+Crauste_CellSystems2017        0.91 s  best 291.7265491  nfev 362 njev 254
+## after
+Alkan_SciSignal2018           59.64 s  best 68.65312174  nfev 238 njev 195
+SalazarCavazos_MBoC2020        9.46 s  best 366.8616045  nfev 189 njev 153
+Fujita_SciSignal2010          35.31 s  best -66.57615985  nfev 8540 njev 7846
+Crauste_CellSystems2017        0.44 s  best 291.7265491  nfev 362 njev 254

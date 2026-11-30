@@ -237,13 +237,48 @@ the libroadrunner developers. roadrunner_nitro's exact Jacobian: 0.06 ms at 100 
 - Every model libroadrunner simulates, roadrunner_nitro now simulates too (BIOMD0000000722 and 859 included,
   on which COPASI stops early).
 
-## 4. Caveats to state in a paper
+## 4. Parameter estimation
 
-- Measurements so far are on one Windows machine. The original author measured on Apple Silicon; numbers should
-  be reported per platform.
+Exact gradients from forward sensitivities integrated with the state (CVODES-style staggered direct method on the
+state's own BDF steps); trust-region least squares or L-BFGS-B per start, multistart and PSO / DE / SHADE; PEtab v1
+and v2 import. The data are in `benchmarks/results/` (gate files 2026-11-27 onwards).
+
+- **Correctness against AMICI on the PEtab Benchmark Collection** (35 problems, collection @ 4990095). 33 of 34
+  load (Chen measured separately; Froehlich waits for adjoint sensitivities). Objectives at the nominal parameters
+  match AMICI's reference log-likelihoods where those are valid (for example Smith 888198.438083 against
+  888198.436541, relative 1.7e-9; Isensee's likelihood part to 3e-10); gradients agree with finite differences
+  away from the optimum (2e-9 to 7e-7). Open before publishing: Chen, 130591.75 against AMICI's listed
+  115700.12 (difference 14891.6; AMICI's file notes that the collection's reference ignores a factor 1/2).
+  Reproduce: `python benchmarks/petab_gate.py <collection>/problems --amici-ref benchmark_models.yaml --starts 0`.
+- **PEtab v2: the official test suite passes 32 of 32 cases** (petab_test_suite @ bcd4848), objectives, chi2 and
+  simulations within each case's tolerances. This covers experiments with several periods (condition changes
+  during a run), start times other than 0, pre-equilibration with events, all eleven prior distributions, and
+  compartment resizing at a period, where PEtab and SBML differ: a PEtab period keeps the concentrations of
+  species defined in concentrations and the amounts of amount-only species, an SBML event keeps amounts (as
+  libroadrunner). Reproduce: `python benchmarks/petab_v2_suite.py <suite>/petabtests/cases/v2.0.0/sbml`.
+- **Sensitivities through events**: jumps at events that assign states, parameters (piecewise-constant parameter
+  derivatives) and compartment sizes (product rule for the rescaled concentrations), triggered at fixed times or
+  by the state (the event-time shift dtau from the trigger's derivatives). Checked against closed-form solutions
+  and finite differences (`src/fit/mod.rs` tests). Delayed events are refused for now.
+- **Least squares: trial points without sensitivities.** Running the sensitivity solve only at accepted steps
+  (one simulation per trial point) made least-squares fits 2.0x to 2.3x faster on four collection problems with
+  the same results to 10 digits (Alkan 138.0 -> 59.6 s; `benchmarks/trf_speed.py`).
+- **Cost of the largest problem.** Chen_MSB2009 (least squares, 155 estimated parameters): one objective 0.34 s
+  and one gradient about 28 s on a 16-thread laptop CPU (Intel i7-1360P); a 20-start multistart did not finish in
+  12 h on the desktop, and one local fit from the nominal parameters needs hours. Measure the time per step with a capped run
+  (`global_compare.py --max-nfev 10`) before planning a long one.
+
+## 5. Caveats to state in a paper
+
+- The engine measurements (sections 1 to 3) are on one Windows machine. The original author measured on Apple
+  Silicon; numbers should be reported per platform.
 - Builds use `target-cpu=native`, so timings reflect the build machine's instruction set.
 - Bit-identity between interpreted and compiled tapes holds on all measured model tapes but not for every
   operation on this machine (`jit_matches_interpreter`: `y^3` differs in the last bit at y = 1.3). A simulation
   that crosses the 2000-evaluation threshold can therefore change its last-bit rounding partway through.
 - Exact forward sensitivities miss the effect of parameters on the timing of discontinuities (for example
   `ceil(S * p)`); finite differences capture it.
+- Fitting: long runs were measured on more than one machine (the desktop, a second Windows laptop CPU, GitHub's
+  4-core runners); each result file names its machine. Known gaps: delayed events are refused for gradients; a
+  parameter changed by an event during pre-equilibration is reset in the main simulation; a condition starting at
+  a time other than 0 still evaluates initial assignments at time 0.
