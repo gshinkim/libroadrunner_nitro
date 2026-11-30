@@ -328,12 +328,13 @@ class Problem:
         least 10 000).
 
         x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 2000 x free parameters for Nelder-Mead). callback(finished, total, best) runs after each start,
-        and during a search after each generation (evaluations, budget, best); returning True cancels (running
-        starts stop after their current iteration and keep their best point). on_eval(start, nfev, value) runs
-        after every evaluation of a local start (value: that evaluation's objective, trial points included; inf if
-        it failed), for progress inside long starts; returning True cancels likewise. The same seed gives the same result, to the last bit, whatever the
-        number of threads.
+        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 2000 x free parameters for Nelder-Mead).
+        callback(finished, total, best) runs after each start, and during a search after each generation
+        (evaluations, budget, best); returning True cancels (running starts stop after their current iteration and
+        keep their best point). on_eval(start, nfev, value) runs after every evaluation of a local start (value:
+        that evaluation's objective, trial points included; inf if it failed), for progress inside long starts;
+        returning True cancels likewise. The same seed gives the same result, to the last bit, whatever the number
+        of threads.
         """
         x0 = None if x0 is None else [float(v) for v in np.asarray(x0, dtype=float).ravel()]
         d = self._p.fit(int(n_starts), int(seed), int(threads), x0, ftol, xtol, gtol, int(max_nfev), callback,
