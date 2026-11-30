@@ -107,6 +107,19 @@ r = fit.fit_model(dr_model, {'L': dose, 'P': p_ss}, {'Vm': (0.01, 100), 'K': (0.
 print(r.values)
 ```
 
+When the response is a formula rather than a reaction network, write the formula as the model (`:=` defines it
+from x) and fit it directly; nothing is simulated. Here a Hill equation, with its Hill coefficient `n`:
+
+```python
+hill = "v := Vmax*S^n/(K^n + S^n); Vmax = 1; K = 1; n = 1; S = 1"
+s = np.array([0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12])
+v = 10 * s**2.5 / (2**2.5 + s**2.5) + rng.normal(0, 0.2, len(s))     # made from Vmax = 10, K = 2, n = 2.5
+r = fit.fit_model(hill, {'S': s, 'v': v}, {'Vmax': (0.1, 100), 'K': (0.01, 100), 'n': (0.1, 10)}, x='S')
+print(r.values)                    # Vmax, K and n
+print(r.intervals['n'])            # the Hill coefficient's interval
+r.plot()                           # data and the fitted curve against S
+```
+
 ## 6. Step by step with ModelFitter
 
 The same fit as recipe 1, one step at a time; convenient for teaching and for building a fit up gradually.
