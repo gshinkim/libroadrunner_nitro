@@ -285,5 +285,5 @@ and v2 import. The data are in `benchmarks/results/` (gate files 2026-11-27 onwa
   `ceil(S * p)`); finite differences capture it.
 - Fitting: long runs were measured on more than one machine (the desktop, a second Windows laptop CPU, GitHub's
   4-core runners); each result file names its machine. Known gaps: delayed events are refused for gradients; a
-  parameter changed by an event during pre-equilibration is reset in the main simulation; a condition starting at
-  a time other than 0 still evaluates initial assignments at time 0.
+  condition starting at a time other than 0 still evaluates initial assignments at time 0. Steady states of models
+  with events are found by integration (Newton's method would skip events the trajectory fires on the way).
