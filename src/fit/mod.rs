@@ -626,6 +626,42 @@ mod tests {
     }
 
     #[test]
+    fn preequilibration_keeps_event_parameters() {
+        // x' = p - x from x = 0, p = 1; when x > 0.5: p = pnew. Pre-equilibration fires the event: steady state
+        // x = p = pnew. A simulation condition that sets nothing keeps p = pnew (x stays at pnew; the event does
+        // not fire again); one that sets p = 0.5 starts from x = pnew and relaxes: x = 0.5 + (pnew - 0.5) e^{-t}
+        let ant = "model pe
+            compartment C = 1
+            species x in C
+            J1: -> x; p
+            J2: x -> ; x
+            x = 0; p = 1; pnew = 3
+            E1: at (x > 0.5): p = pnew
+        end";
+        let m = |c: &str, o: &str, t: f64| Measurement { condition: c.into(), preeq_condition: "pre".into(), observable: o.into(),
+            time: t, value: 1.0, ..Default::default() };
+        let def = ProblemDef {
+            sbml: sbml(ant),
+            params: vec![par("pnew", Scale::Lin, 0.5, 10.0, 3.0, true)],
+            conditions: vec![("pre".into(), vec![]), ("main".into(), vec![]), ("main2".into(), vec![("p".into(), Value::Num(0.5))])],
+            observables: vec![obs("ox", "x", "1", Noise::Normal, Scale::Lin), obs("op", "p", "1", Noise::Normal, Scale::Lin)],
+            measurements: vec![m("main", "ox", 2.0), m("main", "op", 2.0), m("main2", "ox", 2.0), m("main2", "op", 2.0)],
+            ..Default::default()
+        };
+        let mut p = Problem::new(def).unwrap();
+        p.rtol = 1e-11;
+        p.atol = 1e-14;
+        let (y, dy) = p.predict_sens(&[3.0]).unwrap();
+        let e2 = (-2.0f64).exp();
+        let want = [(3.0, 1.0), (3.0, 1.0), (0.5 + 2.5 * e2, e2), (0.5, 0.0)];
+        for (q, &(v, d)) in want.iter().enumerate() {
+            assert!((y[q] - v).abs() < 1e-6, "measurement {q}: {} vs {v}", y[q]);
+            assert!((dy[q] - d).abs() < 1e-5, "measurement {q}: derivative {} vs {d}", dy[q]);
+        }
+        fd_check(&p, &[3.0], 1e-5);
+    }
+
+    #[test]
     fn profile_matches_exact() {
         // the profile of k is exact here: for each k the best A0 is linear least squares,
         // A0*(k) = sum y e^{-k t} / sum e^{-2 k t}, so PL(k) = nllh(A0*(k), k) in closed form
