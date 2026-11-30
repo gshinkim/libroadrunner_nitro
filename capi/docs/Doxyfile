@@ -1,6 +1,6 @@
 # Doxygen configuration for the roadrunner_nitro C API reference.
 # Run from the repository root:  doxygen capi/docs/Doxyfile   -> target/doc-capi/html/index.html
-# Written for Doxygen 1.9 and later (only long-standing options).
+# Written for Doxygen 1.18 (HTML_COLORSTYLE AUTO_LIGHT: light or dark as the system is).
 
 PROJECT_NAME           = "roadrunner_nitro C API"
 PROJECT_BRIEF          = "libroadrunner-compatible simulation API and parameter estimation"
@@ -41,6 +41,10 @@ INCLUDE_PATH           = capi/include
 GENERATE_HTML          = YES
 HTML_OUTPUT            = html
 GENERATE_TREEVIEW      = YES
+FULL_SIDEBAR           = NO
+HTML_COLORSTYLE        = AUTO_LIGHT
+HTML_DYNAMIC_SECTIONS  = YES
+HTML_COPY_CLIPBOARD    = YES
 SEARCHENGINE           = YES
 GENERATE_LATEX         = NO
 GENERATE_XML           = NO
