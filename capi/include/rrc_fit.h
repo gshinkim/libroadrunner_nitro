@@ -169,7 +169,8 @@ C_DECL_SPEC bool rrcCallConv fitSetGlobalMethod(FitOptionsHandle o, const char* 
 /** The local optimizer of each start: "auto" or NULL (the default: trust-region reflective least squares for
  *  least-squares problems, L-BFGS-B otherwise), "trf" (or "least_squares"), "lm" (or "levenberg-marquardt":
  *  Levenberg-Marquardt, least-squares problems only, each step projected back onto the bounds), "lbfgsb",
- *  "nelder-mead" (or "nm": derivative-free, any problem, vertices kept within the bounds). The least-squares
+ *  "nelder-mead" (or "nm": derivative-free, any problem, Gao-Han adaptive coefficients and restarts, vertices kept
+ *  within the bounds; max_nfev 0 means 2000 per parameter). The least-squares
  *  methods on a problem that is not least squares make fitRun fail with a message. */
 C_DECL_SPEC bool rrcCallConv fitSetMethod(FitOptionsHandle o, const char* method);
 

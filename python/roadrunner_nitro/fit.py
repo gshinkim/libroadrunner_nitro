@@ -318,7 +318,8 @@ class Problem:
         or 'least_squares') for least-squares problems, L-BFGS-B ('lbfgsb') otherwise. 'lm' or
         'levenberg-marquardt': Levenberg-Marquardt, least-squares problems only; parameters stay within their
         bounds, each step projected back onto them. 'nelder-mead' ('nm'): the Nelder-Mead simplex, derivative-free,
-        any problem (vertices kept within the bounds; default max_nfev 200 per parameter).
+        any problem (Gao-Han adaptive coefficients, restarted after convergence until a restart no longer improves;
+        vertices kept within the bounds; default max_nfev 2000 per parameter).
 
         global_method: 'pso' (particle swarm, SPSO-2011), 'de' (differential evolution, DE/rand/1/bin) or 'shade'
         (adaptive differential evolution) searches the whole box first, then its n_starts best distinct points
@@ -327,7 +328,7 @@ class Problem:
         least 10 000).
 
         x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 200 x free parameters for Nelder-Mead). callback(finished, total, best) runs after each start,
+        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 2000 x free parameters for Nelder-Mead). callback(finished, total, best) runs after each start,
         and during a search after each generation (evaluations, budget, best); returning True cancels (running
         starts stop after their current iteration and keep their best point). on_eval(start, nfev, value) runs
         after every evaluation of a local start (value: that evaluation's objective, trial points included; inf if

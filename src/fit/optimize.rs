@@ -82,7 +82,7 @@ impl Method {
 }
 
 impl FitOptions {
-    /// Nelder-Mead's settings: the shared ftol, xtol and max_nfev (0: 200 evaluations per parameter).
+    /// Nelder-Mead's settings: the shared ftol, xtol and max_nfev (0: 2000 evaluations per parameter).
     pub fn nm(&self) -> super::nm::NmOptions { super::nm::NmOptions { ftol: self.trf.ftol, xtol: self.trf.xtol, max_nfev: self.trf.max_nfev } }
 }
 
