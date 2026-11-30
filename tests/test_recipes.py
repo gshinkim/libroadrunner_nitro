@@ -1,4 +1,4 @@
-"""The fitting recipes (docs/python/recipes.md) run as written: every Python block in order, in one namespace (the
+"""The fitting recipes (docs/python/src/recipes.md) run as written: every Python block in order, in one namespace (the
 later recipes use the problem of recipe 7), in a temporary folder, with plots drawn off screen. Blocks that need
 files the reader supplies (a PEtab problem) are skipped. Needs matplotlib and pandas (the recipes plot and make
 tables)."""
@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-RECIPES = os.path.join(os.path.dirname(__file__), '..', 'docs', 'python', 'recipes.md')
+RECIPES = os.path.join(os.path.dirname(__file__), '..', 'docs', 'python', 'src', 'recipes.md')
 
 
 def blocks():
