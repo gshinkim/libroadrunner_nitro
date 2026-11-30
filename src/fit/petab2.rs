@@ -60,7 +60,8 @@ const EXPERIMENT_PAR: &str = "__petab_experiment";
 
 /// Periods after the first as SBML events: for (experiment j, start time t, changes), an event triggered by
 /// time >= t and __petab_experiment == j assigns every target its value, all evaluated before any is assigned
-/// (as PEtab v2 applies a period's conditions). The engine's events then carry the sensitivities. Targets
+/// (as PEtab v2 applies a period's conditions), before any model event due at the same time. The SBML import
+/// gives these events PEtab's semantics for compartment changes (crate::sbml::PETAB_PERIOD). The engine's events then carry the sensitivities. Targets
 /// become non-constant; parameter-table ids a value uses that the model lacks are added as model parameters (the
 /// parameter table then sets them, as it sets any model parameter).
 fn add_period_events(sbml: &str, later: &[(usize, f64, Vec<(String, Value)>)], params: &[ParamDef]) -> Result<String, String> {
@@ -115,9 +116,12 @@ fn add_period_events(sbml: &str, later: &[(usize, f64, Vec<(String, Value)>)], p
         ]);
         let assignments = ch.iter().map(|(tg, v)| Ok(sbml_io::EventAssignment { variable: tg.clone(), math: Some(math_of(v)?), ..Default::default() }))
             .collect::<Result<Vec<_>, String>>()?;
-        m.events.push(sbml_io::Event {
-            id: Some(format!("__petab_period_{k}")), use_values_from_trigger_time: Some(true),
+        // a period applies before any model event due at the same time (PEtab v2): first in document order and
+        // with the highest priority; model events it triggers follow it
+        m.events.insert(k, sbml_io::Event {
+            id: Some(format!("{}{k}", crate::sbml::PETAB_PERIOD)), use_values_from_trigger_time: Some(true),
             trigger: Some(sbml_io::Trigger { initial_value: Some(false), persistent: Some(true), math: Some(trig), ..Default::default() }),
+            priority: Some(sbml_io::Priority { math: Some(Math::Constant(sbml_io::Constant::Infinity)), ..Default::default() }),
             assignments, ..Default::default()
         });
     }

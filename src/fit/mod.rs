@@ -446,8 +446,8 @@ mod tests {
                 }
             }
         }
-        // unsupported: a delayed event, an event resizing a compartment that holds species
-        for (ev, why) in [("E1: at 1 after (time >= T): x = x + d", "delay"), ("E1: at (time >= T): C = 2", "compartment")] {
+        // unsupported: a delayed event
+        for (ev, why) in [("E1: at 1 after (time >= T): x = x + d", "delay")] {
             let m = a.replace("E1: at (time >= T): x = x + d", ev);
             let def = ProblemDef { sbml: sbml(&m), params: vec![par("k", Scale::Lin, 0.1, 1.0, 0.3, true)],
                 conditions: vec![("c".into(), vec![])], observables: vec![obs("o", "x", "1", Noise::Normal, Scale::Lin)],
@@ -573,6 +573,56 @@ mod tests {
         assert!((y[4] - 2.0).abs() < 1e-6 && (y[5] - 2.0).abs() < 1e-12, "F steady state: {} {}", y[4], y[5]);
         assert!((dy[8] - 2.0).abs() < 1e-5 && dy[9].abs() < 1e-5 && (dy[10] - 2.0).abs() < 1e-12 && dy[11] == 0.0, "F: {:?}", &dy[8..12]);
         fd_check(&p, &[1.0, 1.0], 1e-5);
+    }
+
+    #[test]
+    fn event_compartment_resize() {
+        // G: [S]' = -k [S] / C (rate k*S in amounts per time); at time >= T: C = V2, amounts kept. After T,
+        // [S] = S0 e^{-k T/2} (2/V2) e^{-k (t - T)/V2}: ln [S] = ln S0 - k T/2 + ln 2 - ln V2 - k (t - T)/V2
+        let g = "model g
+            compartment C = 2
+            species S in C
+            J1: S -> ; k*S
+            S = 10; k = 0.4; T = 2; V2 = 5
+            E1: at (time >= T): C = V2
+        end";
+        let (k, tt, v2) = (0.4f64, 2.0f64, 5.0f64);
+        let times = [1.0, 3.0, 6.0];
+        let p = event_param_problem(g, &[("k", k), ("T", tt), ("V2", v2)], &[("oS", "S"), ("oA", "C*S")], &times);
+        let (y, dy) = p.predict_sens(&[k, tt, v2]).unwrap();
+        for (i, &t) in times.iter().enumerate() {
+            let after = t > tt;
+            let (x, dln) = if after {
+                (10.0 * (-k * tt / 2.0).exp() * (2.0 / v2) * (-k * (t - tt) / v2).exp(),
+                 [-tt / 2.0 - (t - tt) / v2, -k / 2.0 + k / v2, -1.0 / v2 + k * (t - tt) / (v2 * v2)])
+            } else { (10.0 * (-k * t / 2.0).exp(), [-t / 2.0, 0.0, 0.0]) };
+            let (cv, dc) = if after { (v2, [0.0, 0.0, 1.0]) } else { (2.0, [0.0; 3]) };
+            let (rs, ra) = (2 * i, 2 * i + 1);
+            assert!((y[rs] - x).abs() < 1e-8 * x, "G: [S]({t}) = {} vs {x}", y[rs]);
+            assert!((y[ra] - cv * x).abs() < 1e-8 * cv * x, "G: amount({t}) = {} vs {}", y[ra], cv * x);
+            for f in 0..3 {
+                let (ws, wa) = (x * dln[f], dc[f] * x + cv * x * dln[f]);
+                assert!((dy[3 * rs + f] - ws).abs() < 1e-6 * ws.abs().max(1.0), "G: d[S]({t})/dp{f}: {} vs {ws}", dy[3 * rs + f]);
+                assert!((dy[3 * ra + f] - wa).abs() < 1e-6 * wa.abs().max(1.0), "G: d amount({t})/dp{f}: {} vs {wa}", dy[3 * ra + f]);
+            }
+        }
+        fd_check(&p, &[k, tt, v2], 1e-5);
+
+        // H: a resize triggered by the state (its time moves with the parameters), the new size a formula of
+        // parameters, an amount-only species in the same compartment, and a species assigned with the resize
+        let h = "model h
+            compartment C = 2
+            species S in C, R in C
+            substanceOnly species a in C
+            J1: S -> R; k*S
+            J2: -> a; q
+            S = 10; R = 0; a = 1; k = 0.4; q = 0.3; c = 3; V2 = 5; r0 = 1
+            E1: at (S < c): C = V2 + q, R = r0
+        end";
+        let th = [0.4, 0.3, 3.0, 5.0, 1.0];
+        let p = event_param_problem(h, &[("k", 0.4), ("q", 0.3), ("c", 3.0), ("V2", 5.0), ("r0", 1.0)],
+                                    &[("oS", "S"), ("oR", "R"), ("oa", "a"), ("oC", "C")], &[2.0, 6.0, 9.0]);
+        fd_check(&p, &th, 1e-5);
     }
 
     #[test]

@@ -247,11 +247,31 @@ pub fn sens_setup(m: &Model, ks: &[usize]) -> crate::model::SensSetup {
             }
         }
     }
-    let all: Vec<N> = groots.into_iter().chain(gders).chain(eders).collect();
+    // events resizing a compartment: derivatives of each rescaled state's volume formula (before the event it is
+    // the old volume, after it the new one: the tape is evaluated at both)
+    let (mut rders, mut rs_at) = (vec![], vec![]);
+    for (e, rs) in m.event_rescales().iter().enumerate() {
+        for (a, &(_, r)) in rs.iter().enumerate() {
+            let h = node[r as usize];
+            let mut has_t = false;
+            for v in d2.deps(h, &mut has_t) {
+                let v = v as usize;
+                let what = if v < nx { Some(v as u32) } else { ks.iter().position(|&k| nx + k == v).map(|q| (nx + q) as u32) };
+                let Some(what) = what else { continue };
+                let d = d2.diff(h, Op::Var(v as u32));
+                if d2.val(d) != Some(0.0) { rs_at.push((e as u32, a as u32, what)); rders.push(d); }
+            }
+            if has_t {
+                let d = d2.diff(h, Op::Time);
+                if d2.val(d) != Some(0.0) { rs_at.push((e as u32, a as u32, u32::MAX)); rders.push(d); }
+            }
+        }
+    }
+    let all: Vec<N> = groots.into_iter().chain(gders).chain(eders).chain(rders).collect();
     let sw = Tape::new(&d2, &all, nl, 0);
     // c moves during a run when an event assigns a direction parameter: it is then recorded at output times
     let c_moves = m.event_param_targets().iter().any(|k| ks.contains(k));
-    crate::model::SensSetup { ks: ks.to_vec(), tape, at, sw, sw_at, ev_at, c_moves }
+    crate::model::SensSetup { ks: ks.to_vec(), tape, at, sw, sw_at, ev_at, c_moves, rs_at }
 }
 
 /// Augmented model for directional sensitivities, compiled once for many directions: states [x | s] with

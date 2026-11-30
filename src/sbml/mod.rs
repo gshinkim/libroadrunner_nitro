@@ -618,6 +618,10 @@ impl<'a> C<'a> {
     }
 }
 
+/// Id prefix of the events the PEtab v2 import makes of periods (crate::fit::petab2): converted with PEtab's
+/// semantics for compartment changes, not SBML's.
+pub(crate) const PETAB_PERIOD: &str = "__petab_period_";
+
 /// Words (ids) of a formula.
 fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty())
@@ -746,9 +750,21 @@ fn compile(m: &M, rows: &[String], reactions: &[String], nm: &[f64], conc: &Hash
     let mut events = vec![];
     for ev in &m.events {
         let what = format!("event {}", ev.id.clone().unwrap_or_else(|| events.len().to_string()));
+        // a PEtab v2 period (made an event by the PEtab import, crate::fit::petab2): a compartment it resizes keeps
+        // the concentrations of species defined in concentrations and the amounts of amount-only ones; a species
+        // it assigns takes its value at the new size
+        let petab = ev.id.as_deref().is_some_and(|i| i.starts_with(PETAB_PERIOD));
         let (mut asg, mut div) = (vec![], vec![]);
         for (v, e) in &ev.asg {
             let f = c.formula(e, &what)?;
+            if petab && c.hosu.contains(v) && c.floating.contains(v) {
+                // an amount: the concentration at the compartment's new size (its value in this period, if set)
+                let comp = c.comp_of[v].clone();
+                let vol = match ev.asg.iter().find(|(x, _)| *x == comp) { Some((_, ce)) => c.formula(ce, &what)?, None => c.comp_formula(v, &what)? };
+                asg.push((v.clone(), format!("({f}) / ({vol})")));
+                div.push(None);
+                continue;
+            }
             if ev.uvftt && ev.delay.is_some() && c.hosu.contains(v) && c.floating.contains(v) {
                 asg.push((v.clone(), f)); // an amount fixed at trigger time: / volume when it executes
                 div.push(Some(c.comp_formula(v, &what)?));
@@ -766,7 +782,13 @@ fn compile(m: &M, rows: &[String], reactions: &[String], nm: &[f64], conc: &Hash
             let old = c.formula(&name(comp), &what)?;
             if words(&old).any(|w| new.contains(w)) {
                 let held = c.rate_order.iter().filter(|x| sp.contains_key(x.as_str()) && !c.floating.contains(*x) && !c.hosu.contains(*x));
-                rescale.extend(species.iter().chain(held).filter(|s| &c.comp_of[*s] == comp).map(|s| (s.clone(), old.clone())));
+                if petab {
+                    // only amount-only species the period does not set keep their amounts
+                    rescale.extend(species.iter().filter(|s| &c.comp_of[*s] == comp && c.hosu.contains(*s) && !new.contains(s.as_str()))
+                        .map(|s| (s.clone(), old.clone())));
+                } else {
+                    rescale.extend(species.iter().chain(held).filter(|s| &c.comp_of[*s] == comp).map(|s| (s.clone(), old.clone())));
+                }
             }
         }
         let f = |c: &mut C, e: &Option<E>| e.as_ref().map(|e| c.formula(e, &what)).transpose();
