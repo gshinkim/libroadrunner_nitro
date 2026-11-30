@@ -8,13 +8,28 @@ The module \code{roadrunner\_nitro.fit} estimates model parameters from measured
         set up one step at a time, with one call for each piece: the model, each parameter to estimate, each set
         of measurements, and then the fit itself. Every step is checked as it is made, so a mistake, such as a
         misspelled parameter name, is reported at the line that made it (section~\ref{sec:modelfitter}).
-  \item \code{fit.fit\_model(model, data, params)}: this is the same as MOdelFitter, but the call can be made in a single call, for when the steps are
+  \item \code{fit.fit\_model(model, data, params)}: this is the same as \code{ModelFitter}, but the call can be made in a single call, for when the steps are
         familiar. The data are given as one table and the parameters as a list, and the result, with its
         confidence intervals and plot, is the same as \code{ModelFitter}'s (section~\ref{sec:timecourse}). The
         table is a time course, with any number of measured species or other quantities, or measurements against
         another variable such as a substrate concentration or a dose (\code{x=}, section~\ref{sec:xvar}).
-  \item \code{fit.Problem}: several experiments, observables that are formulas of the model, measurement error
-        models, pre-equilibration, PEtab files and every option of the optimizers (section~\ref{sec:problem}).
+  \item \code{fit.Problem}: This is the full form (section~\ref{sec:problem}), for problems the other two above cannot express.
+        They handle the common case which is measurement from one experiment, or of a dose series, where each measured
+        quantity is a species or other quantity of the model and where the measurement error is constant.
+        \code{fit.Problem} is needed for following cases:
+        \begin{itemize}
+          \item several experiments that are simultaneously used to fit a model, such as different doses, initial concentrations or
+                knockouts, etc;
+          \item measurements that are formulas of the model rather than single species, such as a western blot
+                that measures \code{scale * (pERK + ppERK)}, with the scale factor and any offset estimated with the
+                rate constants;
+          \item measurement errors that depend on the signal or on estimated noise parameters, Laplace noise, and
+                data compared on a log scale;
+          \item experiments that start from a steady state (pre-equilibration) and then run as time courses;
+          \item problems read from PEtab files;
+          \item direct access to the objective, its exact gradient and the residuals, for example to use an
+                optimizer of your own, and to every option of the optimizers and interval methods.
+        \end{itemize}
 \end{itemize}
 
 Each level is built on the next: \code{ModelFitter} calls \code{fit\_model}, which builds a \code{Problem} and
