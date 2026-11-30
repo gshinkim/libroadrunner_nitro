@@ -7,6 +7,7 @@ with measurements, and of saying how precisely those values can be estimated fro
 ideas and the terminology the rest of the manual uses. 
 
 \section{Forward and inverse problems}
+\label{sec:fwdinv}
 
 When a kinetic model is fully specified with known reactions, rate laws, and parameter values, using it to simulate and predict system behavior is known as the \emph{forward problem}.
 
@@ -175,25 +176,32 @@ naming any of them (section~\ref{sec:timecourse}).
 
 \section{What can go wrong}
 
-Calibration fails in a few typical ways. Each is taken up later.
+Calibration goes wrong in a few typical ways. Each is taken up later in the manual, where the tools for
+detecting it are described.
 
 \begin{description}[style=nextline]
-  \item[Non-identifiability] A parameter cannot be estimated from the data: many values fit equally well. A narrow
-        confidence interval from the curvature at the optimum can hide it; the profile likelihood shows it, as a
-        profile that stays flat to a bound (section~\ref{sec:intervals}).
-  \item[Local minima] The objective has several valleys, and an optimizer started in the wrong one stops there.
-        Many starts that agree on the best value, or a global search, guard against it
-        (section~\ref{sec:optimizers}).
-  \item[Overfitting] A model with more parameters always fits at least as well, even when the extra
-        parameters only fit the noise. Information criteria weigh the fit against the number of parameters
-        (section~\ref{sec:aic}).
-  \item[A wrong noise model] Intervals and comparisons depend on the size and kind of the measurement error.
-        An error assumed constant when it grows with the signal, or estimated from too few points, gives
-        intervals that are too narrow or too wide. The residuals show it (sections~\ref{sec:residuals}
+  \item[Parameters that cannot be estimated] Many values of a parameter fit the data equally well, so the value
+        the fit reports means little. This happens when the data carry little information about that
+        parameter, as in the steady-state example of section~\ref{sec:fwdinv}, where only a ratio of two rates
+        can be estimated. Such a parameter is called \emph{non-identifiable}; section~\ref{sec:intervals} shows
+        how to detect it.
+  \item[A fit that is not the best] The fitting algorithm improves the parameters
+        step by step from a starting point, and it can stop at a set of values that is better than anything
+        nearby but not the best overall (a \emph{local minimum}). Starting from many points, and checking that
+        they agree, guards against it (section~\ref{sec:optimizers}).
+  \item[Fitting the noise] A model with more parameters always fits the data at least as well,
+        even when the extra parameters only follow the random scatter in the measurements rather than anything
+        real (\emph{overfitting}). Comparing models needs a measure that weighs the fit against the number of
+        parameters (section~\ref{sec:aic}).
+  \item[A misjudged measurement error] How uncertain the fitted values are depends on how
+        noisy the data are assumed to be. If the error is taken as constant when it actually grows with the
+        signal, or is estimated from too few points, the reported uncertainties are too small or too large.
+        Looking at the differences between the data and the fit shows it (sections~\ref{sec:residuals}
         and~\ref{sec:sigma}).
-  \item[Integrator failures] Somewhere in the parameter range the model cannot be simulated: a rate overflows,
-        or the equations become too stiff. The optimizers reject such points and continue; when they reject
-        every start, the bounds or the model need attention (appendix~\ref{ch:troubleshooting}).
+  \item[Failed simulations] For some parameter values the model cannot be simulated at all: a rate becomes
+        too large, or the equations too hard to solve. The fitting algorithm skips such values and carries on;
+        when every attempt fails, the parameter ranges or the model need attention
+        (appendix~\ref{ch:troubleshooting}).
 \end{description}
 
 \section{The running example}
