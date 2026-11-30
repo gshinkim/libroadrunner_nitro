@@ -1,22 +1,132 @@
 # roadrunner_nitro C API reference {#mainpage}
 
-The C library of roadrunner_nitro: one DLL / shared library with two APIs.
+roadrunner_nitro is a simulator for SBML models, written in Rust, with the same results and the same programming
+interfaces as libroadrunner, plus parameter estimation. This reference covers its C library: one shared library
+(`roadrunner_nitro_c_api.dll` on Windows, `libroadrunner_nitro_c_api.so` on Linux, `.dylib` on macOS) with two APIs.
 
-- **libroadrunner's C API** (`rrc_api.h`, `rrc_types.h`, `rrc_utilities.h`): the same functions, types and
-  conventions as libroadrunner's C wrapper, so programs written for libroadrunner work with roadrunner_nitro.
-  These headers are verbatim copies of libroadrunner's (Apache License 2.0, (C) University of Washington), and
-  their documentation is libroadrunner's. Stable.
-- **Parameter estimation** (`rrc_fit.h`, functions prefixed `fit`): roadrunner_nitro's own API for fitting models
-  to data (PEtab problems or problems built in C), with exact gradients, local and global optimizers, Fisher and
-  profile-likelihood intervals, the bootstrap and prediction bands. See the [Modules](modules.html) page for its
-  groups. **Provisional in 1.0**: it may still change in 1.x releases while it gains more use.
+| API | Headers | What it does | Status |
+|-----|---------|--------------|--------|
+| libroadrunner's C API | `rrc_api.h`, `rrc_types.h`, `rrc_utilities.h` | Load SBML, simulate, steady states, metabolic control analysis, stochastic simulation: the functions of libroadrunner's C wrapper, so programs written for libroadrunner work unchanged | Stable |
+| Parameter estimation | `rrc_fit.h` (functions prefixed `fit`) | Fit models to data: PEtab problems or problems built in C, exact gradients, local and global optimizers, Fisher and profile-likelihood intervals, the bootstrap, prediction bands | Provisional in 1.0: may still change in 1.x |
 
-Conventions shared by both: opaque handles freed by their own functions; vectors, matrices, string arrays and text
-returned by the library are owned by the caller and freed with `freeVector`, `freeMatrix`, `freeStringArray` and
-`freeText`; matrices are row-major; errors are signalled by false, NULL or -1, with the message in `getLastError()`.
+The libroadrunner headers are verbatim copies of libroadrunner's (Apache License 2.0, (C) University of Washington)
+and their descriptions are libroadrunner's; where those are wrong or need a warning, a note is added on the
+function's page.
 
-A complete example program: `capi/examples/fit.c` in the repository. The user manual (docs/manual) explains the
-methods and shows the C API in use.
+## Building and linking
 
-Build this reference: `doxygen capi/docs/Doxyfile` from the repository root; the HTML lands in
-`target/doc-capi/html/index.html`.
+Build the library from the repository root, then compile against `capi/include` and link the library:
+
+    cargo build --release -p roadrunner_nitro_c_api
+
+    cc -I capi/include myprogram.c -L target/release -lroadrunner_nitro_c_api -lm -o myprogram      (Linux, macOS)
+    clang -I capi/include myprogram.c target/release/roadrunner_nitro_c_api.dll.lib -o myprogram.exe (Windows)
+
+At run time the library must be found: on Windows put `target/release` on `PATH` (or copy the DLL next to the
+program); on Linux and macOS add `-Wl,-rpath,<path to target/release>` or set `LD_LIBRARY_PATH` /
+`DYLD_LIBRARY_PATH`.
+
+## A first simulation
+
+Load a model, simulate it, print the result, free everything:
+
+~~~{.c}
+#include <stdio.h>
+#include "rrc_api.h"
+
+int main(void) {
+    RRHandle rr = createRRInstance();
+    if (!loadSBMLFromFile(rr, "model.xml")) {
+        printf("load failed: %s\n", getLastError());
+        return 1;
+    }
+    RRCDataPtr result = simulateEx(rr, 0.0, 10.0, 11);       /* time 0 to 10, 11 points */
+    if (!result) {
+        printf("simulate failed: %s\n", getLastError());
+        return 1;
+    }
+    for (int c = 0; c < result->CSize; c++) printf("%12s", result->ColumnHeaders[c]);
+    printf("\n");
+    for (int r = 0; r < result->RSize; r++) {
+        for (int c = 0; c < result->CSize; c++) printf("%12.6g", result->Data[r * result->CSize + c]);
+        printf("\n");
+    }
+    freeRRCData(result);
+    freeRRInstance(rr);
+    return 0;
+}
+~~~
+
+Continue with \ref initialization "Initialization", \ref loadsave "Loading and saving models",
+\ref simulation "Time-course simulation", \ref steadystate "Steady states" and \ref mca "Metabolic control analysis".
+
+## A first fit
+
+Estimate two rate constants from measurements, starting from a loaded model. The objective is the negative
+log-likelihood of the data; parameter vectors hold the estimated parameters on their scales (here log10), in the
+order of fitGetFreeParameterIds.
+
+~~~{.c}
+#include <math.h>
+#include <stdio.h>
+#include "rrc_api.h"
+#include "rrc_fit.h"
+
+int main(void) {
+    RRHandle rr = createRRInstance();
+    if (!loadSBMLFromFile(rr, "model.xml")) return 1;          /* a model with species S1, parameters k1, k2 */
+    FitProblemHandle p = fitCreateProblem(rr);
+
+    double times[8], s1[8];                                     /* the measurements of S1 */
+    for (int i = 0; i < 8; i++) { times[i] = 1.0 + 2.0 * i; s1[i] = /* your data */ 0.0; }
+
+    fitAddParameter(p, "k1", "log10", 1e-3, 1e3, 1.0, true);   /* id, scale, bounds, start, estimate */
+    fitAddParameter(p, "k2", "log10", 1e-3, 1e3, 1.0, true);
+    fitAddCondition(p, "c", 0, NULL, NULL);                     /* one experiment, the model as it is */
+    fitAddObservable(p, "S1_obs", "S1", "0.1", "lin", "normal"); /* measured: S1, standard deviation 0.1 */
+    fitAddMeasurements(p, "c", "S1_obs", 8, times, s1);
+
+    FitOptionsHandle o = fitCreateOptions();                    /* defaults: 10 starts, all cores */
+    FitResultHandle r = fitRun(p, o, NULL, NULL);
+    if (!r) { printf("fit failed: %s\n", getLastError()); return 1; }
+    double best;
+    RRVectorPtr x = fitGetBest(r, &best);                       /* log10 k1, log10 k2 */
+    printf("k1 = %g, k2 = %g, objective %g\n", pow(10, x->Data[0]), pow(10, x->Data[1]), best);
+
+    RRDoubleMatrixPtr ci = fitFisherIntervals(p, x->Data, x->Count, 0.95);
+    for (int k = 0; k < ci->RSize; k++)                         /* rows: theta, sd, lower, upper, identifiable */
+        printf("  parameter %d: 95%% interval %g to %g (log10)\n", k, ci->Data[k * ci->CSize + 2], ci->Data[k * ci->CSize + 3]);
+
+    freeMatrix(ci); freeVector(x);
+    fitFreeResult(r); fitFreeOptions(o); fitFreeProblem(p); freeRRInstance(rr);
+    return 0;
+}
+~~~
+
+A PEtab problem replaces the problem-building calls with one: `FitProblemHandle p = fitLoadPEtab("problem.yaml");`.
+The complete, tested program is `capi/examples/fit.c` in the repository.
+
+The fitting API, page by page:
+
+- \ref fit_problem "Problem": build a problem (parameters, conditions, observables, measurements) or load PEtab
+- \ref fit_objective "Objective, gradient and residuals": for hosts with their own optimizer
+- \ref fit_optimization "Optimization": options, local methods (fitSetMethod), global searches, results
+- \ref fit_fisher "Fisher-information intervals", \ref fit_profile "Profile likelihood", \ref fit_bootstrap "Bootstrap"
+- \ref fit_prediction "Predictions and prediction bands"
+
+The page of rrc_fit.h describes what the fitting API covers and refuses.
+
+## Conventions
+
+- **Handles** (RRHandle, FitProblemHandle, ...) are opaque; free each with its own function (freeRRInstance,
+  fitFreeProblem, ...).
+- **Ownership:** vectors, matrices, string arrays, result data and text returned by the library belong to the
+  caller; free them with freeVector, freeMatrix, freeStringArray, freeRRCData and freeText.
+- **Matrices** are row-major: element (row, col) is `Data[row * CSize + col]`.
+- **Errors:** functions return false, NULL or -1, and getLastError() has the message.
+- **Threads:** a handle may be used from one thread at a time; the fitting functions use all cores themselves
+  (option `threads`).
+
+## More
+
+The user manual (`docs/manual` in the repository) explains the methods, with the same API used from Python.
