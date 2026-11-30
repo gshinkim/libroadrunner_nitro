@@ -7,6 +7,9 @@ uncertainty analysis. Bifurcation analysis is planned. libroadrunner remains the
 one where you need the extensions. It needs neither libroadrunner nor libsbml, so the two can be installed side by
 side.
 
+Documentation: the [C API reference](https://hsauro.github.io/libroadrunner_nitro/capi/) (libroadrunner's C API and
+the parameter-estimation API); a user manual is in preparation.
+
 You can use it two ways:
 
 | If you write... | Use | Section |

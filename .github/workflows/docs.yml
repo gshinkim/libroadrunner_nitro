@@ -1,0 +1,56 @@
+# Documentation site on GitHub Pages: https://hsauro.github.io/libroadrunner_nitro/
+#   /       docs/site/index.html (landing page)
+#   /capi/  the C API reference (Doxygen, capi/docs/Doxyfile)
+# Published for each release tag (v*), so the site matches a released version, and when started by hand
+# (Actions > docs > Run workflow). Pages must be set to "GitHub Actions" (Settings > Pages > Source).
+name: docs
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Doxygen (the current release; Ubuntu's package lags behind)
+        run: |
+          v=1.18.0
+          curl -fsSL -o doxygen.tar.gz "https://www.doxygen.nl/files/doxygen-$v.linux.bin.tar.gz"
+          tar xzf doxygen.tar.gz
+          echo "$PWD/doxygen-$v/bin" >> "$GITHUB_PATH"
+      - name: Build the C API reference
+        run: |
+          mkdir -p target/doc-capi
+          doxygen --version
+          doxygen capi/docs/Doxyfile
+          echo "warnings:"; cat target/doc-capi/warnings.txt
+      - name: Assemble the site
+        run: |
+          mkdir -p site
+          cp docs/site/index.html site/
+          cp -r target/doc-capi/html site/capi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
