@@ -1,0 +1,153 @@
+\chapter{Fitting basics}
+\label{ch:basics}
+
+This chapter introduces the ideas behind fitting a model to data, using the simplest model there is, a straight
+line, and then the kinetic model of chapter~\ref{ch:fitting}'s first example. The ideas are the same for both;
+only the computations differ. Readers who have fitted models before can skip to chapter~\ref{ch:fitting}.
+
+The chapter uses a few terms from statistics:
+
+\begin{description}[style=nextline]
+  \item[Measurement error] Measuring the same quantity several times gives slightly different values. The
+        difference between a measurement and the true value is its error, or \emph{noise}. It is random: it
+        cannot be predicted for a single measurement, only described for many.
+  \item[Mean] The average of $n$ values $x_1, \ldots, x_n$: $\bar{x} = \frac{1}{n}\sum_i x_i$.
+  \item[Variance and standard deviation] How widely values spread about their mean. The variance is the average
+        squared distance from the mean, $s^2 = \frac{1}{n-1}\sum_i (x_i - \bar{x})^2$ (dividing by $n - 1$
+        rather than $n$ corrects for the mean itself being estimated from the same values). The standard
+        deviation $s$ is its square root, and has the same units as the values. For measurement errors, the
+        standard deviation is the typical size of the error.
+  \item[Probability density] A curve that describes how likely a random quantity is to take each value. The
+        probability that the quantity falls between two values is the area under the curve between them, and
+        the whole area under the curve is 1. Where the curve is high, values are likely; where it is low, they
+        are rare.
+  \item[Normal distribution] The bell-shaped density
+        \[
+          p(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\!\left( -\frac{(x - \mu)^2}{2\sigma^2} \right),
+        \]
+        centred on its mean $\mu$, with standard deviation $\sigma$. About 68\% of values fall within one
+        standard deviation of the mean, and 95\% within 1.96 standard deviations. Measurement errors are often
+        close to normal, because they are the sum of many small, independent disturbances, and such sums tend to
+        be normally distributed.
+  \item[Independence] Two measurements are independent when the error of one says nothing about the error of the
+        other. The probability of observing several independent values together is then the product of their
+        separate probabilities, a fact section~\ref{sec:likelihood} relies on.
+\end{description}
+
+\section{Fitting a straight line}
+\label{sec:lsq}
+
+Eleven measurements $y_i$ were made at $x = 0, 1, \ldots, 10$, and we want the straight line
+\[
+  y = a + b\,x
+\]
+that fits this data. The data were made from the line $y = 1 + 0.8\,x$, with random noise of standard
+deviation 0.6 added to every value, so we know what a good fit should find.
+
+For any choice of the intercept $a$ and the slope $b$, each measurement differs from the line by its
+\emph{residual},
+\[
+  r_i = y_i - (a + b\,x_i),
+\]
+the vertical distance from the point to the line (figure~\ref{fig:basicsline}). A good line makes the residuals
+small. To turn eleven residuals into one number that says how good the line is, the usual choice is the
+\emph{sum of squares}
+\[
+  S(a, b) = \sum_i r_i^2 .
+\]
+Squaring makes every residual positive, whichever side of the line its point lies on, and counts large misses more
+than small ones. The \emph{least-squares} fit is the line with the smallest $S$. In this case the best line has $a = 0.69$ and
+$b = 0.85$, with $S = 9.54$: close to the true values, but not equal to them, because the noise moved the points.
+Another set of measurements, with different noise, would give a slightly different line. How far the fitted
+values can be trusted is the subject of later sections.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{basics_line}
+\caption{A straight line fitted by least squares. The residuals, the vertical distances between the points and
+the line, are drawn in red; the fit makes the sum of their squares as small as possible.}
+\label{fig:basicsline}
+\end{figure}
+
+\section{Loss functions and likelihood}
+\label{sec:likelihood}
+
+A number that measures how badly a model fits the data, like $S$, is called a \emph{loss function}, or the
+\emph{objective}, and fitting means finding the parameter values that make it smallest. The sum of squares is not
+the only possible choice: the sum of the absolute values of the residuals, for example, would also do. The reason
+for preferring one over another comes from what is assumed about the noise.
+
+Suppose each measurement is the true value plus a random error, and that the errors are independent and follow a
+normal distribution with standard deviation $\sigma$. For given parameter values, the probability density of
+observing measurement $y_i$ is then
+\[
+  \frac{1}{\sqrt{2\pi\sigma^2}} \exp\!\left( -\frac{r_i^2}{2\sigma^2} \right),
+\]
+and the density of observing all the data is the product of these terms over the measurements. Read as a
+function of the parameters, this product is the \emph{likelihood} $L$: how probable the data we actually
+measured would be if the parameters had these values. The \emph{maximum-likelihood} estimate is the set of
+parameter values that makes the data most probable.
+
+Products are awkward to work with, so it is usual to take the logarithm and change its sign, which turns the
+largest likelihood into the smallest value of the \emph{negative log-likelihood}:
+\[
+  -\ln L = \frac{n}{2}\ln\!\left(2\pi\sigma^2\right) + \frac{S}{2\sigma^2},
+\]
+with $n$ the number of measurements. When $\sigma$ is the same for every measurement, the first term is a
+constant and the second is the sum of squares divided by $2\sigma^2$. Minimizing the negative log-likelihood is
+then exactly the same as minimizing the sum of squares: least squares is maximum likelihood for normal errors of
+constant size. This is why it is the natural choice.
+
+The negative log-likelihood is the objective used throughout this manual (section~\ref{sec:objective}). Writing
+the objective this way is more general than the sum of squares: it still works when the measurement error
+differs between measurements, depends on the measured value, or follows another distribution. With errors that
+follow a Laplace distribution, for example, it becomes the sum of the absolute residuals. Section~\ref{sec:sigma}
+explains how the size of the error, $\sigma$, is given or estimated.
+
+\section{The fitting landscape}
+\label{sec:landscape}
+
+The objective is a function of the parameters. With two parameters it can be drawn as a landscape: a map with
+one parameter on each axis, and the objective as the height above each point, shown by contour lines. Fitting
+means finding the lowest point of the landscape.
+
+For the straight line the landscape is a smooth bowl (figure~\ref{fig:landscapeline}). Each contour joins the
+lines that fit equally well; the numbers give how much larger $S$ is there than at the best fit. The bowl has
+only one lowest point, so every way of searching for it finds the same answer. For a straight line, and for
+any model that is linear in its parameters, the bowl always has this shape, and the lowest point can be
+computed directly, without a search.
+
+\begin{figure}[!ht]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{basics_landscape_line}
+\caption{The landscape of the straight-line fit: the sum of squares as a function of the intercept and the
+slope, as contours of its rise above the best fit (cross).}
+\label{fig:landscapeline}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{basics_landscape_model}
+\caption{The landscape of the first example of chapter~\ref{ch:fitting}: the negative log-likelihood as a
+function of $k_1$ and $k_2$, as contours of its rise above the best fit (cross).}
+\label{fig:landscapemodel}
+\end{minipage}
+\end{figure}
+
+The ellipses are tilted: a line with a slightly larger slope fits almost as well if its intercept is slightly
+smaller, since the two changes compensate over the range of the data. The parameters are \emph{correlated}.
+
+Kinetic models are not linear in their parameters, and their landscapes take other shapes.
+Figure~\ref{fig:landscapemodel} shows the landscape of chapter~\ref{ch:fitting}'s first example, the species
+\code{S1} made at rate $k_1 X_0$ and removed at rate $k_2 S_1$, fitted to ten measurements. The best fit is
+$k_1 = 0.470$ and $k_2 = 0.186$. Around it lies a long, narrow valley running diagonally. Along the valley,
+$k_1$ and $k_2$ change together: the level that \code{S1} settles at is $k_1 X_0 / k_2$, and the late
+measurements pin that ratio down, but a larger $k_1$ with a proportionally larger $k_2$ settles at the same
+level. Only the early, rising part of the data distinguishes points along the valley, so the objective rises
+slowly along it and quickly across it.
+
+The shape of the landscape around the best fit says how precisely the parameters can be estimated from the data.
+A steep, narrow bowl means only values close to the best fit agree with the data. A long, flat valley means many
+combinations fit almost equally well, and the parameters along the valley can be estimated only poorly, even if
+their ratio is known precisely.

@@ -185,12 +185,12 @@ detecting it are described.
         parameter, as in the steady-state example of section~\ref{sec:fwdinv}, where only a ratio of two rates
         can be estimated. Such a parameter is called \emph{non-identifiable}; section~\ref{sec:intervals} shows
         how to detect it.
-  \item[A fit that is not the best] The fitting algorithm improves the parameters
-        step by step from a starting point, and it can stop at a set of values that is better than anything
-        nearby but not the best overall (a \emph{local minimum}). Starting from many points, and checking that
-        they agree, guards against it (section~\ref{sec:optimizers}).
-  \item[Fitting the noise] A model with more parameters always fits the data at least as well,
-        even when the extra parameters only follow the random scatter in the measurements rather than anything
+  \item[A fit that is not the best] ecause a step-by-step optimizer only moves downhill locally, it can stop at 
+      a \emph{local minimum}---a parameter set with lower error than its neighbors, but not the lowest error overall. 
+      Starting from many initial points and verifying that they converge to the same solution helps ensure you 
+      reach the best overall fit (Section~\ref{sec:optimizers}).
+  \item[Fitting the noise] A model with more parameters always fits the data at least as well. The danger with more parameters
+        is that model starts to follow the random scatter in the measurements rather than anything
         real (\emph{overfitting}). Comparing models needs a measure that weighs the fit against the number of
         parameters (section~\ref{sec:aic}).
   \item[A misjudged measurement error] How uncertain the fitted values are depends on how

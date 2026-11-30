@@ -148,6 +148,74 @@ def compare_models():
     save('compare_models')
 
 
+LINE_X = np.arange(0.0, 11.0)          # chapter 2: x = 0, 1, ..., 10
+
+
+def line_data():
+    """Chapter 2: points scattered about the line y = 1 + 0.8 x, noise of standard deviation 0.6."""
+    rng = np.random.default_rng(3)
+    return LINE_X, 1.0 + 0.8 * LINE_X + rng.normal(0, 0.6, LINE_X.size)
+
+
+def basics_line():
+    """Section 2.1: a straight line fitted by least squares, with the residuals drawn."""
+    x, y = line_data()
+    b, a = np.polyfit(x, y, 1)                     # slope, intercept
+    fitted = a + b * x
+    ssr = float(np.sum((y - fitted) ** 2))
+    print(f'  line: a = {a:.4f}, b = {b:.4f}, S = {ssr:.4f}; data y = {np.round(y, 2).tolist()}')
+    xs = np.linspace(-0.3, 10.3, 2)
+    plt.plot(xs, a + b * xs, color='C0', label=f'fitted line, y = {a:.2f} + {b:.2f} x')
+    plt.vlines(x, fitted, y, color='C3', lw=1.2, label='residuals')
+    plt.plot(x, y, 'o', color='k', label='data')
+    plt.xlabel('x')
+    plt.ylabel('y')
+    plt.legend()
+    save('basics_line')
+
+
+def basics_landscape_line():
+    """Section 2.3: the sum of squares of the line as a function of intercept and slope."""
+    x, y = line_data()
+    b0, a0 = np.polyfit(x, y, 1)
+    A, B = np.meshgrid(np.linspace(a0 - 1.5, a0 + 1.5, 241), np.linspace(b0 - 0.25, b0 + 0.25, 241))
+    S = ((y[None, None, :] - A[..., None] - B[..., None] * x[None, None, :]) ** 2).sum(-1)
+    smin = float(S.min())
+    cs = plt.contour(A, B, S - smin, levels=[0.5, 1, 2, 4, 8, 16], colors='C0', linewidths=1)
+    plt.clabel(cs, fontsize=7, fmt='%g')
+    plt.plot([a0], [b0], 'x', color='C3', ms=9, mew=2, label='best fit')
+    plt.xlabel('intercept a')
+    plt.ylabel('slope b')
+    plt.legend(loc='upper right')
+    save('basics_landscape_line', (5.0, 3.6))
+
+
+def basics_landscape_model():
+    """Section 2.3: the objective of the first fit's model as a function of k1 and k2."""
+    result = fit.fit_model(FIRST_MODEL, FIRST_DATA, ['k1', 'k2'])
+    p = result.problem
+    best = np.asarray(result.result.best)            # log10 k1, log10 k2
+    l1 = np.linspace(best[0] - 0.45, best[0] + 0.45, 121)
+    l2 = np.linspace(best[1] - 0.45, best[1] + 0.45, 121)
+    F = np.empty((l2.size, l1.size))
+    for i, v2 in enumerate(l2):
+        for j, v1 in enumerate(l1):
+            try:
+                F[i, j] = p.objective([v1, v2])
+            except Exception:
+                F[i, j] = np.nan
+    fmin = float(result.result.best_value)
+    print(f'  model: best k1 = {10**best[0]:.4f}, k2 = {10**best[1]:.4f}, objective {fmin:.4f}')
+    K1, K2 = np.meshgrid(10 ** l1, 10 ** l2)
+    cs = plt.contour(K1, K2, F - fmin, levels=[2, 8, 32, 128], colors='C0', linewidths=1)
+    plt.clabel(cs, fontsize=7, fmt='%g')
+    plt.plot([10 ** best[0]], [10 ** best[1]], 'x', color='C3', ms=9, mew=2, label='best fit')
+    plt.xlabel('k1')
+    plt.ylabel('k2')
+    plt.legend(loc='upper left')
+    save('basics_landscape_model', (5.0, 3.6))
+
+
 def boehm(path):
     """Sections 4.7.1 and 4.7.2: profiles and bootstrap of the Boehm problem."""
     p = fit.Problem.from_petab(path)
@@ -161,6 +229,9 @@ def boehm(path):
 
 
 if __name__ == '__main__':
+    basics_line()
+    basics_landscape_line()
+    basics_landscape_model()
     time_course()
     first_fit()
     residuals()
