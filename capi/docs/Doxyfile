@@ -13,7 +13,8 @@ INPUT                  = capi/docs/mainpage.md \
                          capi/include/rrc_api.h \
                          capi/include/rrc_types.h \
                          capi/include/rrc_utilities.h \
-                         capi/include/rrc_fit.h
+                         capi/include/rrc_fit.h \
+                         capi/docs/rrc_api_notes.h
 USE_MDFILE_AS_MAINPAGE = capi/docs/mainpage.md
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = NO
