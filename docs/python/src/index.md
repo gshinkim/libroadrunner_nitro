@@ -6,12 +6,30 @@ roadrunner_nitro's own module; the rest of the Python API is libroadrunner's, an
 [libroadrunner's documentation](https://libroadrunner.readthedocs.io/en/latest/) applies to it.
 
 ```python
+import numpy as np
 from roadrunner_nitro import fit
+
+# the model, as Antimony text: X0 -> S1 -> (X0 held constant)
+model = """
+J1: $X0 -> S1; k1*X0
+J2: S1 -> ; k2*S1
+X0 = 10; S1 = 0
+k1 = 1; k2 = 1
+"""
+
+# the data: S1 measured over time
+t = np.array([0, 2, 4, 6, 8, 10, 15, 20, 25, 30.])
+s1 = np.array([0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6])
 
 r = fit.fit_model(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
 print(r)          # values, 95% intervals, fit statistics
 r.plot()          # data and fitted curves
 ```
+
+`model` can be Antimony text (as here), SBML text, the name of a model file (SBML or Antimony), or a `RoadRunner`
+instance. The data are a dict, a pandas DataFrame or a simulation result, with a `time` column and one column per
+measured quantity, named by its model symbol. The values in the model (`k1 = 1; k2 = 1`) are where the search
+starts.
 
 ## Where to start
 

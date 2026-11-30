@@ -36,3 +36,21 @@ def test_recipes_run(tmp_path, monkeypatch):
     # the fits recover what the data were made from
     assert ns['res'].best_linear['k1'] == pytest.approx(0.8, rel=0.15)
     assert ns['theta'] is not None
+
+
+def test_front_page_example(tmp_path, monkeypatch):
+    # the example on the Python docs' front page (docs/python/src/index.md) runs as written
+    pytest.importorskip('pandas')
+    mpl = pytest.importorskip('matplotlib')
+    mpl.use('Agg')
+    import matplotlib.pyplot as plt
+
+    monkeypatch.chdir(tmp_path)
+    text = open(os.path.join(os.path.dirname(RECIPES), 'index.md'), encoding='utf-8').read()
+    found = re.findall(r'```python\n(.*?)```', text, re.S)
+    assert found
+    ns = {}
+    for code in found:
+        exec(compile(code, 'index.md', 'exec'), ns)
+    plt.close('all')
+    assert set(ns['r'].values) == {'k1', 'k2'}
