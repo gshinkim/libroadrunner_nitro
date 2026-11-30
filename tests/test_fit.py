@@ -599,6 +599,25 @@ def test_local_methods():
     assert r.values['k1'] == pytest.approx(r0.values['k1'], rel=1e-5) and r.values['k2'] == pytest.approx(r0.values['k2'], rel=1e-5)
 
 
+def test_threads_in_fit_model_and_model_fitter():
+    # threads reaches the library: the same result, to the last bit, with one thread as with all
+    a = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    b = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], threads=1)
+    assert a.values == b.values and a.intervals == b.intervals
+    # with priors and the error estimated, the intervals come from a profile, which takes threads too
+    pa = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.2)})
+    pb = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.2)}, threads=1)
+    assert pa.profile is not None and pa.values == pb.values and pa.intervals == pb.intervals
+    f = fit.ModelFitter()
+    f.add_model(SIMPLE)
+    f.add_parameter('k1', 0.001, 1000)
+    f.add_parameter('k2', 0.001, 1000)
+    f.add_measurements('S1', T10, Y10)
+    assert f.fit(threads=2).values == f.fit().values
+    with pytest.raises((ValueError, TypeError, OverflowError)):
+        fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], threads=-1)
+
+
 def test_fit_model_from_a_simulation_result():
     # data straight from roadrunner: '[S1]', '[S2]' columns, two species measured
     model = 'J1: $X0 -> S1; k1*X0; J2: S1 -> S2; k2*S1; J3: S2 -> ; k3*S2; X0 = 10; k1 = 0.5; k2 = 0.3; k3 = 0.1'

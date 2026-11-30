@@ -723,7 +723,7 @@ def _symbol(column):
 
 
 def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, global_method=None, priors=None,
-              x='time', method='auto'):
+              x='time', method='auto', threads=0):
     """Fit a model's parameters to data: the short form of Problem for the common case.
 
         r = fit.fit_model(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
@@ -762,6 +762,7 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
       afterwards, since the balance between data and priors depends on it; such a fit uses L-BFGS-B.
     - `method`: the local optimizer, as for Problem.fit: 'auto' (default), 'trf', 'lm' (Levenberg-Marquardt) or
       'nelder-mead'. 'lm' and 'trf' need a least-squares fit, so not priors with sigma=None.
+    - `threads`: the cores the fit (and a profile for the intervals) may use; 0, the default, uses all.
 
     The intervals are Fisher intervals for least-squares fits, and profile likelihood intervals otherwise (the
     error estimated with priors, or priors other than normal or uniform); result.fisher or result.profile holds
@@ -851,13 +852,14 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
             f = q.fisher(theta, level)
             return f, None, {i: (float(lo), float(hi)) for i, lo, hi in zip(f.ids, f.lower_linear, f.upper_linear)}, \
                 dict(zip(f.ids, f.identifiable))
-        pr = q.profile(theta, level=level, params=ids)
+        pr = q.profile(theta, level=level, params=ids, threads=threads)
         return None, pr, pr.intervals_linear, pr.identifiable
 
     if joint:
         p = build(None)
         start = np.clip(p.to_scale([r[3] for r in rows] + [0.1 * span]), *p.bounds)
-        result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method, method=method)
+        result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method, method=method,
+                       threads=threads)
         best = result.best
         values = p.to_linear(best)
         sig = values.pop(sig_id)
@@ -873,7 +875,8 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
     # estimate it from the residuals.
     p = build(1.0)
     start = np.clip(p.to_scale([r[3] for r in rows]), *p.bounds)
-    result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method, method=method)
+    result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method, method=method,
+                   threads=threads)
     best = result.best
     n, k = result.n_data, len(best)
     if estimate:  # (no priors here: a least-squares problem with sigma = 1)
@@ -1127,12 +1130,14 @@ class ModelFit:
         ax.legend()
         return ax
 
-    def prediction_bands(self, method='linear', level=None, points=201, end=None, n_bootstrap=1000, seed=0):
+    def prediction_bands(self, method='linear', level=None, points=201, end=None, n_bootstrap=1000, seed=0,
+                         threads=0):
         """Confidence bands of the fitted curves (every measured quantity) at `points` values of x from 0 (time) or
         the smallest x in the data to `end` (default: the largest). method 'linear' (default): from the Fisher
         covariance of the fit, fast; 'bootstrap': from a parametric bootstrap of n_bootstrap replicates (kept in
         result.bootstrap_result and reused), the percentile band of the replicates' curves; slower, valid for
-        nonlinear models. level: default the fit's. Computed by the library. Returns PredictionBands."""
+        nonlinear models. level: default the fit's. threads: the cores the bootstrap may use (0, the default:
+        all). Computed by the library. Returns PredictionBands."""
         level = self.level if level is None else level
         best = self.result.best
         names = list(self.data)
@@ -1159,7 +1164,7 @@ class ModelFit:
         if method == 'bootstrap':
             b = self.bootstrap_result
             if b is None or len(b.x) != n_bootstrap:
-                b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level)
+                b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level, threads=threads)
                 self.bootstrap_result = b
             return _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
         raise ValueError(f"method: {method!r} (use 'linear' or 'bootstrap')")
@@ -1388,9 +1393,9 @@ class ModelFitter:
 
     # -------- the fit
 
-    def fit(self, n_starts=10, seed=0, global_method=None, level=0.95, method='auto'):
-        """Fit the parameters to the measurements: the same as fit_model (method: its local optimizer),
-        returning the same ModelFit."""
+    def fit(self, n_starts=10, seed=0, global_method=None, level=0.95, method='auto', threads=0):
+        """Fit the parameters to the measurements: the same as fit_model (method: its local optimizer; threads: the
+        cores it may use, 0 for all), returning the same ModelFit."""
         self._need_model('fit')
         if not self._params:
             raise ValueError('fit: no parameter to estimate (add_parameter)')
@@ -1418,7 +1423,7 @@ class ModelFitter:
         data.update({c: np.array(v) for c, v in table.items()})
         return fit_model(self._sbml, data, dict(self._params), sigma=self._sigma, n_starts=n_starts, seed=seed,
                          level=level, global_method=global_method, priors=dict(self._priors) or None, x=self._x,
-                         method=method)
+                         method=method, threads=threads)
 
     def __repr__(self):
         n = sum(len(x) for _, x, _ in self._meas)
