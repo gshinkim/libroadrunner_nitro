@@ -1,14 +1,29 @@
 """Parameter estimation: fit SBML models to data, with exact gradients, local and global optimizers, and
-confidence intervals (profile likelihood, bootstrap, Fisher information). The work happens in Rust (roadrunner_nitro.core.FitProblem), the same core the C
-API (rrc_fit.h) exposes; this module adds a Python-friendly surface.
+confidence intervals (profile likelihood, bootstrap, Fisher information) and prediction bands. The work happens in
+Rust (roadrunner_nitro.core.FitProblem), the same core the C API (rrc_fit.h) exposes; this module adds a
+Python-friendly surface, at three levels:
+
+- `ModelFitter`: step by step, for teaching and first fits (add parameters, load data, fit, plot).
+- `fit_model`: one call for the everyday case, a model and a data table; returns a `ModelFit`.
+- `Problem`: everything else, for PEtab problems and full control (conditions, observables, noise models,
+  priors, pre-equilibration, local and global methods, profiles, bootstrap); `Problem.fit` returns a `FitResult`.
+
+The everyday case:
 
     from roadrunner_nitro import fit
 
-    p = fit.Problem.from_petab('problem.yaml')          # PEtab v1
+    r = fit.fit_model(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
+    print(r)                                            # values, intervals, fit statistics
+    r.plot()
+
+A PEtab problem (versions 1 and 2):
+
+    p = fit.Problem.from_petab('problem.yaml')
     r = p.fit(n_starts=20, seed=1)
     print(r)                                            # best objective, parameters, convergence
     r.to_dataframe()                                    # one row per start (pandas)
-    p.fisher(r.x).to_dataframe()                        # 95% Wald intervals
+    p.fisher(r.best).to_dataframe()                     # 95% Wald intervals (least-squares problems)
+    p.profile(r.best)                                   # profile-likelihood intervals (any problem)
 
 or built by hand:
 
@@ -18,14 +33,16 @@ or built by hand:
     p.add_observable('obs', 'S1', noise_formula='0.1')
     p.add_measurements('high', 'obs', times, values)
 
-Parameter vectors ("theta") hold the free parameters in `free_ids` order, each on its own scale (lin, log or
-log10). Objective values are negative log-likelihoods (PEtab's convention, constants included). A failed
-simulation raises RuntimeError; bad input raises ValueError.
+Parameter vectors ("theta") hold the free parameters in `Problem.free_ids` order, each on its own scale (lin, log
+or log10). Objective values are negative log-likelihoods (PEtab's convention, constants included), plus the
+priors' negative log densities. A failed simulation raises RuntimeError; bad input raises ValueError.
 
 Covered: normal and Laplace noise, lin/log/log10 observable transformations and parameter scales, condition
 overrides of parameters, initial values and compartment sizes (fixed values; sizes are not estimated),
-placeholders, pre-equilibration, steady-state measurements and priors. Models with events, delays or algebraic
-rules are refused with an error.
+placeholders, pre-equilibration, steady-state measurements, priors, and models with events (gradients through
+events that change species, parameters or compartment sizes). Local methods: trust-region least squares,
+Levenberg-Marquardt, L-BFGS-B and Nelder-Mead (`method=`); global methods: particle swarm, differential evolution
+and SHADE (`global_method=`). Refused with an error: delayed events, delays and algebraic rules.
 """
 from dataclasses import dataclass, field
 import os
@@ -34,7 +51,8 @@ import numpy as np
 
 from . import core
 
-__all__ = ['fit_model', 'ModelFit', 'Problem', 'FitResult', 'FisherResult']
+__all__ = ['fit_model', 'ModelFit', 'ModelFitter', 'Problem', 'FitResult', 'FisherResult', 'ProfileResult',
+           'BootstrapResult', 'PredictionBands']
 
 
 def _unscale(scale, x):
@@ -102,6 +120,7 @@ class Problem:
 
     @classmethod
     def from_antimony(cls, text):
+        """An empty problem on a model given as Antimony text."""
         return cls(core.antimony_to_sbml(text))
 
     @classmethod
@@ -161,6 +180,7 @@ class Problem:
 
     @property
     def free_ids(self):
+        """Ids of the estimated (free) parameters, in the order of every parameter vector (theta)."""
         return list(self._p.free_ids)
 
     @property
@@ -188,10 +208,12 @@ class Problem:
 
     @property
     def sbml(self):
+        """The problem's model as SBML text."""
         return self._p.sbml
 
     @property
     def rtol(self):
+        """Relative tolerance of every simulation (default 1e-8); settable."""
         return self._p.rtol
 
     @rtol.setter
@@ -200,6 +222,7 @@ class Problem:
 
     @property
     def atol(self):
+        """Absolute tolerance of every simulation (default 1e-12); settable."""
         return self._p.atol
 
     @atol.setter
@@ -412,6 +435,7 @@ class FitResult:
 
     @property
     def best_value(self):
+        """Objective (negative log-likelihood) of the best start."""
         return float(self.value[0])
 
     @property
@@ -463,10 +487,12 @@ class FisherResult:
 
     @property
     def lower_linear(self):
+        """Lower interval ends as linear values (lower is on the parameters' scales)."""
         return np.array([float(_unscale(s, v)) for s, v in zip(self.scales, self.lower)])
 
     @property
     def upper_linear(self):
+        """Upper interval ends as linear values (upper is on the parameters' scales)."""
         return np.array([float(_unscale(s, v)) for s, v in zip(self.scales, self.upper)])
 
     def to_dataframe(self):
@@ -515,10 +541,12 @@ class BootstrapResult:
 
     @property
     def lower_linear(self):
+        """Lower percentile interval ends as linear values (lower is on the parameters' scales)."""
         return self._lin(self.lower)
 
     @property
     def upper_linear(self):
+        """Upper percentile interval ends as linear values (upper is on the parameters' scales)."""
         return self._lin(self.upper)
 
     @property
@@ -598,6 +626,7 @@ class ProfileResult:
 
     @property
     def identifiable(self):
+        """{id: True if both sides of the parameter's profile crossed the threshold} (identifiable from the data)."""
         return {i: q['identifiable'] for i, q in self.profiles.items()}
 
     def to_dataframe(self):
@@ -703,36 +732,36 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
 
         r = fit.fit_model('v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1', {'S': s, 'v': v}, ['Vmax', 'Km'], x='S')
 
-    model:  Antimony text, SBML text, a model file, or a RoadRunner instance.
-    data:   a dict, pandas DataFrame or roadrunner simulation result with a column for the independent variable
-            (x) and one column per measured quantity, named by its model symbol (a species, '[S1]' for its
-            concentration, a parameter, an assignment-rule variable). Missing values (NaN) are skipped.
-    x:      the independent variable. 'time' (the default): the data are a time course, simulated from time 0 and
-            the model's initial state. Otherwise a model parameter, species or compartment that is not estimated:
-            each value in the data is an experiment with that symbol set to it, and the measured quantities are
-            read at the steady state for a model with state variables (reactions or rate rules; a dose-response
-            curve) or directly from the formulas for a model without (y := f(x)).
-    params: the parameters to estimate: a list of ids, searched from 1/1000 to 1000 times their value in the
-            model (a log scale), or a dict {id: (lower, upper)} or {id: (lower, upper, initial)}. The model's
-            values are also used as the first starting point.
-    sigma:  the measurement error (standard deviation): one number, a dict per column, or None (the default) to
-            estimate one common error from the scatter of the data around the fit, as lmfit and scipy's
-            curve_fit do: sqrt(SSR / (n - k)) for n data points and k parameters. The confidence intervals use
-            it, and so does the returned problem (result.problem): its objective, fisher, profile and bootstrap
-            all use the estimated error. Like lmfit and curve_fit, intervals then treat the estimated error as
-            known; with few data points they are somewhat too narrow, since the error was estimated from the
-            same data.
-    n_starts, seed: starting points of the multistart fit and the random seed choosing them; with a global method,
-            the number of its best points refined by the local fit.
-    level:  confidence level of the intervals.
-    global_method: None (multistart), or 'pso' (particle swarm), 'de' (differential evolution) or 'shade'
-            (adaptive differential evolution) to search the whole range first, then refine its best points.
-    priors: {id: (type, a, b)} for some of the parameters, with Problem.add_parameter's prior types, e.g.
-            {'k1': ('normal', 0.5, 0.1)}. With priors and sigma=None, the error is estimated together with the
-            parameters (a noise parameter, its maximum-likelihood value) rather than from SSR / (n - k)
-            afterwards, since the balance between data and priors depends on it; such a fit uses L-BFGS-B.
-    method: the local optimizer, as for Problem.fit: 'auto' (default), 'trf', 'lm' (Levenberg-Marquardt) or
-            'nelder-mead'. 'lm' and 'trf' need a least-squares fit, so not priors with sigma=None.
+    - `model`: Antimony text, SBML text, a model file, or a RoadRunner instance.
+    - `data`: a dict, pandas DataFrame or roadrunner simulation result with a column for the independent variable
+      (x) and one column per measured quantity, named by its model symbol (a species, '[S1]' for its
+      concentration, a parameter, an assignment-rule variable). Missing values (NaN) are skipped.
+    - `x`: the independent variable. 'time' (the default): the data are a time course, simulated from time 0 and
+      the model's initial state. Otherwise a model parameter, species or compartment that is not estimated:
+      each value in the data is an experiment with that symbol set to it, and the measured quantities are
+      read at the steady state for a model with state variables (reactions or rate rules; a dose-response
+      curve) or directly from the formulas for a model without (y := f(x)).
+    - `params`: the parameters to estimate: a list of ids, searched from 1/1000 to 1000 times their value in the
+      model (a log scale), or a dict {id: (lower, upper)} or {id: (lower, upper, initial)}. The model's
+      values are also used as the first starting point.
+    - `sigma`: the measurement error (standard deviation): one number, a dict per column, or None (the default) to
+      estimate one common error from the scatter of the data around the fit, as lmfit and scipy's
+      curve_fit do: sqrt(SSR / (n - k)) for n data points and k parameters. The confidence intervals use
+      it, and so does the returned problem (result.problem): its objective, fisher, profile and bootstrap
+      all use the estimated error. Like lmfit and curve_fit, intervals then treat the estimated error as
+      known; with few data points they are somewhat too narrow, since the error was estimated from the
+      same data.
+    - `n_starts`, `seed`: starting points of the multistart fit and the random seed choosing them; with a global method,
+      the number of its best points refined by the local fit.
+    - `level`: confidence level of the intervals.
+    - `global_method`: None (multistart), or 'pso' (particle swarm), 'de' (differential evolution) or 'shade'
+      (adaptive differential evolution) to search the whole range first, then refine its best points.
+    - `priors`: {id: (type, a, b)} for some of the parameters, with Problem.add_parameter's prior types, e.g.
+      {'k1': ('normal', 0.5, 0.1)}. With priors and sigma=None, the error is estimated together with the
+      parameters (a noise parameter, its maximum-likelihood value) rather than from SSR / (n - k)
+      afterwards, since the balance between data and priors depends on it; such a fit uses L-BFGS-B.
+    - `method`: the local optimizer, as for Problem.fit: 'auto' (default), 'trf', 'lm' (Levenberg-Marquardt) or
+      'nelder-mead'. 'lm' and 'trf' need a least-squares fit, so not priors with sigma=None.
 
     The intervals are Fisher intervals for least-squares fits, and profile likelihood intervals otherwise (the
     error estimated with priors, or priors other than normal or uniform); result.fisher or result.profile holds
