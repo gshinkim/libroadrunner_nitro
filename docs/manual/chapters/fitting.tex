@@ -1134,6 +1134,26 @@ and a local optimizer runs from each, in parallel. The local optimizer is chosen
   \item L-BFGS-B for other problems, using the objective and its exact gradient.
 \end{itemize}
 
+Both are local searches (section~\ref{sec:localmin}): from a starting point they move downhill, step by step,
+staying within the parameters' bounds.
+
+\paragraph{Trust-region reflective least squares} \citep{branch1999} is for problems whose objective is a sum of
+squared residuals. At each step it approximates the model as linear in its parameters around the current point.
+The sum of squares then becomes a bowl, like that of a straight line (section~\ref{sec:landscape}), whose lowest
+point can be calculated directly. Because the approximation holds only near the current point, the step is
+limited to a \emph{trust region} around it: the region grows when a step improves the fit as predicted and shrinks
+when it does not. A step that would cross a parameter's bound is cut short or \emph{reflected} back off it.
+Working with the residuals themselves, rather than only their sum, makes it fast and reliable on least-squares
+problems. It is the same method as \code{scipy.optimize.least\_squares(method='trf')}.
+
+\paragraph{L-BFGS-B} \citep{byrd1995} is for any objective with a gradient, which covers the problems that are
+not sums of squares: noise parameters estimated with the others, Laplace noise, and priors other than normal or
+uniform. It is a \emph{quasi-Newton} method: from the gradients at its last few steps it builds up an estimate of
+how the landscape curves, and uses it to step towards the bottom, without ever computing second derivatives. The
+name lists its parts: \emph{L} for limited memory (only the last few steps are kept, so it works with many
+parameters), \emph{BFGS} for Broyden, Fletcher, Goldfarb and Shanno, who devised the curvature estimate, and
+\emph{B} for bounds.
+
 Here on the problem of the first fit in section~\ref{sec:firstfit}:
 
 \begin{lstlisting}[language=Python]
