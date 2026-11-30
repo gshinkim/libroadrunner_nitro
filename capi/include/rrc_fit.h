@@ -1,25 +1,33 @@
 /**
- * rrc_fit.h: parameter estimation in roadrunner_nitro (stage 1), a C API beside libroadrunner's headers.
+ * \file rrc_fit.h
+ * \brief Parameter estimation in roadrunner_nitro: fitting models to data, a C API beside libroadrunner's headers.
+ *
+ * \note Provisional in 1.0: this API may still change in 1.x releases while it gains more use. The
+ * libroadrunner-compatible API (rrc_api.h, rrc_utilities.h) is stable.
  *
  * Not part of libroadrunner: this header is roadrunner_nitro's own. libroadrunner's headers stay unchanged and
  * every function here is prefixed `fit` so it never clashes with their names.
  *
  * Conventions (as rrc_api.h):
- *  - Opaque handles: FitProblemHandle, FitOptionsHandle, FitResultHandle, each freed by its fitFree* function.
+ *  - Opaque handles (FitProblemHandle, FitOptionsHandle, FitResultHandle, FitProfileHandle, FitBootstrapHandle,
+ *    FitPredictionHandle), each freed by its fitFree* function.
  *  - Vectors, matrices, string arrays and text returned here are owned by the caller and freed with
  *    freeVector / freeMatrix / freeStringArray / freeText (rrc_utilities.h). Matrices are row-major.
  *  - Errors: functions return false, NULL or -1; the message is in getLastError() (rrc_api.h).
  *  - Parameter vectors ("theta") hold the free (estimated) parameters, in the order fitGetFreeParameterIds gives,
  *    each on its own scale (lin, log or log10, from the parameter table).
- *  - The objective is the negative log-likelihood of the data (PEtab's convention, including the constant terms).
+ *  - The objective is the negative log-likelihood of the data (PEtab's convention, including the constant terms),
+ *    plus the priors' negative log densities when parameters have priors.
  *
- * Covers: PEtab v1 tables or a problem built here; normal and Laplace noise; lin/log/log10 observable
- * transformations and parameter scales; condition overrides of parameters, initial values and compartment sizes
- * (sizes are fixed values, not estimated); observable and noise placeholders; pre-equilibration and steady-state
- * measurements (time INFINITY); objective, exact gradient, residuals, residual Jacobian and residual tables; trust-region
- * reflective least squares or L-BFGS-B from Latin hypercube multistart, or a global method (particle swarm,
- * differential evolution, SHADE) followed by local polishing; Fisher-information intervals. Features of later
- * stages (priors, events) are refused with an error, never ignored.
+ * Covers: PEtab v1 and v2 problems, or a problem built here; normal and Laplace noise; lin/log/log10 observable
+ * transformations and parameter scales; priors; condition overrides of parameters, initial values and compartment
+ * sizes (sizes are fixed values, not estimated); observable and noise placeholders; pre-equilibration and
+ * steady-state measurements (time INFINITY); models with events (not delayed ones); objective, exact gradient,
+ * residuals, residual Jacobian and residual tables; local fits by trust-region reflective least squares,
+ * Levenberg-Marquardt, L-BFGS-B or Nelder-Mead from Latin hypercube multistart, or a global method (particle swarm,
+ * differential evolution, SHADE) followed by local polishing; Fisher-information intervals, profile likelihood,
+ * the bootstrap, and prediction bands. What is not supported (delayed events, delays, algebraic rules) is refused
+ * with an error, never ignored.
  *
  * A problem is compiled on first use (any fitGet*, objective, run or interval call) and recompiled after it
  * changes. A handle may be used from one thread at a time; the library itself runs work on all cores (option
@@ -42,9 +50,11 @@ typedef void* FitProblemHandle;  /*!< a fitting problem */
 typedef void* FitOptionsHandle;  /*!< optimizer options */
 typedef void* FitResultHandle;   /*!< the result of fitRun */
 
-/* ------------------------------------------------------------------ problem */
+/** \defgroup fit_problem Problem
+ *  Build a fitting problem, or load one from PEtab, and query it.
+ *  @{ */
 
-/** Load a PEtab v1 problem from its YAML file. NULL on error. */
+/** Load a PEtab problem (version 1 or 2, read from the file) from its YAML file. NULL on error. */
 C_DECL_SPEC FitProblemHandle rrcCallConv fitLoadPEtab(const char* yamlPath);
 
 /** An empty problem on the model loaded in a RoadRunner instance (its SBML as loaded, with any edits since).
@@ -93,6 +103,7 @@ C_DECL_SPEC bool rrcCallConv fitAddPreequilibratedMeasurements(FitProblemHandle 
 /** Integrator tolerances of every simulation (default rtol 1e-8, atol 1e-12). */
 C_DECL_SPEC bool rrcCallConv fitSetTolerances(FitProblemHandle p, double rtol, double atol);
 
+/** Free a problem. */
 C_DECL_SPEC bool rrcCallConv fitFreeProblem(FitProblemHandle p);
 
 /** Number of free parameters (compiles the problem). -1 on error. */
@@ -104,9 +115,13 @@ C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetFreeParameterIds(FitProblemHandle
 /** Scales of the free parameters ("lin", "log", "log10"), in theta order. */
 C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetFreeParameterScales(FitProblemHandle p);
 
-/** Lower bounds, upper bounds and nominal values of the free parameters, on their scales. */
+/** Lower bounds of the free parameters, on their scales, in theta order. */
 C_DECL_SPEC RRVectorPtr rrcCallConv fitGetLowerBounds(FitProblemHandle p);
+
+/** Upper bounds of the free parameters, on their scales, in theta order. */
 C_DECL_SPEC RRVectorPtr rrcCallConv fitGetUpperBounds(FitProblemHandle p);
+
+/** Nominal values of the free parameters, on their scales, in theta order. */
 C_DECL_SPEC RRVectorPtr rrcCallConv fitGetNominalValues(FitProblemHandle p);
 
 /** 1 if the problem is a least-squares problem (normal noise, noise independent of the state and of the free
@@ -116,7 +131,11 @@ C_DECL_SPEC int rrcCallConv fitIsLeastSquares(FitProblemHandle p);
 /** Number of measurements (the length of residual vectors). -1 on error. */
 C_DECL_SPEC int rrcCallConv fitGetNumMeasurements(FitProblemHandle p);
 
-/* ------------------------------------------------------------------ objective (for hosts with their own optimizer) */
+/** @} */
+
+/** \defgroup fit_objective Objective, gradient and residuals
+ *  For hosts with their own optimizer, and for diagnostics.
+ *  @{ */
 
 /** Negative log-likelihood at theta (n values) into *value. False if a simulation fails or the likelihood is
  *  undefined there (treat as a rejected point). */
@@ -150,7 +169,11 @@ C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementObservableIds(FitProbl
 /** The simulation condition of every measurement, in measurement order. */
 C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementConditionIds(FitProblemHandle p);
 
-/* ------------------------------------------------------------------ optimization */
+/** @} */
+
+/** \defgroup fit_optimization Optimization
+ *  Options, fitting runs and their results.
+ *  @{ */
 
 /** Options with defaults: n_starts 10, seed 0, threads 0 (all cores), ftol 1e-8, xtol 1e-8, gtol 1e-8,
  *  max_nfev 0 (evaluations per local start; 0: 100 x free parameters for least squares, 50 000 for L-BFGS-B). */
@@ -177,6 +200,7 @@ C_DECL_SPEC bool rrcCallConv fitSetMethod(FitOptionsHandle o, const char* method
 /** Use theta (n values) as the first start; the other starts stay Latin hypercube samples. n = 0 clears it. */
 C_DECL_SPEC bool rrcCallConv fitSetStartPoint(FitOptionsHandle o, const double* theta, int n);
 
+/** Free options. */
 C_DECL_SPEC bool rrcCallConv fitFreeOptions(FitOptionsHandle o);
 
 /** Progress: called after each start finishes with (starts finished, total starts, best objective so far, user).
@@ -184,8 +208,9 @@ C_DECL_SPEC bool rrcCallConv fitFreeOptions(FitOptionsHandle o);
  *  starts stop after their current iteration, and every start keeps its best point. */
 typedef int (*FitProgressCallback)(int finished, int total, double best, void* user);
 
-/** Multistart least-squares fit (options NULL: defaults; callback NULL: none). For a given seed the result is the
- *  same, to the last bit, whatever the number of threads. */
+/** Fit: multistart local fits (or a global search, then local polishing) with the options' methods (options NULL:
+ *  defaults; callback NULL: none). For a given seed the result is the same, to the last bit, whatever the number
+ *  of threads. NULL on error (for example a least-squares method on a problem that is not least squares). */
 C_DECL_SPEC FitResultHandle rrcCallConv fitRun(FitProblemHandle p, FitOptionsHandle o, FitProgressCallback callback, void* user);
 
 /** Number of starts in a result. -1 on error. */
@@ -203,10 +228,11 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetStarts(FitResultHandle r);
 C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetStartPoints(FitResultHandle r);
 
 /** Text for a status code (static: do not free). 0 failed at the start point, 1 evaluation budget used up,
- *  2 gradient small (gtol), 3 objective change small (ftol), 4 step small (xtol), 5 ftol and xtol, 6 cancelled.
- *  Codes 2-5 mean converged. */
+ *  2 gradient small (gtol), 3 objective change small (ftol), 4 step small (xtol), 5 ftol and xtol, 6 cancelled,
+ *  7 no further decrease along the search direction (L-BFGS-B). Codes 2-5 mean converged. */
 C_DECL_SPEC const char* rrcCallConv fitGetStatusMessage(int status);
 
+/** Free a result. */
 C_DECL_SPEC bool rrcCallConv fitFreeResult(FitResultHandle r);
 
 /** Information criteria of the best start, from the log-likelihood L of the data there (the objective without the
@@ -215,7 +241,11 @@ C_DECL_SPEC bool rrcCallConv fitFreeResult(FitResultHandle r);
  *  differences between models fitted to the same data mean anything. */
 C_DECL_SPEC bool rrcCallConv fitGetInformationCriteria(FitResultHandle r, double* aic, double* aicc, double* bic);
 
-/* ------------------------------------------------------------------ uncertainty */
+/** @} */
+
+/** \defgroup fit_fisher Fisher-information intervals
+ *  Wald intervals and covariance of a least-squares fit.
+ *  @{ */
 
 /** Fisher-information (Wald) intervals at theta for confidence level (e.g. 0.95), from the Gauss-Newton Hessian
  *  J^T J of the residuals. One row per free parameter: [theta, standard deviation, lower, upper, identifiable],
@@ -226,7 +256,11 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitFisherIntervals(FitProblemHandle p,
 /** Covariance (pseudo-inverse of J^T J) at theta: free parameters x free parameters, on the parameter scales. */
 C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitFisherCovariance(FitProblemHandle p, const double* theta, int n);
 
-/* ------------------------------------------------------------------ profile likelihood */
+/** @} */
+
+/** \defgroup fit_profile Profile likelihood
+ *  Profiles and their intervals.
+ *  @{ */
 
 typedef void* FitProfileHandle;  /*!< the profiles of a fitting problem, freed by fitFreeProfile */
 
@@ -257,9 +291,14 @@ C_DECL_SPEC bool rrcCallConv fitGetProfileInterval(FitProfileHandle h, int i, in
 /** Text for an end code of fitGetProfileInterval (static; do not free). */
 C_DECL_SPEC const char* rrcCallConv fitGetProfileEndMessage(int code);
 
+/** Free profiles. */
 C_DECL_SPEC bool rrcCallConv fitFreeProfile(FitProfileHandle h);
 
-/* ------------------------------------------------------------------ bootstrap */
+/** @} */
+
+/** \defgroup fit_bootstrap Bootstrap
+ *  Parametric and nonparametric bootstrap replicates and intervals.
+ *  @{ */
 
 typedef void* FitBootstrapHandle;  /*!< bootstrap replicates of a fitting problem, freed by fitFreeBootstrap */
 
@@ -282,9 +321,14 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetBootstrapReplicates(FitBootstrap
  *  check its profile), else 0. numFailed (may be NULL) receives how many replicates did not converge. */
 C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetBootstrapIntervals(FitBootstrapHandle h, int* numFailed);
 
+/** Free bootstrap results. */
 C_DECL_SPEC bool rrcCallConv fitFreeBootstrap(FitBootstrapHandle h);
 
-/* ------------------------------------------------------------------ predictions and prediction bands */
+/** @} */
+
+/** \defgroup fit_prediction Predictions and prediction bands
+ *  Chosen outputs at chosen times, and their linearized or ensemble bands.
+ *  @{ */
 
 typedef void* FitPredictionHandle;  /*!< chosen outputs at chosen times, freed by fitFreePrediction */
 
@@ -314,7 +358,10 @@ C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetPredictionBandsLinear(FitPredict
 C_DECL_SPEC RRDoubleMatrixPtr rrcCallConv fitGetPredictionBandsEnsemble(FitPredictionHandle h, const double* thetas,
                                                                         int members, int n, double level, int* numFailed);
 
+/** Free a prediction. */
 C_DECL_SPEC bool rrcCallConv fitFreePrediction(FitPredictionHandle h);
+
+/** @} */
 
 #if defined(__cplusplus)
 }   /* extern "C" */

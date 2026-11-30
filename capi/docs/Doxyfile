@@ -1,0 +1,55 @@
+# Doxygen configuration for the roadrunner_nitro C API reference.
+# Run from the repository root:  doxygen capi/docs/Doxyfile   -> target/doc-capi/html/index.html
+# Written for Doxygen 1.9 and later (only long-standing options).
+
+PROJECT_NAME           = "roadrunner_nitro C API"
+PROJECT_BRIEF          = "libroadrunner-compatible simulation API and parameter estimation"
+OUTPUT_DIRECTORY       = target/doc-capi
+CREATE_SUBDIRS         = NO
+
+# The exported headers only: libroadrunner's API (rrc_api.h, rrc_types.h, rrc_utilities.h) and the fitting API
+# (rrc_fit.h). rrc_logging_api.h, rrc_nom_api.h and rrc_libstruct_api.h are not exported by this library.
+INPUT                  = capi/docs/mainpage.md \
+                         capi/include/rrc_api.h \
+                         capi/include/rrc_types.h \
+                         capi/include/rrc_utilities.h \
+                         capi/include/rrc_fit.h
+USE_MDFILE_AS_MAINPAGE = capi/docs/mainpage.md
+FILE_PATTERNS          = *.h *.md
+RECURSIVE              = NO
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = YES
+MARKDOWN_SUPPORT       = YES
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = NO
+HIDE_UNDOC_MEMBERS     = NO
+SORT_MEMBER_DOCS       = NO
+SHOW_INCLUDE_FILES     = YES
+SOURCE_BROWSER         = YES
+VERBATIM_HEADERS       = YES
+STRIP_FROM_PATH        = capi/include
+
+# The export and calling-convention macros vanish from the signatures shown; C++ wrapping is skipped.
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = C_DECL_SPEC= rrcCallConv= C_DECL_SPEC_EXPORT= C_DECL_SPEC_IMPORT=
+INCLUDE_PATH           = capi/include
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_TREEVIEW      = YES
+SEARCHENGINE           = YES
+GENERATE_LATEX         = NO
+GENERATE_XML           = NO
+GENERATE_MAN           = NO
+GENERATE_RTF           = NO
+
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+WARN_LOGFILE           = target/doc-capi/warnings.txt
