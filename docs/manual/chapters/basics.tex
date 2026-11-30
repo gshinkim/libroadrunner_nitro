@@ -75,8 +75,8 @@ small. To turn eleven residuals into one number that says how good the line is, 
   S(a, b) = \sum_i r_i^2 .
 \]
 Squaring makes every residual positive, whichever side of the line its point lies on, and counts large misses more
-than small ones. The \emph{least-squares} fit is the line with the smallest $S$. In this case the best line has $a = 0.69$ and
-$b = 0.85$, with $S = 9.54$: close to the true values, but not equal to them, because the noise moved the points.
+than small ones. The \emph{least-squares} fit is the line with the smallest $S$. In this case the best line has $a = 0.77$ and
+$b = 0.86$, with $S = 4.32$: close to the true values, but not equal to them, because the noise moved the points.
 Another set of measurements, with different noise, would give a slightly different line. How far the fitted
 values can be trusted is the subject of later sections.
 
@@ -130,12 +130,12 @@ The objective is a function of the parameters: every choice of parameter values 
 objective. Picturing it as a landscape, with the objective as the height, makes fitting easy to imagine: it
 means finding the lowest point.
 
-\paragraph{One parameter.} Start with the straight line, but hold the intercept at its best value, $a = 0.69$,
+\paragraph{One parameter.} Start with the straight line, but hold the intercept at its best value, $a = 0.77$,
 and vary only the slope $b$. Each slope gives a different line (figure~\ref{fig:landscape1d}, left) and a
 different sum of squares. Plotted against $b$, the sum of squares traces a curve (figure~\ref{fig:landscape1d},
-right): a one-dimensional landscape. Its lowest point is the best slope, $b = 0.85$, with $S = 9.54$; a
-shallower line, with slope 0.70, and a steeper one, with slope 1.00, both fit worse and lie higher on the curve,
-at $S = 18.2$. For a straight line the curve is a parabola, the shape of $y = x^2$, because the sum of squares is
+right): a one-dimensional landscape. Its lowest point is the best slope, $b = 0.86$, with $S = 4.32$; a
+shallower line, with slope 0.71, and a steeper one, with slope 1.01, both fit worse and lie higher on the curve,
+at $S = 13.0$. For a straight line the curve is a parabola, the shape of $y = x^2$, because the sum of squares is
 a quadratic function of the slope. The steeper the sides of the parabola, the faster the fit gets worse as the
 slope moves away from its best value, and the more precisely the slope can be estimated from the data.
 
@@ -227,3 +227,117 @@ The shape of the landscape around the best fit says how precisely the parameters
 A steep, narrow bowl means only values close to the best fit agree with the data. A long, flat valley means many
 combinations fit almost equally well, and the parameters along the valley can be estimated only poorly, even if
 their ratio is known precisely.
+
+\section{Local and global minima}
+\label{sec:localmin}
+
+For a straight line the lowest point can be calculated directly. For most other models it has to be searched
+for. A \emph{local search} starts from a guess and moves downhill, step by step, until no step lowers the
+objective any further. That works well in a bowl, but a landscape can have more than one valley, and a search
+that starts in the wrong one stops at its bottom: a point lower than everything around it, but not the lowest
+point there is.
+
+Figure~\ref{fig:localmin} shows such a landscape. Fifty-one measurements of an oscillating signal were made
+between times 0 and 10, and the model $y = \sin(k\,t)$ is fitted to them to find the frequency $k$; the data were
+made with $k = 2$ and noise of standard deviation 0.2. The sum of squares against $k$ has a deep valley at
+$k = 1.99$, with $S = 1.7$, and several shallow ones on either side: a frequency that is too low or too high
+still lines up with some of the peaks of the data, but not all. Of four local searches, started at $k = 1.05$,
+1.75, 2.55 and 3.6, only the one started at 1.75 reaches the deep valley. The others stop at $k = 1.27$, 2.78 and
+3.38, where $S$ is about 46.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{basics_local_minima}
+\caption{A landscape with several valleys: the sum of squares of $y = \sin(k\,t)$ fitted to oscillating data,
+against $k$. Four local searches start at the open circles and walk downhill (coloured paths) until they stop
+(filled circles). Only one reaches the global minimum, at $k = 1.99$.}
+\label{fig:localmin}
+\end{figure}
+
+The bottom of the deepest valley is the \emph{global minimum}, the best fit there is. The bottom of any other
+valley is a \emph{local minimum}. A search that stops at a local minimum reports a fit that looks converged but
+is not the best, and nothing at that point says so. The usual protection is to start many searches from points
+spread over the range of the parameters, and to check that the best of them is reached from several starts.
+When most starts end at the same best value, it is very likely the global minimum. A \emph{global search}, which
+explores the whole range before refining the best points it finds, is another protection. Kinetic models often
+have several valleys, and roadrunner\_nitro uses both approaches (section~\ref{sec:optimizers}).
+
+\section{How sure are the estimates?}
+\label{sec:stderr}
+
+The best fit gives one value for each parameter. Had the experiment been repeated, with new noise, the fit
+would have given slightly different values. How much they would differ is the uncertainty of the estimates.
+
+Figure~\ref{fig:repeats} makes this concrete for the straight line of section~\ref{sec:lsq}. The experiment was
+simulated 2000 times, each time with new noise of standard deviation 0.6 added to the same true line, and each
+data set was fitted. The fitted slopes scatter about the true slope, 0.8 (their mean is 0.801), and their
+spread follows a normal distribution with standard deviation 0.058.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{basics_repeats}
+\caption{The straight-line experiment repeated 2000 times with new noise. The fitted slopes scatter about the true
+slope (dashed) with the normal distribution predicted from a single fit (curve).}
+\label{fig:repeats}
+\end{figure}
+
+\paragraph{Standard error.} The standard deviation of an estimate over repeated experiments is its
+\emph{standard error}. In practice the experiment is done once, so the standard error has to be worked out from
+that one data set, and it can be: it depends on how sharply the landscape curves around its lowest point. A
+narrow parabola means that a small change in the parameter makes the fit much worse, so repeated experiments could
+not move the estimate far: the standard error is small. A wide parabola means a large standard error. For the
+slope of a straight line the result is
+\[
+  \text{standard error of } b = \frac{\sigma}{\sqrt{\sum_i (x_i - \bar{x})^2}} ,
+\]
+which here is $0.6 / \sqrt{110} = 0.057$, as the repeated experiments found. More measurements, or
+measurements spread over a wider range of $x$, make the standard error smaller.
+
+\paragraph{Confidence intervals.} Since the estimate is spread normally about the true value, it falls within
+1.96 standard errors of it 95\% of the time (figure~\ref{fig:normal}); of the 2000 simulated slopes, 95.6\% did.
+Turned around, the range from 1.96 standard errors below the estimate to 1.96 above contains the true value in
+95\% of experiments. This range is the \emph{95\% confidence interval}. For the data of section~\ref{sec:lsq},
+with the measurement error estimated from the scatter of the points about the line,
+$s = \sqrt{S/(n-2)} = 0.69$ (dividing by $n - 2$ because two parameters were estimated from the same data),
+the slope is $b = 0.86$ with standard error 0.066, and its 95\% confidence interval runs from 0.73 to 0.99. It
+contains the true slope, 0.8. (With few measurements and an estimated error, an interval computed this way is
+slightly too narrow.)
+
+\paragraph{Beyond the straight line.} The same reasoning applies to any model: a sharply curved landscape means
+small standard errors and narrow intervals, and a flat one large standard errors and wide intervals. A
+parameter along a flat valley, like those of figure~\ref{fig:landscapemodel}, has a large standard error. In the
+extreme, when the landscape does not rise at all along some direction, the parameter cannot be estimated from the
+data however many measurements are made: it is \emph{non-identifiable}. For nonlinear models the standard error
+from the curvature is only an approximation. Where the landscape is lopsided, as in figure~\ref{fig:modelslice},
+the uncertainty is larger on one side than on the other, and better methods follow the landscape itself such as
+profile likelihood and the bootstrap (section~\ref{sec:intervals}).
+
+\section{Fitting the noise}
+\label{sec:overfit}
+
+A model with more parameters can always fit the data at least as closely. Figure~\ref{fig:overfit} fits the
+straight-line data of section~\ref{sec:lsq} with a polynomial of degree 7, which has eight parameters instead of
+two. Its sum of squares is 2.50, against 4.32 for the straight line: by that measure it fits better. But it bends
+to pass near points that the noise has pushed up or down, and between the points it wanders away from the true
+line. It describes this particular noise, not the process behind the data, so it would predict new measurements
+worse than the straight line does. This is \emph{overfitting}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{basics_overfit}
+\caption{The same eleven points fitted by a straight line and by a polynomial of degree 7. The polynomial fits
+the points more closely but follows the noise, and wanders away from the true line (dashed) between them. This is called overfitting.}
+\label{fig:overfit}
+\end{figure}
+
+A smaller sum of squares is therefore not enough to prefer one model over another: the comparison has to take
+the number of parameters into account. \emph{Information criteria} do this. The most used, Akaike's information
+criterion \citep{akaike1974, burnham2002},
+\[
+  \mathrm{AIC} = 2k - 2\ln L ,
+\]
+adds a penalty of 2 for each of the $k$ parameters to $-2\ln L$, which measures the misfit. The model with the
+lower AIC is preferred. Here the straight line has $\mathrm{AIC} = 26.9$ and the polynomial 32.9 (each counting the
+measurement error, estimated from the scatter, as one more parameter), so the straight line is preferred,
+correctly. Section~\ref{sec:aic} describes AIC and related criteria in more detail, and how to use them to compare
+kinetic models.

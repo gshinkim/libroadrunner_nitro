@@ -182,7 +182,7 @@ LINE_X = np.arange(0.0, 11.0)          # chapter 2: x = 0, 1, ..., 10
 
 def line_data():
     """Chapter 2: points scattered about the line y = 1 + 0.8 x, noise of standard deviation 0.6."""
-    rng = np.random.default_rng(3)
+    rng = np.random.default_rng(2)      # a typical draw: its scatter (s = 0.69) is close to the true 0.6
     return LINE_X, 1.0 + 0.8 * LINE_X + rng.normal(0, 0.6, LINE_X.size)
 
 
@@ -310,6 +310,100 @@ def basics_landscape_model():
     save('basics_landscape_model', (5.0, 3.6))
 
 
+SINE_T = np.linspace(0, 10, 51)       # section 2.4: y = sin(k t) sampled at 51 times, true k = 2
+
+
+def sine_data():
+    rng = np.random.default_rng(5)
+    return SINE_T, np.sin(2.0 * SINE_T) + rng.normal(0, 0.2, SINE_T.size)
+
+
+def descend(f, k, step=0.002, lo=0.2, hi=4.0):
+    """Walk downhill from k in small steps until no step lowers f: the path a simple local search takes."""
+    path = [k]
+    while True:
+        here = f(k)
+        nxt = min([k - step, k + step], key=f)
+        if not lo <= nxt <= hi or f(nxt) >= here:
+            return np.array(path)
+        k = nxt
+        path.append(k)
+
+
+def basics_local_minima():
+    """Section 2.4: a landscape with several valleys. The sum of squares of y = sin(k t) against k, and the path a
+    local search takes downhill from four starting points."""
+    t, y = sine_data()
+
+    def S(k):
+        return float(((y - np.sin(k * t)) ** 2).sum())
+    ks = np.linspace(0.2, 4.0, 1201)
+    plt.plot(ks, [S(k) for k in ks], color='k', lw=1.0)
+    ends = []
+    for k0, c in [(1.05, 'C1'), (1.75, 'C2'), (2.55, 'C4'), (3.6, 'C5')]:
+        path = descend(S, k0)
+        Sp = [S(k) for k in path]
+        plt.plot(path, Sp, color=c, lw=3, alpha=0.8, solid_capstyle='round')
+        plt.plot([k0], [Sp[0]], 'o', color=c, ms=7, mfc='white', mew=1.8)
+        plt.plot([path[-1]], [Sp[-1]], 'o', color=c, ms=7)
+        ends.append((k0, round(float(path[-1]), 3), round(Sp[-1], 1)))
+    plt.xlabel('k')
+    plt.ylabel('sum of squares S')
+    plt.plot([], [], 'o', color='0.4', mfc='white', mew=1.5, label='start')
+    plt.plot([], [], 'o', color='0.4', label='where the search stops')
+    plt.legend(loc='upper right', fontsize=8)
+    print(f'  local minima (start, end, S): {ends}')
+    save('basics_local_minima', (6.0, 3.4))
+
+
+def basics_repeats():
+    """Section 2.5: the straight-line experiment repeated 2000 times with fresh noise; the fitted slopes scatter
+    about the true slope with the standard deviation the formula predicts."""
+    x = LINE_X
+    sxx = float(((x - x.mean()) ** 2).sum())
+    rng = np.random.default_rng(12)
+    slopes = np.array([np.polyfit(x, 1.0 + 0.8 * x + rng.normal(0, 0.6, x.size), 1)[0] for _ in range(2000)])
+    se = 0.6 / np.sqrt(sxx)
+    plt.hist(slopes, bins=40, density=True, color='C0', alpha=0.6, label='fitted slopes, 2000 repeats')
+    bs = np.linspace(slopes.min(), slopes.max(), 300)
+    plt.plot(bs, np.exp(-(bs - 0.8) ** 2 / (2 * se ** 2)) / np.sqrt(2 * np.pi * se ** 2), color='k', lw=1.5,
+             label=f'normal, standard deviation {se:.3f}')
+    plt.axvline(0.8, color='C3', lw=1.2, ls='--', label='true slope 0.8')
+    plt.xlabel('fitted slope b')
+    plt.ylabel('probability density')
+    plt.legend(fontsize=8, loc='upper left')
+    xd, yd = line_data()
+    b, a = np.polyfit(xd, yd, 1)
+    s = float(np.sqrt(((yd - a - b * xd) ** 2).sum() / (xd.size - 2)))
+    inside = np.mean(np.abs(slopes - 0.8) <= 1.96 * se)
+    print(f'  repeats: mean {slopes.mean():.4f}, sd {slopes.std(ddof=1):.4f}, formula {se:.4f}, '
+          f'within 1.96 se of 0.8: {inside:.3f}; our data: b = {b:.4f}, s = {s:.4f}, se = {s / np.sqrt(sxx):.4f}, '
+          f'interval {b - 1.96 * s / np.sqrt(sxx):.3f} to {b + 1.96 * s / np.sqrt(sxx):.3f}; sxx = {sxx}')
+    save('basics_repeats', (6.0, 3.4))
+
+
+def basics_overfit():
+    """Section 2.6: the straight line against a polynomial of degree 7 on the same eleven points."""
+    x, y = line_data()
+    n = x.size
+    xs = np.linspace(0, 10, 400)
+    out = []
+    for d, c, name in [(1, 'C0', 'straight line'), (7, 'C3', 'polynomial of degree 7')]:
+        coef = np.polyfit(x, y, d)
+        S = float(((y - np.polyval(coef, x)) ** 2).sum())
+        k = d + 2                                   # the coefficients and the estimated error
+        aic = n * np.log(S / n) + n * (1 + np.log(2 * np.pi)) + 2 * k
+        out.append((d, round(S, 2), round(aic, 1)))
+        plt.plot(xs, np.polyval(coef, xs), color=c, lw=1.6, label=f'{name}: S = {S:.2f}')
+    plt.plot(xs, 1 + 0.8 * xs, color='0.5', lw=1, ls='--', label='true line')
+    plt.plot(x, y, 'o', color='k', ms=5, label='data')
+    plt.xlabel('x')
+    plt.ylabel('y')
+    plt.legend(fontsize=8, loc='upper left')
+    print(f'  overfit (degree, S, AIC): {out}')
+    save('basics_overfit', (6.0, 3.4))
+
+
 def boehm(path):
     """Sections 4.7.1 and 4.7.2: profiles and bootstrap of the Boehm problem."""
     p = fit.Problem.from_petab(path)
@@ -330,6 +424,9 @@ if __name__ == '__main__':
     basics_landscape_line_3d()
     basics_landscape_line()
     basics_landscape_model()
+    basics_local_minima()
+    basics_repeats()
+    basics_overfit()
     time_course()
     first_fit()
     residuals()
