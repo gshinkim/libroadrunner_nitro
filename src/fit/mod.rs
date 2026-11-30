@@ -11,6 +11,8 @@
 pub mod bootstrap;
 pub mod global;
 pub mod lbfgsb;
+pub mod lm;
+pub mod nm;
 pub mod optimize;
 pub mod petab;
 pub mod petab2;
@@ -925,6 +927,61 @@ mod tests {
         let (a, l) = (fit(&q, &o, None).unwrap(), fit(&q, &FitOptions { method: Method::Lbfgsb, ..o }, None).unwrap());
         assert!((a.best().nllh - l.best().nllh).abs() < 1e-6 * a.best().nllh.abs(), "{} vs {}", a.best().nllh, l.best().nllh);
         for k in 0..4 { assert!((a.best().x[k] - l.best().x[k]).abs() < 1e-4 * a.best().x[k].abs().max(1.0)); }
+    }
+
+    #[test]
+    fn levenberg_marquardt_agrees_with_trf() {
+        // a kinetic fit (two-state decay, two conditions, a scaled log observable): lm reaches trf's optimum, in a
+        // multistart, in a profile point (refit with one parameter fixed) and in bootstrap replicates
+        let q = Problem::new(decay_problem(0.02)).unwrap();
+        let o = FitOptions { n_starts: 8, seed: 2, ..Default::default() };
+        let (t, l) = (fit(&q, &o, None).unwrap(), fit(&q, &FitOptions { method: Method::Lm, ..o.clone() }, None).unwrap());
+        assert!(l.best().status.converged(), "{:?}", l.best().status);
+        assert!((t.best().nllh - l.best().nllh).abs() < 1e-8 * t.best().nllh.abs().max(1.0), "{} vs {}", t.best().nllh, l.best().nllh);
+        for k in 0..4 { assert!((t.best().x[k] - l.best().x[k]).abs() < 1e-5 * t.best().x[k].abs().max(1.0), "{k}: {:?} vs {:?}", t.best().x, l.best().x); }
+        let x = t.best().x.clone();
+        let po = ProfileOptions { params: vec![0], max_points: 6, ..Default::default() };
+        let (pt, pl) = (profile(&q, &x, &po, None).unwrap(), profile(&q, &x, &ProfileOptions { method: Method::Lm, ..po.clone() }, None).unwrap());
+        let (a, b) = (&pt.params[0], &pl.params[0]);
+        let close = |u: Option<f64>, v: Option<f64>| match (u, v) { (Some(u), Some(v)) => (u - v).abs() < 1e-4, (None, None) => true, _ => false };
+        assert!(close(a.lower, b.lower) && close(a.upper, b.upper), "profile ends trf {:?} {:?} lm {:?} {:?}", a.lower, a.upper, b.lower, b.upper);
+        let bo = BootstrapOptions { n: 20, seed: 3, ..Default::default() };
+        let (bt, bl) = (bootstrap(&q, &x, &bo, None).unwrap(), bootstrap(&q, &x, &BootstrapOptions { method: Method::Lm, ..bo.clone() }, None).unwrap());
+        for (u, v) in bt.replicates.iter().zip(&bl.replicates) {
+            for k in 0..u.x.len() { assert!((u.x[k] - v.x[k]).abs() < 1e-4 * u.x[k].abs().max(1.0), "bootstrap {:?} vs {:?}", u.x, v.x); }
+        }
+        // the names, and the same refusal as trf for a problem that is not least squares
+        for s in ["lm", "Levenberg-Marquardt", "levenberg_marquardt"] { assert_eq!(Method::parse(s).unwrap(), Method::Lm); }
+        assert!(Method::parse("nope").err().unwrap().contains("lm or levenberg-marquardt"));
+        let mut def = decay_problem(0.0);
+        def.params[4] = par("sigma", Scale::Log10, 1e-3, 1.0, 0.1, true);
+        let p = Problem::new(def).unwrap();
+        let (et, el) = (fit(&p, &FitOptions { method: Method::LeastSquares, ..o.clone() }, None).err().unwrap(),
+                        fit(&p, &FitOptions { method: Method::Lm, ..o }, None).err().unwrap());
+        assert_eq!(et, el);
+    }
+
+    #[test]
+    fn nelder_mead_reaches_the_gradient_methods_optimum() {
+        // multistart Nelder-Mead on the decay fit reaches trf's optimum (least squares), and L-BFGS-B's on the same
+        // problem with its noise estimated (not least squares); a profile point and the names work too
+        let q = Problem::new(decay_problem(0.02)).unwrap();
+        let mut nm = FitOptions { n_starts: 8, seed: 2, method: Method::NelderMead, ..Default::default() };
+        nm.trf.max_nfev = 4000;
+        let (t, n) = (fit(&q, &FitOptions { n_starts: 8, seed: 2, ..Default::default() }, None).unwrap(), fit(&q, &nm, None).unwrap());
+        assert!(n.best().status.converged() && n.best().njev == 0, "{:?}", n.best().status);
+        assert!((t.best().nllh - n.best().nllh).abs() < 1e-6 * t.best().nllh.abs().max(1.0), "{} vs {}", t.best().nllh, n.best().nllh);
+        for k in 0..4 { assert!((t.best().x[k] - n.best().x[k]).abs() < 1e-3 * t.best().x[k].abs().max(1.0), "{k}: {:?} vs {:?}", t.best().x, n.best().x); }
+        let mut def = decay_problem(0.0);
+        def.params[4] = par("sigma", Scale::Log10, 1e-3, 1.0, 0.1, true);
+        let p = Problem::new(def).unwrap();
+        assert!(!p.least_squares);
+        let (l, n) = (fit(&p, &FitOptions { n_starts: 8, seed: 2, ..Default::default() }, None).unwrap(), fit(&p, &nm, None).unwrap());
+        assert!((l.best().nllh - n.best().nllh).abs() < 1e-6 * l.best().nllh.abs().max(1.0), "{} vs {}", l.best().nllh, n.best().nllh);
+        let x = t.best().x.clone();
+        let po = ProfileOptions { params: vec![0], max_points: 4, method: Method::NelderMead, ..Default::default() };
+        assert!(profile(&q, &x, &po, None).is_ok());
+        for s in ["nelder-mead", "Nelder_Mead", "nm"] { assert_eq!(Method::parse(s).unwrap(), Method::NelderMead); }
     }
 
     #[test]

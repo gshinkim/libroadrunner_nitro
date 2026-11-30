@@ -166,6 +166,13 @@ C_DECL_SPEC bool rrcCallConv fitSetOption(FitOptionsHandle o, const char* name, 
  *  then polished by the local method. NULL or "none": multistart only (the default). */
 C_DECL_SPEC bool rrcCallConv fitSetGlobalMethod(FitOptionsHandle o, const char* method);
 
+/** The local optimizer of each start: "auto" or NULL (the default: trust-region reflective least squares for
+ *  least-squares problems, L-BFGS-B otherwise), "trf" (or "least_squares"), "lm" (or "levenberg-marquardt":
+ *  Levenberg-Marquardt, least-squares problems only, each step projected back onto the bounds), "lbfgsb",
+ *  "nelder-mead" (or "nm": derivative-free, any problem, vertices kept within the bounds). The least-squares
+ *  methods on a problem that is not least squares make fitRun fail with a message. */
+C_DECL_SPEC bool rrcCallConv fitSetMethod(FitOptionsHandle o, const char* method);
+
 /** Use theta (n values) as the first start; the other starts stay Latin hypercube samples. n = 0 clears it. */
 C_DECL_SPEC bool rrcCallConv fitSetStartPoint(FitOptionsHandle o, const double* theta, int n);
 

@@ -10,11 +10,11 @@
 //! Replicates run in parallel, each with its own seeded random stream, so a given seed gives the same result, to
 //! the last bit, whatever the number of threads. Intervals are the (1 - level) / 2 and (1 + level) / 2 quantiles
 //! of the successful replicates' estimates (linear interpolation), on the parameters' scales.
-use super::global::{normal, stream};
+use super::global::{normal, stream, Cost};
 use super::lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective};
-use super::optimize::{Method, Progress};
+use super::optimize::{Local, Method, Progress};
 use super::problem::{Data, Noise, Problem};
-use super::trf::{trf, Residuals, Status, TrfOptions};
+use super::trf::{Residuals, Status, TrfOptions};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -99,6 +99,11 @@ impl Objective for Wrap<'_> {
     fn cancel(&self, _nit: usize, _f: f64) -> bool { self.stop.load(Ordering::Relaxed) }
 }
 
+impl Cost for Wrap<'_> {
+    fn f(&self, x: &[f64]) -> Option<f64> { self.p.evaluate_data(x, false, false, Some(self.d)).ok().map(|e| e.nllh) }
+    fn cancel(&self, _nfev: usize, _best: f64) -> bool { self.stop.load(Ordering::Relaxed) }
+}
+
 /// Quantile q of sorted values (linear interpolation between order statistics).
 fn quantile(v: &[f64], q: f64) -> f64 {
     if v.is_empty() { return f64::NAN; }
@@ -114,12 +119,7 @@ pub fn bootstrap(p: &Problem, theta: &[f64], o: &BootstrapOptions, progress: Opt
     if theta.len() != n { return Err(format!("expected {n} parameter values, got {}", theta.len())); }
     if o.n == 0 { return Err("at least one replicate is needed".into()); }
     if !(o.level > 0.0 && o.level < 1.0) { return Err("level must be in (0, 1)".into()); }
-    let least_squares = match o.method {
-        Method::Auto => p.least_squares,
-        Method::LeastSquares if !p.least_squares => return Err("this problem is not a least-squares problem: use method lbfgsb (or auto)".into()),
-        Method::LeastSquares => true,
-        Method::Lbfgsb => false,
-    };
+    let local = o.method.resolve(p)?;
     let (lb, ub) = p.bounds();
     let x0: Vec<f64> = theta.iter().enumerate().map(|(i, &v)| v.clamp(lb[i], ub[i])).collect();
     let nm = p.measurements.len();
@@ -151,8 +151,12 @@ pub fn bootstrap(p: &Problem, theta: &[f64], o: &BootstrapOptions, progress: Opt
                 },
             };
             let w = Wrap { p, d: &d, stop: &stop };
-            let rep = if least_squares {
-                let t = trf(&w, &x0, &lb, &ub, &o.trf);
+            let rep = if local == Local::NelderMead {
+                let no = super::nm::NmOptions { ftol: o.trf.ftol, xtol: o.trf.xtol, max_nfev: o.trf.max_nfev };
+                let t = super::nm::nelder_mead(&w, &x0, &lb, &ub, &no);
+                Replicate { x: t.x, nllh: if t.status == Status::Failed { f64::NAN } else { t.f }, status: t.status }
+            } else if local != Local::Lbfgsb {
+                let t = super::lm::least_squares(&w, &x0, &lb, &ub, &o.trf, local == Local::Lm);
                 let nllh = if t.status == Status::Failed { f64::NAN } else { p.evaluate_data(&t.x, false, false, Some(&d)).map_or(f64::NAN, |e| e.nllh) };
                 Replicate { x: t.x, nllh, status: t.status }
             } else {

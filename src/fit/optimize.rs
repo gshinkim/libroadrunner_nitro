@@ -2,7 +2,9 @@
 use super::global::{minimize, Cost, Global, GlobalOptions};
 use super::problem::Problem;
 use super::lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective};
-use super::trf::{trf, Residuals, Status, TrfOptions};
+use super::lm::least_squares as least_squares_fit;
+use super::nm::nelder_mead;
+use super::trf::{Residuals, Status, TrfOptions};
 use crate::model::Rng;
 use nalgebra::{DMatrix, SymmetricEigen};
 use rayon::prelude::*;
@@ -40,19 +42,48 @@ pub enum Method {
     Auto,
     /// trust-region reflective least squares (least-squares problems only)
     LeastSquares,
+    /// Levenberg-Marquardt with bounds (steps projected onto the box; least-squares problems only): `lm`
+    Lm,
     /// L-BFGS-B on the negative log-likelihood and its gradient (any problem)
     Lbfgsb,
+    /// Nelder-Mead simplex on the negative log-likelihood, no derivatives (any problem; vertices clipped to the box)
+    NelderMead,
 }
+
+/// The local method a fit runs (Method resolved for a problem).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Local { Trf, Lm, Lbfgsb, NelderMead }
 
 impl Method {
     pub fn parse(s: &str) -> Result<Method, String> {
         match s.trim().to_ascii_lowercase().as_str() {
             "" | "auto" => Ok(Method::Auto),
             "least_squares" | "trf" => Ok(Method::LeastSquares),
+            "lm" | "levenberg-marquardt" | "levenberg_marquardt" => Ok(Method::Lm),
             "lbfgsb" | "l-bfgs-b" => Ok(Method::Lbfgsb),
-            _ => Err(format!("unknown method '{s}' (auto, least_squares, lbfgsb)")),
+            "nelder-mead" | "nelder_mead" | "nm" => Ok(Method::NelderMead),
+            _ => Err(format!("unknown method '{s}' (auto, least_squares or trf, lm or levenberg-marquardt, lbfgsb, nelder-mead)")),
         }
     }
+
+    /// The local method for problem p (auto: trf for least squares, else L-BFGS-B). The least-squares methods (trf
+    /// and lm) refuse a problem that is not least squares, with the same message.
+    pub fn resolve(self, p: &Problem) -> Result<Local, String> {
+        match self {
+            Method::Auto => Ok(if p.least_squares { Local::Trf } else { Local::Lbfgsb }),
+            Method::LeastSquares | Method::Lm if !p.least_squares => Err("this problem is not a least-squares problem (Laplace \
+                noise, or noise depending on a free parameter or the state): use method lbfgsb (or auto)".into()),
+            Method::LeastSquares => Ok(Local::Trf),
+            Method::Lm => Ok(Local::Lm),
+            Method::Lbfgsb => Ok(Local::Lbfgsb),
+            Method::NelderMead => Ok(Local::NelderMead),
+        }
+    }
+}
+
+impl FitOptions {
+    /// Nelder-Mead's settings: the shared ftol, xtol and max_nfev (0: 200 evaluations per parameter).
+    pub fn nm(&self) -> super::nm::NmOptions { super::nm::NmOptions { ftol: self.trf.ftol, xtol: self.trf.xtol, max_nfev: self.trf.max_nfev } }
 }
 
 /// Per-evaluation progress of the local starts: (start index, evaluations of that start so far, objective of this
@@ -175,6 +206,14 @@ impl FitResult {
 /// running finish their current iteration and keep their best point.
 pub type Progress<'a> = &'a (dyn Fn(usize, usize, f64) -> bool + Sync);
 
+/// The objective alone, for Nelder-Mead.
+struct NllhCost<'a> { p: &'a Problem, w: Watch<'a> }
+
+impl Cost for NllhCost<'_> {
+    fn f(&self, x: &[f64]) -> Option<f64> { self.w.note(self.p.evaluate(x, false, false), |e| e.nllh).map(|e| e.nllh) }
+    fn cancel(&self, _nfev: usize, _best: f64) -> bool { self.w.stop.load(Ordering::Relaxed) }
+}
+
 struct Lsq<'a> { p: &'a Problem, w: Watch<'a> }
 
 impl Residuals for Lsq<'_> {
@@ -208,15 +247,7 @@ pub fn fit(p: &Problem, o: &FitOptions, progress: Option<Progress>) -> Result<Fi
 /// `fit`, with `on_eval` also called after every evaluation of the local starts (see EvalProgress): progress
 /// inside a start, for long fits whose starts take hours.
 pub fn fit_observed(p: &Problem, o: &FitOptions, progress: Option<Progress>, on_eval: Option<EvalProgress>) -> Result<FitResult, String> {
-    let least_squares = match o.method {
-        Method::Auto => p.least_squares,
-        Method::LeastSquares if !p.least_squares => {
-            return Err("this problem is not a least-squares problem (Laplace noise, or noise depending on a free parameter or the state): \
-                        use method lbfgsb (or auto)".into());
-        }
-        Method::LeastSquares => true,
-        Method::Lbfgsb => false,
-    };
+    let local = o.method.resolve(p)?;
     let n = p.n_free();
     if n == 0 { return Err("no parameter to estimate".into()); }
     let (lb, ub) = p.bounds();
@@ -256,8 +287,11 @@ pub fn fit_observed(p: &Problem, o: &FitOptions, progress: Option<Progress>, on_
         starts.par_iter().enumerate().map(|(i, x0)| {
             let s = if stop.load(Ordering::Relaxed) {
                 StartResult { start: i, x0: x0.clone(), x: x0.clone(), nllh: f64::INFINITY, nfev: 0, njev: 0, nit: 0, status: Status::Cancelled }
-            } else if least_squares {
-                let r = trf(&Lsq { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.trf);
+            } else if local == Local::NelderMead {
+                let r = nelder_mead(&NllhCost { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.nm());
+                StartResult { start: i, x0: x0.clone(), x: r.x, nllh: r.f, nfev: r.nfev, njev: 0, nit: r.nit, status: r.status }
+            } else if local != Local::Lbfgsb {
+                let r = least_squares_fit(&Lsq { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.trf, local == Local::Lm);
                 // nllh from the objective itself (cost + the constant terms)
                 let nllh = if r.status == Status::Failed { f64::INFINITY } else { p.evaluate(&r.x, false, false).map_or(f64::INFINITY, |e| e.nllh) };
                 StartResult { start: i, x0: x0.clone(), x: r.x, nllh, nfev: r.nfev, njev: r.njev, nit: r.nit, status: r.status }
