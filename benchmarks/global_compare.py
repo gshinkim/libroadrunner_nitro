@@ -47,7 +47,7 @@ def emit(kind, **d):
 
 def run_problem(name, root, seeds, starts, polish, methods=METHODS, max_nfev=0):
     p = fit.Problem.from_petab(os.path.join(root, name, 'v1', 'problem.yaml'))
-    info = {'problem': name, 'n_free': len(p.free_ids), 'least_squares': p.least_squares}
+    info = {'problem': name, 'n_free': len(p.free_ids), 'least_squares': p.least_squares, 'ids': list(p.free_ids)}
     try:
         # one objective and one gradient at the nominal parameters, timed: the measured cost of a step
         t = time.perf_counter()
@@ -100,7 +100,8 @@ def run_problem(name, root, seeds, starts, polish, methods=METHODS, max_nfev=0):
                 g = r.global_stage or {}
                 emit('run', method=m, seed=s, best=r.best_value, s=time.perf_counter() - t,
                      global_best=g.get('best'), global_nfev=g.get('nfev'), global_generations=g.get('generations'),
-                     global_message=g.get('message'), local_nfev=int(sum(r.nfev)), local_njev=int(sum(r.njev)))
+                     global_message=g.get('message'), local_nfev=int(sum(r.nfev)), local_njev=int(sum(r.njev)),
+                     x=[float(v) for v in r.best])  # the best point, on the parameter scales (order: info's ids)
             except Exception as e:  # noqa: BLE001
                 emit('run', method=m, seed=s, error=str(e), s=time.perf_counter() - t)
     emit('done')
