@@ -111,9 +111,8 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
 (section~\ref{sec:timecourse}).
 
 \paragraph{The model} can be Antimony text, SBML text, the name of a model file, or a \code{RoadRunner} object.
-Models with events can be fitted, except events with a delay or events that assign to a parameter or a
-compartment; models with delays or algebraic rules cannot be fitted yet. Such models are refused with an error
-(section~\ref{sec:problem}).
+Models with events can be fitted, except events with a delay; models with delays or algebraic rules cannot be
+fitted yet. Such models are refused with an error (section~\ref{sec:problem}).
 
 \subsection{The steps}
 
@@ -792,9 +791,10 @@ Measurements & the data: condition, observable, time, value \\
 \end{center}
 
 The model can use most of SBML, including events: when an event fires, the sensitivities jump with the state, so
-gradients stay exact, also for an event time that depends on estimated parameters. Not supported yet: events with
-a delay, events that assign to a parameter or a compartment, delays and algebraic rules. A model with any of them
-is refused when the problem is built. This applies to every fit, including \code{fit\_model}.
+gradients stay exact, also for an event time that depends on estimated parameters, and for events that assign to
+species, parameters or compartment sizes (a resized compartment keeps the amounts of its species, as in SBML).
+Not supported yet: events with a delay, delays and algebraic rules. A model with any of them is refused when the
+problem is built. This applies to every fit, including \code{fit\_model}.
 
 \subsection{Building a problem}
 
@@ -1052,16 +1052,25 @@ pre-equilibration sets stay set in the main period, and its species carry over. 
 formulas of parameter-table ids. Log-normal and log-Laplace noise, declared placeholders, the mapping table's
 aliases, and priors (\code{priorDistribution}, all eleven distributions, truncated to the bounds; once any
 prior is given, estimated parameters without one get a uniform prior on their bounds). Version 2 has no
-parameter scales, so parameters are estimated on their linear values. Not supported yet: experiments with a
-period after the first or starting at a time other than 0, more than one model, a model that is not SBML, and
-extensions marked as required. On the official PEtab version 2 test suite, 24 of the 32 cases give the
-reference log-likelihood and simulations, and the other 8 are refused with a message; the Boehm and Schwen
-problems in version 2 form give the same likelihood as their version 1 form
-(\code{benchmarks/results/2026-11-28\_petab\_v2\_test\_suite.json}).
+parameter scales, so parameters are estimated on their linear values.
 
-\paragraph{Both versions.} The model may use events, but not events with a delay or events that assign to a
-parameter or a compartment, nor delays or algebraic rules (section~\ref{sec:problem}). Estimated parameters
-need both bounds. What is not supported is refused with an error naming the table, row and column, never
+An experiment may have periods after the first: each one's conditions are applied at its start time, all
+evaluated before any is set, and before any model event due at the same moment (model events the change itself
+triggers follow it); gradients pass through these changes as through events. When a period resizes a
+compartment, PEtab's rule applies, not SBML's: species defined in concentrations keep their concentrations,
+amount-only species keep their amounts, and a species the period sets takes its value at the new size. An
+experiment may start at a time other than 0 (its first period's time; measurements before it are an error).
+Initial assignments are still evaluated at time 0 then. An experiment of only a pre-equilibration period
+continues from its steady state at time 0, changing nothing; an event that fired during the pre-equilibration
+does not fire again when the simulation restarts.
+
+Not supported yet: more than one model, a model that is not SBML, and extensions marked as required. On the
+official PEtab version 2 test suite, all 32 cases give the reference log-likelihood and simulations; the Boehm
+and Schwen problems in version 2 form give the same likelihood as their version 1 form
+(\code{benchmarks/results/2026-11-29\_petab\_v2\_test\_suite.json}).
+
+\paragraph{Both versions.} The model may use events, but not events with a delay, nor delays or algebraic rules
+(section~\ref{sec:problem}). Estimated parameters need both bounds. What is not supported is refused with an error naming the table, row and column, never
 silently ignored.
 
 \section{The objective and its gradient}
@@ -1203,8 +1212,15 @@ multistart fit do not agree, try a global method, and on a hard problem try more
   \item \code{callback(finished, total, best)} is called after each start, and during a global search after
         each generation with the evaluations used and the budget. Returning \code{True} cancels the fit; starts
         already running stop after their current iteration and keep their best point so far.
+  \item \code{on\_eval(start, nfev, value)} is called after every evaluation inside a local start: the start's
+        number, its evaluations so far, and this evaluation's objective (trial points included, so the best so
+        far is the running minimum; \code{inf} if the evaluation failed). It shows progress inside a long start,
+        which \code{callback} cannot, since a start may take hours on a large problem. Returning \code{True}
+        cancels, as for \code{callback}.
   \item \code{ftol}, \code{xtol} and \code{gtol} (default $10^{-8}$) and \code{max\_nfev} (evaluations per
-        start; default 100 per parameter) set the local optimizer's stopping rules.
+        start; default 100 per parameter for least squares, 50\,000 for L-BFGS-B) set the local optimizer's
+        stopping rules. A small \code{max\_nfev} measures the time per step on a large problem before a long fit
+        is planned.
 \end{itemize}
 
 \subsection{Results}
