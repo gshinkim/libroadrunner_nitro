@@ -4,6 +4,13 @@ roadrunner_nitro is a simulator for SBML models, written in Rust, with the same 
 interfaces as libroadrunner, plus parameter estimation. This reference covers its C library: one shared library
 (`roadrunner_nitro_c_api.dll` on Windows, `libroadrunner_nitro_c_api.so` on Linux, `.dylib` on macOS) with two APIs.
 
+**Why a second roadrunner?** libroadrunner, the C++ original, is widely used and will remain the workhorse for
+simulating SBML models. roadrunner_nitro does not replace it: it is an extended version for work that goes beyond
+simulation, starting with fitting models to data (parameter estimation, with exact gradients, uncertainty analysis
+and PEtab support) and, later, bifurcation analysis. Because it keeps libroadrunner's programming interfaces and
+results, a program or workflow can move between the two without being rewritten: simulate with libroadrunner as
+before, and use roadrunner_nitro where the extensions are needed.
+
 | API | Headers | What it does | Status |
 |-----|---------|--------------|--------|
 | libroadrunner's C API | `rrc_api.h`, `rrc_types.h`, `rrc_utilities.h` | Load SBML, simulate, steady states, metabolic control analysis, stochastic simulation: the functions of libroadrunner's C wrapper, so programs written for libroadrunner work unchanged | Stable |
