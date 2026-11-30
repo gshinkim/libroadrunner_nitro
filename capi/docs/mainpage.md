@@ -6,9 +6,10 @@ interfaces as libroadrunner, plus parameter estimation. This reference covers it
 
 **Any language can use it.** The C API is designed to be language agnostic: plain C functions and types, opaque
 handles, and no C++ objects, so any language that can call a C library can call roadrunner_nitro. For example C
-and C++; Python (ctypes or cffi); Julia (`ccall`); MATLAB (`loadlibrary`); R; C# and other .NET languages
-(P/Invoke); Java (JNA or the Foreign Function API); Delphi and Free Pascal; Fortran (`ISO_C_BINDING`); Go (cgo);
-Rust; and JavaScript in Node.js (through an FFI module).
+and C++; Python (ctypes or cffi; roadrunner_nitro's own Python package doesn't need this, as it is built directly
+on the Rust engine with PyO3); Julia (`ccall`); MATLAB (`loadlibrary`); R; C# and other .NET languages (P/Invoke);
+Java (JNA or the Foreign Function API); Delphi and Free Pascal; Fortran (`ISO_C_BINDING`); Go (cgo); Rust; and
+JavaScript in Node.js (through an FFI module).
 
 **Why a second roadrunner?** libroadrunner, the C++ original, is widely used and will remain the workhorse for
 simulating SBML models. roadrunner_nitro does not replace it: it is an extended version for work that goes beyond
