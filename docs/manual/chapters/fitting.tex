@@ -1126,7 +1126,8 @@ then refined by local fits. Both need finite bounds for every estimated paramete
 \subsection{Multistart}
 
 \code{n\_starts} starting points (default 10) are spread over the box of the bounds by a Latin hypercube sample,
-and a local optimizer runs from each, in parallel. The local optimizer is chosen automatically:
+and a local optimizer runs from each, in parallel. By default (\code{method='auto'}) the local optimizer is
+chosen automatically:
 
 \begin{itemize}
   \item trust-region reflective least squares for least-squares problems, using the residuals and their exact
@@ -1134,8 +1135,34 @@ and a local optimizer runs from each, in parallel. The local optimizer is chosen
   \item L-BFGS-B for other problems, using the objective and its exact gradient.
 \end{itemize}
 
-Both are local searches (section~\ref{sec:localmin}): from a starting point they move downhill, step by step,
-staying within the parameters' bounds.
+\code{method} chooses one yourself, from four:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL{0.3\textwidth}Y}
+\toprule
+\code{method} & Optimizer & Problems \\
+\midrule
+\code{'trf'} or \code{'least\_squares'} & trust-region reflective & least squares only \\
+\code{'lm'} or \code{'levenberg-marquardt'} & Levenberg-Marquardt & least squares only \\
+\code{'lbfgsb'} & L-BFGS-B & any \\
+\code{'nelder-mead'} or \code{'nm'} & Nelder-Mead simplex & any; uses no derivatives \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{lstlisting}[language=Python]
+r = p.fit(method='lm')                        # Levenberg-Marquardt from each start
+r = p.fit(method='nelder-mead', n_starts=50)  # the simplex from 50 starts
+\end{lstlisting}
+
+The same argument is taken by \code{fit\_model}, \code{ModelFitter.fit}, \code{Problem.profile} and
+\code{Problem.bootstrap}, and the local fits after a global search use it too. A least-squares method asked to
+fit a problem that is not least squares (noise parameters estimated with the others, Laplace noise, priors other
+than normal or uniform) stops with an error that says so.
+
+All four are local searches (section~\ref{sec:localmin}): from a starting point they move downhill, step by step,
+staying within the parameters' bounds. Whichever found the minimum, the standard errors, intervals, information
+criteria and residuals are then computed from it in the same way.
 
 \paragraph{Trust-region reflective least squares} \citep{branch1999} is for problems whose objective is a sum of
 squared residuals. At each step it approximates the model as linear in its parameters around the current point.
@@ -1153,6 +1180,31 @@ how the landscape curves, and uses it to step towards the bottom, without ever c
 name lists its parts: \emph{L} for limited memory (only the last few steps are kept, so it works with many
 parameters), \emph{BFGS} for Broyden, Fletcher, Goldfarb and Shanno, who devised the curvature estimate, and
 \emph{B} for bounds.
+
+\paragraph{Levenberg-Marquardt} \citep{levenberg1944, marquardt1963} is the classic least-squares method, and the
+default of lmfit and of \code{scipy.optimize.curve\_fit} without bounds. Like trust-region reflective it
+approximates the model as linear at each step, but rather than a region it adds a \emph{damping} term that
+shortens the step and turns it towards plain downhill when the approximation fails, and relaxes it when the
+approximation works. Far from the minimum it behaves like a cautious downhill walk; near it, like the direct step
+to the bottom of the bowl. The two methods often take almost the same steps; the difference is bounds. Classic
+Levenberg-Marquardt has none (\code{scipy.optimize.least\_squares(method='lm')} refuses them), while here every
+parameter has a range. So each step is projected back onto the bounds, and a parameter at a bound whose downhill
+direction points out of the box is held there for that step. It is offered for users who know it from other
+software; trust-region reflective, designed with bounds in mind, stays the default.
+
+\paragraph{Nelder-Mead} \citep{nelder1965} uses only the objective's values, never its derivatives. With $n$
+parameters it keeps a \emph{simplex} of $n+1$ points (a triangle for two parameters) and moves it downhill by
+replacing its worst point: reflecting it through the others, stretching further when that helps, and shrinking
+the simplex when nothing does, until the simplex is small. How far it reflects, stretches and shrinks depends on
+the number of parameters \citep{gao2012}, which keeps the simplex from flattening out with many parameters (for two
+parameters these are the classic values). A simplex can still collapse before it reaches a minimum, so when it
+converges it is started again, at full size, from its best point; the search ends when a restart no longer
+improves the objective (by more than \code{ftol}, relative), or after 20 restarts. The starting simplex moves each
+parameter by 5\% of its range from the starting point, towards the inside of the box, and new points outside the
+box are clipped back onto its bounds. It works on any problem, and it copes with objectives that are rough or have kinks, where a derivative
+misleads. But it needs many more evaluations than the gradient methods, and more so as the number of parameters
+grows: beyond about ten parameters it is slow. With multistart, its many cheap starts can make a robust search on a
+small problem.
 
 Here on the problem of the first fit in section~\ref{sec:firstfit}:
 
@@ -1245,8 +1297,10 @@ multistart fit do not agree, try a global method, and on a hard problem try more
         which \code{callback} cannot, since a start may take hours on a large problem. Returning \code{True}
         cancels, as for \code{callback}.
   \item \code{ftol}, \code{xtol} and \code{gtol} (default $10^{-8}$) and \code{max\_nfev} (evaluations per
-        start; default 100 per parameter for least squares, 50\,000 for L-BFGS-B) set the local optimizer's
-        stopping rules. A small \code{max\_nfev} measures the time per step on a large problem before a long fit
+        start; default 100 per parameter for trust-region reflective and Levenberg-Marquardt, 50\,000 for
+        L-BFGS-B, 2000 per parameter for Nelder-Mead, shared by its restarts) set the local optimizer's stopping
+        rules. A Nelder-Mead simplex has converged when both it is small (relative to \code{xtol}) and its
+        points' objectives agree (relative to \code{ftol}); it does not use \code{gtol}. A small \code{max\_nfev} measures the time per step on a large problem before a long fit
         is planned.
 \end{itemize}
 
