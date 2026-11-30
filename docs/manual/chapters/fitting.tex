@@ -962,8 +962,47 @@ values published with the PEtab Benchmark Collection. A fit's \code{log\_likelih
 
 \subsection{PEtab problems}
 
-PEtab is a standard file format for fitting problems (\url{https://petab.readthedocs.io}). A PEtab problem,
-version 1 or 2, is read from its YAML file; the version is taken from the file:
+PEtab (short for \emph{parameter estimation tables}) is a standard way of writing down a calibration problem
+completely, in files, independently of the software that solves it \citep{schmiester2021}. Without it, each
+fitting tool sets up a problem in its own code, and a problem built for one cannot be run in another or easily
+checked by someone else. With it, the model, the data and everything that connects them are in plain files that
+any tool supporting the format can read, so a published calibration can be reproduced and compared across tools.
+AMICI, pyPESTO and Data2Dynamics are among the tools that read it, and the PEtab Benchmark Collection
+(\url{https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab}) publishes dozens of calibration problems
+from the literature in this form, among them the Boehm problem used in section~\ref{sec:intervals}. The format
+is documented at \url{https://petab.readthedocs.io}.
+
+A PEtab problem is a folder of files, one for each part of a fitting problem (the table at the start of
+section~\ref{sec:problem}):
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+File & What it holds \\
+\midrule
+YAML file & the list of the other files; the problem is opened from it \\
+SBML model & the model \\
+parameter table & every parameter: whether it is estimated, its bounds, scale and nominal value, and a prior \\
+condition table & the experimental conditions: the values each one sets \\
+observable table & each observable's formula, its noise formula and transformation \\
+measurement table & the data, one row per measurement \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent The tables are plain tab-separated text, readable in a spreadsheet. The first rows of a measurement
+table for the running example (section~\ref{sec:running}) would be:
+
+\begin{lstlisting}[style=out]
+observableId  simulationConditionId  time  measurement
+S1_obs        control                0     0.04
+S1_obs        control                3     9.85
+S2_obs        control                3     3.91
+\end{lstlisting}
+
+\noindent Version 2 of the format adds an experiment table (sequences of conditions in time) and a
+mapping table (aliases for ids). A PEtab problem, version 1 or 2, is read from its YAML file; the version is taken
+from the file:
 
 \begin{lstlisting}[language=Python]
 p = fit.Problem.from_petab('problem.yaml')

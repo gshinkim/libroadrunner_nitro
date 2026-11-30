@@ -64,6 +64,12 @@ measurements of \code{S1} and \code{S2}, calibration infers the parameters.}
         $S = k_p/k_d$. Doubling both rates leaves $S$ unchanged, so from steady-state measurements of $S$ the
         ratio $k_p/k_d$ can be estimated, but not $k_p$ and $k_d$ separately: a combination of the parameters,
         not each one.
+
+        The same is true of the model itself. Two models with different reactions or rate laws can fit the same
+        data equally well: a species degraded by a first-order reaction and one degraded by a saturating,
+        Michaelis--Menten reaction can give almost the same time course (figure~\ref{fig:compare}). Choosing
+        between them needs other data, or a comparison that weighs the fit against the number of parameters
+        (section~\ref{sec:aic}).
   \item \textbf{The solution may not depend continuously on the data.} Repeat the experiment and the
         measurements come out slightly different, because the experimental noise is different each time. That small change in
         the data can move a parameter a long way. This is the practical face of non-uniqueness, and it is
@@ -71,7 +77,8 @@ measurements of \code{S1} and \code{S2}, calibration infers the parameters.}
 \end{itemize}
 
 Calibration is therefore not only finding the best parameters. It is also finding out which parameters can be
-estimated from the data, and how precisely.
+estimated from the data, and how precisely, and, since a different model might fit as well, checking whether the
+chosen model is supported by the data at all (validation, section~\ref{sec:workflow}).
 
 \section{The calibration workflow}
 \label{sec:workflow}
@@ -134,14 +141,13 @@ often sends the work back to the start.}
 \label{fig:workflow}
 \end{figure}
 
-The loop matters. A fit is rarely final on the first pass: the residuals show a pattern the model cannot produce,
-or a parameter turns out not to be identifiable, and the model, the observation model or the experiments are
-changed and the loop run again.
+The closed loop implies the process of calibration is iterative. A fit is rarely final on the first pass.Tthe residuals may show a pattern indicing the model needs changing.
+A parameter may not to be identifiable. In all these cases the model, observation model or the experiments are changed and the loop run again.
 
 \section{Terminology}
 \label{sec:terms}
 
-The rest of the manual uses these terms, which are also those of PEtab, the standard file format for
+The rest of the manual uses these terms, which are also those of PEtab \citep{schmiester2021}, the standard file format for
 calibration problems (section~\ref{sec:problem}).
 
 \begin{description}[style=nextline]
