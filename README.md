@@ -1,8 +1,11 @@
 # libroadrunner_nitro
 
-A fast engine for simulating biochemical models (SBML), written in Rust. It does the same job as
-[libroadrunner](https://github.com/sys-bio/roadrunner), gives the same answers, and needs neither libroadrunner
-nor libsbml.
+An extended version of [libroadrunner](https://github.com/sys-bio/roadrunner) for simulating biochemical models
+(SBML), written in Rust. It keeps libroadrunner's programming interfaces and gives the same results, and adds model
+fitting: estimating parameters from data (PEtab problems, or a model and a data table), with exact gradients and
+uncertainty analysis. Bifurcation analysis is planned. libroadrunner remains the workhorse for simulation; use this
+one where you need the extensions. It needs neither libroadrunner nor libsbml, so the two can be installed side by
+side.
 
 You can use it two ways:
 
@@ -18,7 +21,8 @@ instead; it includes this engine.
 Your existing `libroadrunner` is not touched: this package has its own name (`roadrunner_nitro`), so both can be
 installed side by side.
 
-Tested on macOS (Apple Silicon) and Windows. Linux should work but is untested.
+Tested on every change on Windows (x64), macOS (Apple Silicon) and Linux (x86_64), with Python 3.10 to 3.13;
+ready-built packages also exist for macOS (Intel) and Linux (ARM64).
 
 ## Quick install (Python)
 

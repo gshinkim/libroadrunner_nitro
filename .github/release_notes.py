@@ -23,8 +23,9 @@ def main(repo, tag, folder):
     version = tag.lstrip('v')
     candidate = any(x in version for x in ('rc', 'a', 'b'))
     out = ['## roadrunner-nitro %s' % version, '',
-           'A fast drop-in replacement for [libroadrunner](https://github.com/sys-bio/roadrunner): the same Python API '
-           'and results, written in Rust. Use it as `import roadrunner_nitro as roadrunner`.', '',
+           'An extended version of [libroadrunner](https://github.com/sys-bio/roadrunner): the same Python API and '
+           'results, plus model fitting, with bifurcation analysis planned. Use it as '
+           '`import roadrunner_nitro as roadrunner`.', '',
            'It also fits models to data (`roadrunner_nitro.fit`, and `rrc_fit.h` in the C library): PEtab problems '
            '(versions 1 and 2) or a model and a data table, exact gradients (also through events that change '
            'species, parameters or compartment sizes), multistart and global optimizers, Fisher and profile '
