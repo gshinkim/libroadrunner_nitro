@@ -33,8 +33,8 @@ starts.
 
 ## Where to start
 
-- **[Recipes](recipes.md)**, the best place to start: short, tested examples for common tasks, from a first
-  time-course fit to profile likelihood, the bootstrap and prediction bands.
+- The best place to start is to look at the short, tested examples in the **[recipes](recipes.md)**, for common
+  tasks from a first time-course fit to profile likelihood, the bootstrap and prediction bands.
 - **API reference**, at three levels:
     - [`ModelFitter`](api/modelfitter.md): a fit built step by step; for teaching and first fits.
     - [`fit_model`](api/fit_model.md): one call for a model and a data table; returns a `ModelFit`.

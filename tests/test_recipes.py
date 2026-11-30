@@ -1,5 +1,5 @@
 """The fitting recipes (docs/python/src/recipes.md) run as written: every Python block in order, in one namespace (the
-later recipes use the problem of recipe 7), in a temporary folder, with plots drawn off screen. Blocks that need
+later recipes use the problem of recipe 9), in a temporary folder, with plots drawn off screen. Blocks that need
 files the reader supplies (a PEtab problem) are skipped. Needs matplotlib and pandas (the recipes plot and make
 tables)."""
 import os

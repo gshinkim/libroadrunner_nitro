@@ -8,14 +8,15 @@ release. Plots need matplotlib; tables need pandas.
 - Fitting: [a time course](#1-fit-a-time-course) | [known measurement errors](#2-known-measurement-errors) |
   [ranges and starting values](#3-parameter-ranges-and-starting-values) | [missing values](#4-missing-measurements) |
   [dose-response at steady state](#5-a-dose-response-curve-at-steady-state) |
-  [step by step](#6-step-by-step-with-modelfitter) | [several experiments](#7-several-experiments) |
-  [PEtab](#8-a-petab-problem)
-- Optimizers: [a global search](#9-a-global-search-first) | [the local method](#10-choosing-the-local-method) |
-  [did the starts agree?](#11-did-the-starts-agree)
-- Uncertainty: [Fisher intervals](#12-fisher-intervals-and-correlations) |
-  [profile likelihood](#13-profile-likelihood) | [bootstrap](#14-bootstrap) | [prediction bands](#15-prediction-bands)
-- More: [priors](#16-priors) | [residuals](#17-residual-diagnostics) | [comparing models](#18-comparing-models) |
-  [long fits](#19-long-fits) | [pre-equilibration](#20-starting-from-a-steady-state)
+  [a function](#6-fit-a-function-to-data) | [a rate law](#7-fit-a-rate-law-michaelis-menten) |
+  [step by step](#8-step-by-step-with-modelfitter) | [several experiments](#9-several-experiments) |
+  [PEtab](#10-a-petab-problem)
+- Optimizers: [a global search](#11-a-global-search-first) | [the local method](#12-choosing-the-local-method) |
+  [did the starts agree?](#13-did-the-starts-agree)
+- Uncertainty: [Fisher intervals](#14-fisher-intervals-and-correlations) |
+  [profile likelihood](#15-profile-likelihood) | [bootstrap](#16-bootstrap) | [prediction bands](#17-prediction-bands)
+- More: [priors](#18-priors) | [residuals](#19-residual-diagnostics) | [comparing models](#20-comparing-models) |
+  [long fits](#21-long-fits) | [pre-equilibration](#22-starting-from-a-steady-state)
 
 ## Setup: a model and data
 
@@ -128,7 +129,52 @@ print(r.intervals['n'])            # the Hill coefficient's interval
 r.plot()                           # data and the fitted curve against S
 ```
 
-## 6. Step by step with ModelFitter
+## 6. Fit a function to data
+
+No reactions: write the function as a formula (`y := ...`) and fit it to x and y data, as scipy's `curve_fit` does.
+`x=` names the independent variable; nothing is simulated.
+
+```python
+decay = "y := A*exp(-k*x) + C; A = 1; k = 1; C = 0; x = 0"
+xs = np.linspace(0, 10, 21)
+# data made from A = 5, k = 0.7, C = 1, plus noise
+ys = 5 * np.exp(-0.7 * xs) + 1 + rng.normal(0, 0.05, len(xs))
+ranges = {'A': (0.1, 100), 'k': (0.01, 10), 'C': (-10, 10)}
+r = fit.fit_model(decay, {'x': xs, 'y': ys}, ranges, x='x')
+print(r.values)                    # A, k and C
+r.plot()                           # the data and the fitted function
+```
+
+## 7. Fit a rate law (Michaelis-Menten)
+
+From **initial rates** (the rate v measured at several substrate concentrations S), fit the rate law itself:
+
+```python
+mm = "v := Vm*S/(Km + S); Vm = 1; Km = 1; S = 1"
+S = np.array([0.5, 1, 2, 4, 8, 16, 32.])
+v0 = 10 * S / (3 + S) + rng.normal(0, 0.1, len(S))   # made from Vm = 10, Km = 3
+r = fit.fit_model(mm, {'S': S, 'v': v0}, ['Vm', 'Km'], x='S')
+print(r.values, r.intervals)
+```
+
+From a **progress curve** (the substrate measured over time as it is used up), put the rate law in a reaction and
+fit the time course:
+
+```python
+progress = """
+J1: S -> P; Vm*S/(Km + S)
+S = 20; P = 0; Vm = 1; Km = 1
+"""
+# substrate over time, made from Vm = 10, Km = 3, plus noise
+rr_mm = rn.RoadRunner(rn.antimony_to_sbml(progress))
+rr_mm.Vm, rr_mm.Km = 10, 3
+sim_mm = rr_mm.simulate(0, 4, 9, ['time', 'S'])
+s_obs = sim_mm[:, 1] + rng.normal(0, 0.2, len(sim_mm))
+r = fit.fit_model(progress, {'time': sim_mm[:, 0], 'S': s_obs}, ['Vm', 'Km'])
+print(r.values)
+```
+
+## 8. Step by step with ModelFitter
 
 The same fit as recipe 1, one step at a time; convenient for teaching and for building a fit up gradually.
 
@@ -145,11 +191,11 @@ r = f.fit()
 print(r.values)
 ```
 
-## 7. Several experiments
+## 9. Several experiments
 
 `Problem` handles several experiments (conditions) at once: here the same pathway started with X0 = 10 and with
 X0 = 5, fitted together. Parameters are estimated on a log10 scale; observables say what was measured and with
-what error. Recipes 9 to 19 continue from this problem `p` and its best point `theta`.
+what error. Recipes 11 to 21 continue from this problem `p` and its best point `theta`.
 
 ```python
 # back to the initial state (simulate continues from the current one)
@@ -177,9 +223,9 @@ print(res.best_linear)                       # {id: value} on the linear scale
 theta = res.best
 ```
 
-## 8. A PEtab problem
+## 10. A PEtab problem
 
-PEtab problems (versions 1 and 2) load in one line; everything else is as in recipe 7.
+PEtab problems (versions 1 and 2) load in one line; everything else is as in recipe 9.
 
 ```python
 # needs a PEtab problem on disk
@@ -188,7 +234,7 @@ res_petab = p_petab.fit(n_starts=20, seed=1)
 print(res_petab)
 ```
 
-## 9. A global search first
+## 11. A global search first
 
 On a hard problem, search the whole parameter range first, then refine its best points with the local method:
 `'shade'` (adaptive differential evolution), `'de'` (differential evolution) or `'pso'` (particle swarm).
@@ -200,7 +246,7 @@ res_g = p.fit(n_starts=5, seed=1, global_method='shade')
 print(r.values, res_g.global_stage)
 ```
 
-## 10. Choosing the local method
+## 12. Choosing the local method
 
 The default suits most problems (trust-region least squares, or L-BFGS-B when the problem is not least squares).
 `'lm'` is Levenberg-Marquardt (least squares only), `'nelder-mead'` the derivative-free simplex (any problem;
@@ -212,7 +258,7 @@ for m in ['trf', 'lm', 'nelder-mead']:
     print(m, res_m.best_value)
 ```
 
-## 11. Did the starts agree?
+## 13. Did the starts agree?
 
 A multistart fit runs local fits from many starting points. When most of them end at the same best value, it is
 probably the global optimum; when few do, try more starts or a global search.
@@ -223,7 +269,7 @@ print(res.waterfall())                       # every start's objective, sorted
 df = res.to_dataframe()                      # one row per start (pandas)
 ```
 
-## 12. Fisher intervals and correlations
+## 14. Fisher intervals and correlations
 
 Quick, linearized (Wald) intervals for least-squares problems, and the parameters' correlations.
 
@@ -235,7 +281,7 @@ print(fi.lower_linear, fi.upper_linear)      # the interval ends as linear value
 print(fi.corr)                               # correlation matrix
 ```
 
-## 13. Profile likelihood
+## 15. Profile likelihood
 
 Intervals valid for nonlinear models, and a check of what the data determine: each parameter is stepped away
 from the optimum with the others re-fitted. A profile that stays flat to a bound means the parameter is not
@@ -251,7 +297,7 @@ r = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
 pr_r = r.problem.profile(r.result.best, params=['k1'])   # from a fit_model result
 ```
 
-## 14. Bootstrap
+## 16. Bootstrap
 
 Refit many simulated data sets (`kind='parametric'`, the default) or resampled ones (`'nonparametric'`), and take
 percentile intervals from the spread of the estimates.
@@ -263,7 +309,7 @@ print(b.n_failed, 'replicates did not converge')
 b.plot()                                     # histogram per parameter
 ```
 
-## 15. Prediction bands
+## 17. Prediction bands
 
 How uncertain the fitted curves are: linearized bands from the Fisher information (fast), or bands from a
 bootstrap ensemble (slower, better for strongly nonlinear models).
@@ -275,7 +321,7 @@ bands = r.prediction_bands(method='bootstrap', n_bootstrap=100, seed=1)
 bands.plot()
 ```
 
-## 16. Priors
+## 18. Priors
 
 Prior knowledge about a parameter: `(type, a, b)`, for example a normal prior with mean 0.8 and standard deviation
 0.1. Its negative log density is added to the objective.
@@ -290,7 +336,7 @@ print(r.values)
 #                 prior=('normal', 0.8, 0.1))
 ```
 
-## 17. Residual diagnostics
+## 19. Residual diagnostics
 
 Data minus model. With a good model and noise model, standardized residuals scatter around 0 with no trend.
 
@@ -302,7 +348,7 @@ r.plot_residuals(standardized=True)
 tab = p.residual_table(theta)
 ```
 
-## 18. Comparing models
+## 20. Comparing models
 
 Fit two models to the same data and compare AIC, AICc or BIC: lower is better, and only differences matter.
 
@@ -319,7 +365,7 @@ reduced = fit.fit_model(simpler, data, ['k1', 'k2'])
 print('AICc', full.aicc, 'vs', reduced.aicc)
 ```
 
-## 19. Long fits
+## 21. Long fits
 
 For fits that take minutes or hours: see progress, choose the threads, make runs reproducible, cap the work of
 each start, and continue from a saved point.
@@ -339,7 +385,7 @@ more = p.fit(n_starts=1, x0=np.load('best.npy'))  # and continue from it
 print(capped.best_value, '->', more.best_value)
 ```
 
-## 20. Starting from a steady state
+## 22. Starting from a steady state
 
 Pre-equilibration: run an experiment from the steady state reached under another condition, for example a
 stimulus added to a cell at rest.
