@@ -4,6 +4,12 @@ roadrunner_nitro is a simulator for SBML models, written in Rust, with the same 
 interfaces as libroadrunner, plus parameter estimation. This reference covers its C library: one shared library
 (`roadrunner_nitro_c_api.dll` on Windows, `libroadrunner_nitro_c_api.so` on Linux, `.dylib` on macOS) with two APIs.
 
+**Any language can use it.** The C API is designed to be language agnostic: plain C functions and types, opaque
+handles, and no C++ objects, so any language that can call a C library can call roadrunner_nitro. For example C
+and C++; Python (ctypes or cffi); Julia (`ccall`); MATLAB (`loadlibrary`); R; C# and other .NET languages
+(P/Invoke); Java (JNA or the Foreign Function API); Delphi and Free Pascal; Fortran (`ISO_C_BINDING`); Go (cgo);
+Rust; and JavaScript in Node.js (through an FFI module).
+
 **Why a second roadrunner?** libroadrunner, the C++ original, is widely used and will remain the workhorse for
 simulating SBML models. roadrunner_nitro does not replace it: it is an extended version for work that goes beyond
 simulation, starting with fitting models to data (parameter estimation, with exact gradients, uncertainty analysis
