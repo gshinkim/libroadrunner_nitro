@@ -1054,15 +1054,21 @@ aliases, and priors (\code{priorDistribution}, all eleven distributions, truncat
 prior is given, estimated parameters without one get a uniform prior on their bounds). Version 2 has no
 parameter scales, so parameters are estimated on their linear values.
 
-An experiment may have periods after the first: each one's conditions are applied at its start time, all
-evaluated before any is set, and before any model event due at the same moment (model events the change itself
-triggers follow it); gradients pass through these changes as through events. When a period resizes a
-compartment, PEtab's rule applies, not SBML's: species defined in concentrations keep their concentrations,
-amount-only species keep their amounts, and a species the period sets takes its value at the new size. An
-experiment may start at a time other than 0 (its first period's time; measurements before it are an error).
-Initial assignments are still evaluated at time 0 then. An experiment of only a pre-equilibration period
-continues from its steady state at time 0, changing nothing; an event that fired during the pre-equilibration
-does not fire again when the simulation restarts.
+\paragraph{Periods.} An experiment may have several periods, each starting at a given time with conditions of
+its own; a drug added at time 10, for example, starts a second period. At the start of a period its conditions
+are all evaluated first and then set together, before any model event due at the same moment; events that the
+change itself triggers come after it. Gradients pass through these changes exactly, as through events.
+
+\paragraph{Resizing a compartment.} When a period changes the size of a compartment, PEtab's rule applies,
+which differs from SBML's: species given in concentrations keep their concentrations, species given in amounts
+keep their amounts, and a species the period itself sets takes its value at the new size.
+
+\paragraph{Start times.} An experiment may start at a time other than 0, the time of its first period; a
+measurement before that time is an error. Initial assignments are still evaluated at time 0.
+
+\paragraph{Pre-equilibration only.} An experiment with only a pre-equilibration period continues from its
+steady state at time 0, with nothing changed. An event that fired during the pre-equilibration does not fire
+again when the simulation restarts.
 
 Not supported yet: more than one model, a model that is not SBML, and extensions marked as required. On the
 official PEtab version 2 test suite, all 32 cases give the reference log-likelihood and simulations; the Boehm
