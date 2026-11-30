@@ -13,6 +13,11 @@
 \graphicspath{{figures/}}  % made by figures/make_figures.py
 \usepackage{tikz}         % the workflow diagram of the calibration chapter
 \usetikzlibrary{arrows.meta, positioning}
+% a reaction arrow with its rate above it, with the same filled arrow head as the figures: X_0 \rxnarrow{k_1 X_0} S_1
+\newcommand{\rxnarrow}[1]{\mathrel{\tikz[baseline=-0.55ex]{%
+  \node[inner sep=1pt, font=\scriptsize, anchor=south] (rxnlabel) at (0, 0.35ex) {$#1$};%
+  \draw[-{Latex[length=1.6mm]}, line width=0.45pt]
+    ([xshift=-4pt]rxnlabel.west |- 0,0) -- ([xshift=6pt]rxnlabel.east |- 0,0);}}}
 \usepackage[round]{natbib}  % author-year citations, (Storn and Price, 1997); the list is at the end of the document
 \usepackage{xcolor}
 \usepackage{textcomp}     % straight quotes in code (upquote below), so code copied from the PDF runs

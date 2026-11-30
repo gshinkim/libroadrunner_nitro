@@ -150,8 +150,9 @@ coloured points are the three lines.}
 
 \paragraph{Two parameters.} Now let the intercept vary as well. The landscape becomes a surface over a map with
 one parameter on each axis, drawn with contour lines like a map of hills. For the straight line it is a smooth
-bowl (figure~\ref{fig:landscapeline}), and every slice through the bowl at a fixed intercept is a parabola like
-the one in figure~\ref{fig:landscape1d}. Each contour joins the
+bowl (figure~\ref{fig:bowl3d}), and every slice through the bowl at a fixed intercept is a parabola like the one
+in figure~\ref{fig:landscape1d}. A contour map shows the same bowl seen from above (figure~\ref{fig:landscapeline}),
+which is easier to read off: each contour joins the
 lines that fit equally well; the numbers give how much larger $S$ is there than at the best fit. The bowl has
 only one lowest point, so every way of searching for it finds the same answer. For a straight line, and for
 any model that is linear in its parameters, the bowl always has this shape, and the lowest point can be
@@ -159,10 +160,20 @@ computed directly, without a search.
 
 \begin{figure}[!ht]
 \centering
-\includegraphics[width=0.55\textwidth]{basics_landscape_line}
-\caption{The two-dimensional landscape of the straight-line fit: the sum of squares as a function of the
-intercept and the slope, as contours of its rise above the best fit (cross).}
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{basics_landscape_line_3d}
+\caption{The two-dimensional landscape of the straight-line fit as a surface: the sum of squares over the
+intercept and the slope forms a bowl. Its lowest point (dot) is the best fit.}
+\label{fig:bowl3d}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{basics_landscape_line}
+\caption{The same landscape as a contour map, the bowl seen from above: contours of the sum of squares' rise
+above the best fit (cross).}
 \label{fig:landscapeline}
+\end{minipage}
 \end{figure}
 
 The ellipses are tilted: a line with a slightly larger slope fits almost as well if its intercept is slightly
@@ -172,7 +183,7 @@ smaller, since the two changes compensate over the range of the data. The parame
 shapes. Take a species \code{S1} made from a source \code{X0}, held fixed at 10, at the rate $k_1 X_0$, and
 removed at the rate $k_2 S_1$:
 \[
-  X_0 \xrightarrow{\;k_1 X_0\;} S_1 \xrightarrow{\;k_2 S_1\;}
+  X_0 \rxnarrow{k_1 X_0} S_1 \rxnarrow{k_2 S_1}
   \qquad\qquad
   \frac{dS_1}{dt} = k_1 X_0 - k_2 S_1 .
 \]

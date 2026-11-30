@@ -31,11 +31,12 @@ FIRST_DATA = {'time': [0, 2, 4, 6, 8, 10, 15, 20, 25, 30],
               'S1':   [0.0, 7.0, 14.0, 17.2, 19.7, 21.5, 22.7, 24.4, 24.4, 26.6]}
 
 
-def save(name, size=SIZE):
+def save(name, size=SIZE, crop=False):
     fig = plt.gcf()
     fig.set_size_inches(*size)
     fig.tight_layout()
-    fig.savefig(os.path.join(HERE, name + '.pdf'))
+    # crop: trim the empty margin matplotlib leaves around 3-D axes
+    fig.savefig(os.path.join(HERE, name + '.pdf'), **({'bbox_inches': 'tight', 'pad_inches': 0.35} if crop else {}))
     plt.close('all')
     print('wrote', name + '.pdf')
 
@@ -247,6 +248,26 @@ def basics_model_slice():
     save('basics_model_slice', (5.0, 3.6))
 
 
+def basics_landscape_line_3d():
+    """Section 2.3: the straight line's sum of squares as a 3-D surface over intercept and slope: the bowl, with
+    its lowest point marked."""
+    x, y = line_data()
+    b0, a0 = np.polyfit(x, y, 1)
+    A, B = np.meshgrid(np.linspace(a0 - 1.5, a0 + 1.5, 61), np.linspace(b0 - 0.25, b0 + 0.25, 61))
+    S = ((y[None, None, :] - A[..., None] - B[..., None] * x[None, None, :]) ** 2).sum(-1)
+    smin = float(S.min())
+    ax = plt.figure().add_subplot(projection='3d')
+    ax.plot_surface(A, B, S, cmap='viridis', alpha=0.8, linewidth=0, antialiased=True, rstride=2, cstride=2)
+    ax.scatter([a0], [b0], [smin], color='C3', s=40, depthshade=False)
+    ax.set_zlim(0, float(S.max()))
+    ax.set_xlabel('intercept a', labelpad=2)
+    ax.set_ylabel('slope b', labelpad=2)
+    ax.set_zlabel('S', labelpad=2)           # a long label is clipped by the crop; the caption names it
+    ax.view_init(elev=28, azim=-60)
+    ax.tick_params(labelsize=7)
+    save('basics_landscape_line_3d', (5.0, 4.0), crop=True)
+
+
 def basics_landscape_line():
     """Section 2.3: the sum of squares of the line as a function of intercept and slope."""
     x, y = line_data()
@@ -306,6 +327,7 @@ if __name__ == '__main__':
     basics_line()
     basics_landscape_1d()
     basics_model_slice()
+    basics_landscape_line_3d()
     basics_landscape_line()
     basics_landscape_model()
     time_course()
