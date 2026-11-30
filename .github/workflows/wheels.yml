@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy antimony
+          python -m pip install pytest numpy antimony matplotlib pandas  # matplotlib, pandas: plots, tables, the recipes
           python -m pip install --no-index --find-links dist roadrunner-nitro  # this wheel, never one from PyPI
           python -m pip install libroadrunner==2.11.0 || echo "no libroadrunner 2.11.0 wheel here: its comparison tests skip"
       - name: Test (the installed wheel, not the source tree)
