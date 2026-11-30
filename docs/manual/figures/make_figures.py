@@ -148,6 +148,34 @@ def compare_models():
     save('compare_models')
 
 
+def basics_normal():
+    """Chapter 2: the normal density, with one standard deviation and the 68% and 95% regions marked."""
+    x = np.linspace(-4, 4, 801)
+    p = np.exp(-x ** 2 / 2) / np.sqrt(2 * np.pi)
+    ax = plt.gca()
+    ax.plot(x, p, color='C0', lw=2)
+    w = np.abs(x) <= 1.96
+    ax.fill_between(x[w], p[w], color='C0', alpha=0.15, label='within 1.96 standard deviations: 95%')
+    w = np.abs(x) <= 1
+    ax.fill_between(x[w], p[w], color='C0', alpha=0.35, label='within 1 standard deviation: 68%')
+    ax.axvline(0, color='k', lw=0.8, ls=':')
+    top = 1 / np.sqrt(2 * np.pi)
+    h = np.exp(-0.5) / np.sqrt(2 * np.pi)      # the density one standard deviation from the mean
+    ax.annotate('', xy=(-1, h), xytext=(0, h), arrowprops=dict(arrowstyle='<->', lw=1.2))
+    ax.annotate('', xy=(1, h), xytext=(0, h), arrowprops=dict(arrowstyle='<->', lw=1.2))
+    ax.text(-0.5, h + 0.012, r'$\sigma$', ha='center', fontsize=12)
+    ax.text(0.5, h + 0.012, r'$\sigma$', ha='center', fontsize=12)
+    ax.text(0.08, top + 0.01, r'mean $\mu$', fontsize=10)
+    ax.set_xticks([-3, -2, -1, 0, 1, 2, 3])
+    ax.set_xticklabels([r'$\mu-3\sigma$', r'$\mu-2\sigma$', r'$\mu-\sigma$', r'$\mu$', r'$\mu+\sigma$',
+                        r'$\mu+2\sigma$', r'$\mu+3\sigma$'])
+    ax.set_ylim(0, top * 1.18)
+    ax.set_xlim(-4, 4)
+    ax.set_ylabel('probability density')
+    ax.legend(loc='upper left', fontsize=8, frameon=False)
+    save('basics_normal', (6.0, 3.2))
+
+
 LINE_X = np.arange(0.0, 11.0)          # chapter 2: x = 0, 1, ..., 10
 
 
@@ -172,6 +200,51 @@ def basics_line():
     plt.ylabel('y')
     plt.legend()
     save('basics_line')
+
+
+def basics_landscape_1d():
+    """Section 2.3: the straight line's one-dimensional landscape. Left, the data with lines of three slopes
+    (intercept fixed at its best value); right, the sum of squares against the slope, a parabola, with the three
+    slopes marked."""
+    x, y = line_data()
+    b0, a0 = np.polyfit(x, y, 1)
+    _, (ax1, ax2) = plt.subplots(1, 2)
+    slopes = [(b0 - 0.15, 'C1', 'shallower'), (b0, 'C0', 'best'), (b0 + 0.15, 'C2', 'steeper')]
+    ax1.plot(x, y, 'o', color='k', ms=4)
+    xs = np.array([-0.3, 10.3])
+    for b, c, name in slopes:
+        ax1.plot(xs, a0 + b * xs, color=c, lw=1.6, label=f'slope {b:.2f} ({name})')
+    ax1.set_xlabel('x')
+    ax1.set_ylabel('y')
+    ax1.legend(fontsize=7, loc='upper left')
+    ax1.set_title('lines with intercept fixed', fontsize=9)
+    bs = np.linspace(b0 - 0.25, b0 + 0.25, 201)
+    S = ((y[None, :] - a0 - bs[:, None] * x[None, :]) ** 2).sum(1)
+    ax2.plot(bs, S, color='k', lw=1.4)
+    for b, c, _ in slopes:
+        ax2.plot([b], [float(((y - a0 - b * x) ** 2).sum())], 'o', color=c, ms=7)
+    ax2.set_xlabel('slope b')
+    ax2.set_ylabel('sum of squares S')
+    ax2.set_title('sum of squares against slope: a parabola', fontsize=9)
+    print(f'  1d: line S at slopes {[round(float(((y - a0 - b * x) ** 2).sum()), 2) for b, _, _ in slopes]}')
+    save('basics_landscape_1d', (7.0, 3.2))
+
+
+def basics_model_slice():
+    """Section 2.3: a one-dimensional slice through the kinetic model's landscape (k1 fixed at its best value),
+    which is lopsided."""
+    result = fit.fit_model(FIRST_MODEL, FIRST_DATA, ['k1', 'k2'])
+    p, best = result.problem, np.asarray(result.result.best)
+    fmin = float(result.result.best_value)
+    k2s = np.linspace(0.10, 0.45, 141)
+    F = np.array([p.objective([best[0], np.log10(k)]) for k in k2s]) - fmin
+    plt.plot(k2s, F, color='k', lw=1.4)
+    plt.plot([10 ** best[1]], [0], 'x', color='C3', ms=9, mew=2, label='best fit')
+    plt.xlabel('k2  (k1 held at its best value)')
+    plt.ylabel('objective above its minimum')
+    plt.legend(loc='upper center')
+    print(f'  model slice: rise at k2 = 0.10: {F[0]:.1f}, at k2 = 0.45: {F[-1]:.1f}')
+    save('basics_model_slice', (5.0, 3.6))
 
 
 def basics_landscape_line():
@@ -229,7 +302,10 @@ def boehm(path):
 
 
 if __name__ == '__main__':
+    basics_normal()
     basics_line()
+    basics_landscape_1d()
+    basics_model_slice()
     basics_landscape_line()
     basics_landscape_model()
     time_course()

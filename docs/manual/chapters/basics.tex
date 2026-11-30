@@ -2,7 +2,7 @@
 \label{ch:basics}
 
 This chapter introduces the ideas behind fitting a model to data, using the simplest model there is, a straight
-line, and then the kinetic model of chapter~\ref{ch:fitting}'s first example. The ideas are the same for both;
+line, and then a simple kinetic model. The ideas are the same for both;
 only the computations differ. Readers who have fitted models before can skip to chapter~\ref{ch:fitting}.
 
 The chapter uses a few terms from statistics:
@@ -13,10 +13,20 @@ The chapter uses a few terms from statistics:
         cannot be predicted for a single measurement, only described for many.
   \item[Mean] The average of $n$ values $x_1, \ldots, x_n$: $\bar{x} = \frac{1}{n}\sum_i x_i$.
   \item[Variance and standard deviation] How widely values spread about their mean. The variance is the average
-        squared distance from the mean, $s^2 = \frac{1}{n-1}\sum_i (x_i - \bar{x})^2$ (dividing by $n - 1$
-        rather than $n$ corrects for the mean itself being estimated from the same values). The standard
-        deviation $s$ is its square root, and has the same units as the values. For measurement errors, the
-        standard deviation is the typical size of the error.
+        squared distance from the mean, 
+        %
+        $$s^2 = \frac{1}{n-1}\sum_i (x_i - \bar{x})^2$$ 
+        %
+        Dividing by $n - 1$, rather than $n$, corrects for the mean itself being estimated from the same values.
+        The standard deviation $s$ is its square root, and has the same units as the values. For measurement
+        errors, the standard deviation is the typical size of the error.
+
+        Two symbols are used for the standard deviation, and they mean different things. $\sigma$ (sigma) is the
+        standard deviation of the distribution the values come from: the true spread, which is usually unknown.
+        $s$ is the standard deviation calculated from a particular set of values, given by the formula above. $s$ is
+        an \emph{estimate} of $\sigma$, and another set of values from the same distribution would give a
+        slightly different $s$. Formulas that describe a distribution, such as the normal distribution below and
+        the likelihood in section~\ref{sec:likelihood}, use $\sigma$.
   \item[Probability density] A curve that describes how likely a random quantity is to take each value. The
         probability that the quantity falls between two values is the area under the curve between them, and
         the whole area under the curve is 1. Where the curve is high, values are likely; where it is low, they
@@ -25,14 +35,23 @@ The chapter uses a few terms from statistics:
         \[
           p(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\!\left( -\frac{(x - \mu)^2}{2\sigma^2} \right),
         \]
-        centred on its mean $\mu$, with standard deviation $\sigma$. About 68\% of values fall within one
-        standard deviation of the mean, and 95\% within 1.96 standard deviations. Measurement errors are often
+        centred on its mean $\mu$, with standard deviation $\sigma$ (figure~\ref{fig:normal}). About 68\% of
+        values fall within one standard deviation of the mean, and 95\% within 1.96 standard deviations. Measurement errors are often
         close to normal, because they are the sum of many small, independent disturbances, and such sums tend to
         be normally distributed.
   \item[Independence] Two measurements are independent when the error of one says nothing about the error of the
         other. The probability of observing several independent values together is then the product of their
         separate probabilities, a fact section~\ref{sec:likelihood} relies on.
 \end{description}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{basics_normal}
+\caption{The normal distribution with mean $\mu$ and standard deviation $\sigma$. The arrows mark one standard
+deviation either side of the mean; 68\% of values fall within that range (darker shading) and 95\% within 1.96
+standard deviations (lighter shading).}
+\label{fig:normal}
+\end{figure}
 
 \section{Fitting a straight line}
 \label{sec:lsq}
@@ -107,11 +126,32 @@ explains how the size of the error, $\sigma$, is given or estimated.
 \section{The fitting landscape}
 \label{sec:landscape}
 
-The objective is a function of the parameters. With two parameters it can be drawn as a landscape: a map with
-one parameter on each axis, and the objective as the height above each point, shown by contour lines. Fitting
-means finding the lowest point of the landscape.
+The objective is a function of the parameters: every choice of parameter values gives one value of the
+objective. Picturing it as a landscape, with the objective as the height, makes fitting easy to imagine: it
+means finding the lowest point.
 
-For the straight line the landscape is a smooth bowl (figure~\ref{fig:landscapeline}). Each contour joins the
+\paragraph{One parameter.} Start with the straight line, but hold the intercept at its best value, $a = 0.69$,
+and vary only the slope $b$. Each slope gives a different line (figure~\ref{fig:landscape1d}, left) and a
+different sum of squares. Plotted against $b$, the sum of squares traces a curve (figure~\ref{fig:landscape1d},
+right): a one-dimensional landscape. Its lowest point is the best slope, $b = 0.85$, with $S = 9.54$; a
+shallower line, with slope 0.70, and a steeper one, with slope 1.00, both fit worse and lie higher on the curve,
+at $S = 18.2$. For a straight line the curve is a parabola, the shape of $y = x^2$, because the sum of squares is
+a quadratic function of the slope. The steeper the sides of the parabola, the faster the fit gets worse as the
+slope moves away from its best value, and the more precisely the slope can be estimated from the data.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{basics_landscape_1d}
+\caption{The one-dimensional landscape of the straight-line fit. Left: the data with three lines whose slopes
+differ, the intercept held at its best value. Right: the sum of squares against the slope, a parabola; the
+coloured points are the three lines.}
+\label{fig:landscape1d}
+\end{figure}
+
+\paragraph{Two parameters.} Now let the intercept vary as well. The landscape becomes a surface over a map with
+one parameter on each axis, drawn with contour lines like a map of hills. For the straight line it is a smooth
+bowl (figure~\ref{fig:landscapeline}), and every slice through the bowl at a fixed intercept is a parabola like
+the one in figure~\ref{fig:landscape1d}. Each contour joins the
 lines that fit equally well; the numbers give how much larger $S$ is there than at the best fit. The bowl has
 only one lowest point, so every way of searching for it finds the same answer. For a straight line, and for
 any model that is linear in its parameters, the bowl always has this shape, and the lowest point can be
@@ -119,28 +159,53 @@ computed directly, without a search.
 
 \begin{figure}[!ht]
 \centering
-\begin{minipage}[t]{0.48\textwidth}
-\centering
-\includegraphics[width=\textwidth]{basics_landscape_line}
-\caption{The landscape of the straight-line fit: the sum of squares as a function of the intercept and the
-slope, as contours of its rise above the best fit (cross).}
+\includegraphics[width=0.55\textwidth]{basics_landscape_line}
+\caption{The two-dimensional landscape of the straight-line fit: the sum of squares as a function of the
+intercept and the slope, as contours of its rise above the best fit (cross).}
 \label{fig:landscapeline}
-\end{minipage}\hfill
-\begin{minipage}[t]{0.48\textwidth}
-\centering
-\includegraphics[width=\textwidth]{basics_landscape_model}
-\caption{The landscape of the first example of chapter~\ref{ch:fitting}: the negative log-likelihood as a
-function of $k_1$ and $k_2$, as contours of its rise above the best fit (cross).}
-\label{fig:landscapemodel}
-\end{minipage}
 \end{figure}
 
 The ellipses are tilted: a line with a slightly larger slope fits almost as well if its intercept is slightly
 smaller, since the two changes compensate over the range of the data. The parameters are \emph{correlated}.
 
-Kinetic models are not linear in their parameters, and their landscapes take other shapes.
-Figure~\ref{fig:landscapemodel} shows the landscape of chapter~\ref{ch:fitting}'s first example, the species
-\code{S1} made at rate $k_1 X_0$ and removed at rate $k_2 S_1$, fitted to ten measurements. The best fit is
+\paragraph{A kinetic model.} Kinetic models are not linear in their parameters, and their landscapes take other
+shapes. Take a species \code{S1} made from a source \code{X0}, held fixed at 10, at the rate $k_1 X_0$, and
+removed at the rate $k_2 S_1$:
+\[
+  X_0 \xrightarrow{\;k_1 X_0\;} S_1 \xrightarrow{\;k_2 S_1\;}
+  \qquad\qquad
+  \frac{dS_1}{dt} = k_1 X_0 - k_2 S_1 .
+\]
+Starting from $S_1 = 0$, its concentration rises and levels off at $k_1 X_0 / k_2$:
+\[
+  S_1(t) = \frac{k_1 X_0}{k_2}\left(1 - e^{-k_2 t}\right).
+\]
+The parameter $k_2$ appears inside the exponential, so the model's output does not change in proportion to the
+parameters, and this is what makes it nonlinear. Ten measurements of \code{S1}, between times 0 and 30, are fitted
+to find $k_1$ and $k_2$. Even a one-dimensional slice shows the difference from the straight line: with
+$k_1$ held at its best value, the objective against $k_2$ is not a parabola but lopsided
+(figure~\ref{fig:modelslice}). It rises steeply when $k_2$ is too small and more gently when it is too large, so
+an uncertainty in $k_2$ need not be the same on both sides of the best value.
+
+\begin{figure}[!ht]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{basics_model_slice}
+\caption{A one-dimensional slice through the landscape of the kinetic model: the objective against $k_2$, with
+$k_1$ held at its best value. It is lopsided, not a parabola.}
+\label{fig:modelslice}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{basics_landscape_model}
+\caption{The two-dimensional landscape of the kinetic model: the negative log-likelihood as a function of $k_1$
+and $k_2$, as contours of its rise above the best fit (cross).}
+\label{fig:landscapemodel}
+\end{minipage}
+\end{figure}
+
+Figure~\ref{fig:landscapemodel} shows the full two-dimensional landscape. The best fit is
 $k_1 = 0.470$ and $k_2 = 0.186$. Around it lies a long, narrow valley running diagonally. Along the valley,
 $k_1$ and $k_2$ change together: the level that \code{S1} settles at is $k_1 X_0 / k_2$, and the late
 measurements pin that ratio down, but a larger $k_1$ with a proportionally larger $k_2$ settles at the same
