@@ -301,7 +301,8 @@ with the measurement error estimated from the scatter of the points about the li
 $s = \sqrt{S/(n-2)} = 0.69$ (dividing by $n - 2$ because two parameters were estimated from the same data),
 the slope is $b = 0.86$ with standard error 0.066, and its 95\% confidence interval runs from 0.73 to 0.99. It
 contains the true slope, 0.8. (With few measurements and an estimated error, an interval computed this way is
-slightly too narrow.)
+slightly too narrow.) An interval computed from the curvature in this way is called a \emph{Fisher} interval,
+or a \emph{Wald} interval; section~\ref{sec:fisher} describes how roadrunner\_nitro computes it for any model.
 
 \paragraph{Beyond the straight line.} The same reasoning applies to any model: a sharply curved landscape means
 small standard errors and narrow intervals, and a flat one large standard errors and wide intervals. A
@@ -339,5 +340,32 @@ criterion \citep{akaike1974, burnham2002},
 adds a penalty of 2 for each of the $k$ parameters to $-2\ln L$, which measures the misfit. The model with the
 lower AIC is preferred. Here the straight line has $\mathrm{AIC} = 26.9$ and the polynomial 32.9 (each counting the
 measurement error, estimated from the scatter, as one more parameter), so the straight line is preferred,
-correctly. Section~\ref{sec:aic} describes AIC and related criteria in more detail, and how to use them to compare
+correctly.
+
+Two variants of AIC are also common, and roadrunner\_nitro reports all three after every fit:
+\[
+  \mathrm{AICc} = \mathrm{AIC} + \frac{2k(k+1)}{n-k-1}, \qquad\qquad
+  \mathrm{BIC} = k \ln n - 2\ln L ,
+\]
+with $n$ the number of measurements. \emph{AICc} corrects AIC for small data sets: when there are few
+measurements for each parameter, AIC still favours models with too many parameters, and the correction adds to
+the penalty. It matters when $n$ is less than about 40 times $k$, as here, and is then the one to use.
+\emph{BIC}, the Bayesian information criterion, charges each parameter $\ln n$ instead of 2, so it favours
+simpler models more strongly as the number of measurements grows. For the two fits of figure~\ref{fig:overfit}:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Model & AIC & AICc & BIC \\
+\midrule
+straight line & 26.9 & 30.4 & 28.1 \\
+polynomial of degree 7 & 32.9 & 212.9 & 36.5 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+All three prefer the straight line. AICc does so overwhelmingly: the polynomial estimates 9 parameters (its 8
+coefficients and the measurement error) from only 11 data points, so $n - k - 1 = 1$ and the correction is very
+large. Only differences between
+models matter, never the values themselves. Section~\ref{sec:aic} shows how to use these criteria to compare
 kinetic models.

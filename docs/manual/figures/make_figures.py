@@ -392,15 +392,18 @@ def basics_overfit():
         coef = np.polyfit(x, y, d)
         S = float(((y - np.polyval(coef, x)) ** 2).sum())
         k = d + 2                                   # the coefficients and the estimated error
-        aic = n * np.log(S / n) + n * (1 + np.log(2 * np.pi)) + 2 * k
-        out.append((d, round(S, 2), round(aic, 1)))
+        m2lnL = n * np.log(S / n) + n * (1 + np.log(2 * np.pi))    # -2 ln L at the maximum-likelihood error
+        aic = m2lnL + 2 * k
+        aicc = aic + 2 * k * (k + 1) / (n - k - 1)
+        bic = m2lnL + k * np.log(n)
+        out.append((d, round(S, 2), round(aic, 1), round(aicc, 1), round(bic, 1)))
         plt.plot(xs, np.polyval(coef, xs), color=c, lw=1.6, label=f'{name}: S = {S:.2f}')
     plt.plot(xs, 1 + 0.8 * xs, color='0.5', lw=1, ls='--', label='true line')
     plt.plot(x, y, 'o', color='k', ms=5, label='data')
     plt.xlabel('x')
     plt.ylabel('y')
     plt.legend(fontsize=8, loc='upper left')
-    print(f'  overfit (degree, S, AIC): {out}')
+    print(f'  overfit (degree, S, AIC, AICc, BIC): {out}')
     save('basics_overfit', (6.0, 3.4))
 
 

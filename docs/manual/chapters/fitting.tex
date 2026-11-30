@@ -44,7 +44,7 @@ optimizers) can be applied to a fit made either way (section~\ref{sec:shortresul
 \label{sec:firstfit}
 
 A species \code{S1} is made from a source \code{X0}, held fixed at 10, at the rate $k_1 X_0$, and broken down at
-the rate $k_2 S_1$. We measured \code{S1} at ten times and want $k_1$ and $k_2$. With \code{ModelFitter} the fit
+the rate $k_2 S_1$. We measured \code{S1} at ten times and want to estimate $k_1$ and $k_2$. With \code{ModelFitter} the fit
 is set up one piece at a time, each with its own call, and then run:
 
 \begin{lstlisting}[language=Python]
@@ -104,7 +104,8 @@ The values $k_1 = k_2 = 1$ in the model are only where the search starts. The ou
         estimated from how far the data lie from the fitted curve (section~\ref{sec:sigma}). With priors the
         line reads ``estimated with the parameters'' (section~\ref{sec:shortpriors}).
   \item[AIC, AICc, BIC] Information criteria, for comparing this model with others fitted to the same data:
-        lower is better (section~\ref{sec:aic}).
+        lower is better. They are introduced in section~\ref{sec:overfit}; section~\ref{sec:aic} shows how to
+        use them.
 \end{description}
 
 \code{examples/python/fit\_simple.py} is a complete program for the same fit, written with \code{fit\_model}
@@ -1459,6 +1460,10 @@ confidence level, \code{seed} the random seed, \code{threads} the cores used (de
 \code{seed} gives the same replicates whatever the number of threads.
 
 \subsection{Fisher intervals}
+\label{sec:fisher}
+
+The idea behind these intervals, standard errors from the curvature of the fitting landscape, is explained for a
+straight line in section~\ref{sec:stderr}.
 
 \code{p.fisher(theta, level=0.95)} gives Wald intervals from the Fisher information at \code{theta}. The
 curvature of the objective at the optimum says how sharply the fit gets worse as the parameters move, and so how
