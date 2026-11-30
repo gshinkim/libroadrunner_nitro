@@ -35,7 +35,8 @@ X0 = 10; S1 = 0; S2 = 0
 k1 = 0.5; k2 = 0.5; k3 = 0.5
 """
 
-# data: simulated with k1 = 0.8, k2 = 0.4, k3 = 0.15, plus noise (standard deviation 0.5)
+# data: simulated with k1 = 0.8, k2 = 0.4, k3 = 0.15,
+# plus noise (standard deviation 0.5)
 rr = rn.RoadRunner(rn.antimony_to_sbml(model))
 rr.k1, rr.k2, rr.k3 = 0.8, 0.4, 0.15
 sim = rr.simulate(0, 30, 16, ['time', 'S1', 'S2'])
@@ -53,7 +54,7 @@ measurement error given, it is estimated from the scatter of the data, as `scipy
 
 ```python
 r = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
-print(r)                          # values, 95% intervals, the estimated error, fit statistics
+print(r)                  # values, 95% intervals, estimated error, statistics
 print(r.values['k1'])             # a value
 print(r.intervals['k1'])          # its interval (lower, upper)
 r.plot()                          # data and fitted curves
@@ -74,7 +75,10 @@ A list of names searches each parameter from 1/1000 to 1000 times its value in t
 `(lower, upper)` or `(lower, upper, start)` to set the range and the first starting point yourself.
 
 ```python
-r = fit.fit_model(model, data, {'k1': (0.01, 10), 'k2': (0.01, 10, 0.3), 'k3': (0.01, 10)})
+ranges = {'k1': (0.01, 10),
+          'k2': (0.01, 10, 0.3),     # start k2 at 0.3
+          'k3': (0.01, 10)}
+r = fit.fit_model(model, data, ranges)
 print(r.values)
 ```
 
@@ -102,8 +106,10 @@ J2: P -> ; 0.5*P
 L = 1; P = 0; Vm = 1; K = 1
 """
 dose = np.array([0.1, 0.3, 1, 3, 10, 30])
-p_ss = 2.0 * dose / (2.5 + dose) / 0.5 + rng.normal(0, 0.05, len(dose))   # made from Vm = 2, K = 2.5
-r = fit.fit_model(dr_model, {'L': dose, 'P': p_ss}, {'Vm': (0.01, 100), 'K': (0.01, 100)}, x='L')
+# responses made from Vm = 2, K = 2.5, plus noise
+p_ss = 2.0 * dose / (2.5 + dose) / 0.5 + rng.normal(0, 0.05, len(dose))
+r = fit.fit_model(dr_model, {'L': dose, 'P': p_ss},
+                  {'Vm': (0.01, 100), 'K': (0.01, 100)}, x='L')
 print(r.values)
 ```
 
@@ -113,8 +119,10 @@ from x) and fit it directly; nothing is simulated. Here a Hill equation, with it
 ```python
 hill = "v := Vmax*S^n/(K^n + S^n); Vmax = 1; K = 1; n = 1; S = 1"
 s = np.array([0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12])
-v = 10 * s**2.5 / (2**2.5 + s**2.5) + rng.normal(0, 0.2, len(s))     # made from Vmax = 10, K = 2, n = 2.5
-r = fit.fit_model(hill, {'S': s, 'v': v}, {'Vmax': (0.1, 100), 'K': (0.01, 100), 'n': (0.1, 10)}, x='S')
+# responses made from Vmax = 10, K = 2, n = 2.5, plus noise
+v = 10 * s**2.5 / (2**2.5 + s**2.5) + rng.normal(0, 0.2, len(s))
+ranges = {'Vmax': (0.1, 100), 'K': (0.01, 100), 'n': (0.1, 10)}
+r = fit.fit_model(hill, {'S': s, 'v': v}, ranges, x='S')
 print(r.values)                    # Vmax, K and n
 print(r.intervals['n'])            # the Hill coefficient's interval
 r.plot()                           # data and the fitted curve against S
@@ -132,7 +140,7 @@ f.add_parameter('k2', 0.01, 10)
 f.add_parameter('k3', 0.01, 10)
 f.add_measurements('S1', data['time'], data['S1'])
 f.add_measurements('S2', data['time'], data['S2'])
-f.set_error(0.5)                     # optional: a known error; without it, it is estimated
+f.set_error(0.5)          # optional: a known error (else it is estimated)
 r = f.fit()
 print(r.values)
 ```
@@ -144,7 +152,8 @@ X0 = 5, fitted together. Parameters are estimated on a log10 scale; observables 
 what error. Recipes 9 to 19 continue from this problem `p` and its best point `theta`.
 
 ```python
-rr.reset()                                   # back to the initial state (simulate continues from the current one)
+# back to the initial state (simulate continues from the current one)
+rr.reset()
 rr.X0 = 5
 sim5 = rr.simulate(0, 30, 16, ['time', 'S1', 'S2'])
 rr.X0 = 10
@@ -164,7 +173,8 @@ p.add_measurements('low', 'S2_obs', t, sim5[:, 2] + rng.normal(0, 0.5, len(t)))
 res = p.fit(n_starts=10, seed=1)
 print(res)
 print(res.best_linear)                       # {id: value} on the linear scale
-theta = res.best                             # the best point, on the parameters' scales (used below)
+# the best point, on the parameters' scales (used below)
+theta = res.best
 ```
 
 ## 8. A PEtab problem
@@ -185,7 +195,8 @@ On a hard problem, search the whole parameter range first, then refine its best 
 
 ```python
 r = fit.fit_model(model, data, ['k1', 'k2', 'k3'], global_method='shade')
-res_g = p.fit(n_starts=5, seed=1, global_method='shade')     # the same with a Problem
+# the same with a Problem
+res_g = p.fit(n_starts=5, seed=1, global_method='shade')
 print(r.values, res_g.global_stage)
 ```
 
@@ -218,7 +229,8 @@ Quick, linearized (Wald) intervals for least-squares problems, and the parameter
 
 ```python
 fi = p.fisher(theta)
-print(fi.to_dataframe())                     # value, sd, interval, identifiable, per parameter
+# per parameter: value, sd, interval, identifiable
+print(fi.to_dataframe())
 print(fi.lower_linear, fi.upper_linear)      # the interval ends as linear values
 print(fi.corr)                               # correlation matrix
 ```
@@ -233,7 +245,7 @@ identifiable on that side.
 pr = p.profile(theta)
 print(pr.intervals_linear)                   # {id: (lower, upper)}
 print(pr.identifiable)                       # {id: True / False}
-pr.plot()                                    # one panel per parameter, with the threshold
+pr.plot()                 # one panel per parameter, with the threshold
 
 r = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
 pr_r = r.problem.profile(r.result.best, params=['k1'])   # from a fit_model result
@@ -269,10 +281,13 @@ Prior knowledge about a parameter: `(type, a, b)`, for example a normal prior wi
 0.1. Its negative log density is added to the objective.
 
 ```python
-r = fit.fit_model(model, data, ['k1', 'k2', 'k3'], priors={'k1': ('normal', 0.8, 0.1)})
+r = fit.fit_model(model, data, ['k1', 'k2', 'k3'],
+                  priors={'k1': ('normal', 0.8, 0.1)})
 print(r.values)
 
-# with a Problem: p.add_parameter('k1', scale='log10', lower=0.01, upper=10, prior=('normal', 0.8, 0.1))
+# with a Problem:
+# p.add_parameter('k1', scale='log10', lower=0.01, upper=10,
+#                 prior=('normal', 0.8, 0.1))
 ```
 
 ## 17. Residual diagnostics
@@ -283,7 +298,8 @@ Data minus model. With a good model and noise model, standardized residuals scat
 r = fit.fit_model(model, data, ['k1', 'k2', 'k3'])
 print(r.residuals(standardized=True))
 r.plot_residuals(standardized=True)
-tab = p.residual_table(theta)                # every measurement: data, simulation, sigma, residuals
+# every measurement: data, simulation, sigma, residuals
+tab = p.residual_table(theta)
 ```
 
 ## 18. Comparing models
@@ -314,10 +330,12 @@ def progress(start, nfev, value):
         print(f'start {start}: {nfev} evaluations, objective {value:.4g}')
     return False                             # True would cancel
 
-res = p.fit(n_starts=4, seed=7, threads=4, on_eval=progress)    # the same seed: the same result, to the bit
-capped = p.fit(n_starts=2, seed=1, max_nfev=20)                   # at most 20 evaluations per start
-np.save('best.npy', capped.best)                                  # save the point
-more = p.fit(n_starts=1, x0=np.load('best.npy'))                  # and continue from it
+# the same seed gives the same result, to the last bit
+res = p.fit(n_starts=4, seed=7, threads=4, on_eval=progress)
+# at most 20 evaluations per start
+capped = p.fit(n_starts=2, seed=1, max_nfev=20)
+np.save('best.npy', capped.best)                  # save the point
+more = p.fit(n_starts=1, x0=np.load('best.npy'))  # and continue from it
 print(capped.best_value, '->', more.best_value)
 ```
 

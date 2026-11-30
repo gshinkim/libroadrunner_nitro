@@ -1,0 +1,4 @@
+/* The page 10% wider than Material's default (61rem), so the recipes' code fits without scrolling. */
+.md-grid {
+  max-width: 67rem;
+}

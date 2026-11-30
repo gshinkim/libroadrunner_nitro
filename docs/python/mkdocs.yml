@@ -37,6 +37,9 @@ nav:
       - Problem: api/problem.md
       - Results: api/results.md
 
+extra_css:
+  - stylesheets/extra.css
+
 markdown_extensions:
   - admonition
   - tables
