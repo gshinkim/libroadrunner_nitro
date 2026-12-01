@@ -1,5 +1,5 @@
-# Wheels for the Python package roadrunner-nitro (import roadrunner_nitro): Windows x64, macOS arm64 and x86_64,
-# Linux x86_64 and aarch64 (manylinux), plus the sdist. One abi3 wheel per platform covers Python 3.10 and later.
+# Wheels for the Python package roadrunner-nitro (import roadrunner_nitro): Windows x64, macOS arm64, Linux x86_64
+# and aarch64 (manylinux), plus the sdist (Intel Macs build from it). One abi3 wheel per platform covers Python 3.10 and later.
 # Every wheel built for a runner's own platform is installed and tested there. Pushing a tag v* attaches the
 # wheels to a GitHub Release (for testers: pip install <wheel url>). Publishing to PyPI is a later step.
 name: wheels
@@ -24,7 +24,6 @@ jobs:
         include:
           - { name: windows-x64, os: windows-latest, target: x64 }
           - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
-          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
           - { name: linux-x86_64, os: ubuntu-latest, target: x86_64, manylinux: '2_28' }
           - { name: linux-aarch64, os: ubuntu-latest, target: aarch64, manylinux: '2_28' }
     steps:
@@ -64,6 +63,9 @@ jobs:
   test:
     name: test ${{ matrix.name }} py${{ matrix.python }}
     needs: wheels
+    # each platform is tested when its own wheel was built, even if another build failed (GitHub's macOS runners
+    # are sometimes not available); a platform without a wheel fails here at the download. Releases still need all.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -113,7 +115,7 @@ jobs:
       - name: What a release would attach and say
         run: |
           ls -l dist
-          test "$(ls dist/*.whl | wc -l)" -eq 5 && test "$(ls dist/*.tar.gz | wc -l)" -eq 1
+          test "$(ls dist/*.whl | wc -l)" -eq 4 && test "$(ls dist/*.tar.gz | wc -l)" -eq 1
           python3 .github/release_notes.py "${{ github.repository }}" "v0.0.0-dry-run" dist
 
   release:

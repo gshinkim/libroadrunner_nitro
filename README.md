@@ -29,7 +29,7 @@ Your existing `libroadrunner` is not touched: this package has its own name (`ro
 installed side by side.
 
 Tested on every change on Windows (x64), macOS (Apple Silicon) and Linux (x86_64), with Python 3.10 to 3.13;
-ready-built packages also exist for macOS (Intel) and Linux (ARM64).
+a ready-built package also exists for Linux (ARM64). On an Intel Mac, pip builds it from source (it needs Rust).
 
 ## Quick install (Python)
 

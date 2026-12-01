@@ -24,7 +24,7 @@ def main(repo, tag, folder):
     candidate = any(x in version for x in ('rc', 'a', 'b'))
     out = ['## roadrunner-nitro %s' % version, '',
            'An extended version of [libroadrunner](https://github.com/sys-bio/roadrunner): the same Python API and '
-           'results, plus model fitting, with bifurcation analysis planned. Use it as '
+           'results, plus model fitting and bifurcation analysis. Use it as '
            '`import roadrunner_nitro as roadrunner`.', '',
            'It also fits models to data (`roadrunner_nitro.fit`, and `rrc_fit.h` in the C library): PEtab problems '
            '(versions 1 and 2) or a model and a data table, exact gradients (also through events that change '
