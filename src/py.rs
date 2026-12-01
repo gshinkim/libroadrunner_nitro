@@ -627,13 +627,12 @@ type Mat<'py> = (Bound<'py, PyAny>, Vec<String>, Vec<String>);
 /// libroadrunner-like instance on the Rust core (crate::rr): RoadRunner(sbml=None, base=None).
 /// Matrices come back as (array, row ids, column ids).
 /// Usable from any thread: every method takes `&mut self`, so PyO3's borrow flag gives one caller at a time
-/// (another thread meanwhile gets RuntimeError "Already borrowed"), and the long runs release the GIL. The Mutex
-/// is never locked; it only makes the type Sync (RoadRunner's lazy libstruct cache is a OnceCell).
+/// (another thread meanwhile gets RuntimeError "Already borrowed"), and the long runs release the GIL.
 #[pyclass(name = "RoadRunner")]
-struct PyRR { r: std::sync::Mutex<RoadRunner> }
+struct PyRR { r: RoadRunner }
 
 impl PyRR {
-    fn rr(&mut self) -> &mut RoadRunner { self.r.get_mut().unwrap_or_else(|e| e.into_inner()) }
+    fn rr(&mut self) -> &mut RoadRunner { &mut self.r }
 }
 
 /// RoadRunner's errors: roadrunner_nitro.RoadRunnerError, a ValueError and, as libroadrunner raises, a RuntimeError.
@@ -683,7 +682,7 @@ impl PyRR {
     fn new(sbml: Option<&str>, base: Option<String>) -> PyResult<Self> {
         let mut r = RoadRunner::new();
         if let Some(s) = sbml { r.load_sbml(s, base.as_deref().map(std::path::Path::new)).map_err(rerr)?; }
-        Ok(PyRR { r: r.into() })
+        Ok(PyRR { r })
     }
     #[pyo3(signature = (sbml, base=None))]
     fn load(&mut self, sbml: &str, base: Option<String>) -> PyResult<()> { self.rr().load_sbml(sbml, base.as_deref().map(std::path::Path::new)).map_err(rerr) }

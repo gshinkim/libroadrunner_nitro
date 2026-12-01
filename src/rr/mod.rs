@@ -11,6 +11,8 @@ mod eig_aed;
 mod ss;
 #[cfg(test)]
 mod regen_test;
+#[cfg(test)]
+mod face_test;
 pub use eig::eigenvalues;
 mod sel;
 mod settings;
@@ -97,7 +99,7 @@ struct Core {
     /// libstruct's view: SBML species without boundaryCondition (constant ones too), N from the SBML
     ls_rows: Vec<String>, ls_n: Vec<f64>, ls_nr: usize,
     /// libstruct's analysis and csum_dep, computed on first use (a dense QR: seconds on big models)
-    ls_cell: std::cell::OnceCell<(Ls, Vec<usize>)>,
+    ls_cell: std::sync::OnceLock<(Ls, Vec<usize>)>,
     /// initial concentrations of rule-set floating species as the SBML declares them (0 if unset)
     rule_init: HashMap<String, f64>,
     w: Work, fresh: bool, live: bool, // the running simulation (event state, delay history)
