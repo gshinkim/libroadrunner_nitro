@@ -719,6 +719,20 @@ def test_gillespie_variants():
     assert np.all(m0 == 0)
 
 
+def test_gillespie_stats_without_model_or_selections():
+    """The C copy of the Gillespie mean/SD switched to gillespie before it checked for a model, and panicked
+    ("internal error") on an empty selection list."""
+    h = L.createRRInstance()
+    assert not L.gillespieMeanOnGridEx(h, 0, 5, 6, 3) and 'model needs to be loaded' in err()
+    assert take_text(L.getCurrentIntegratorName(h)) == 'cvode'
+    L.freeRRInstance(h)
+    c = Capi(rn.antimony_to_sbml('J1: S1 -> S2; k1*S1; S1 = 100; S2 = 0; k1 = 0.5'))
+    assert L.setTimeCourseSelectionListEx(c.h, 0, cstrs([]))
+    for f in (L.gillespieMeanOnGridEx, L.gillespieMeanSDOnGridEx):
+        m, cols = take_cdata(f(c.h, 0, 5, 6, 3))
+        assert m.shape == (6, 0) and cols == []
+
+
 def test_reset_family_and_state(tmp_path):
     c, r = pair(CHAIN)
     h = c.h
