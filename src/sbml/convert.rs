@@ -272,7 +272,8 @@ fn fold_initial_assignments(m: &mut Model, all: bool) -> Result<(), super::Error
     if symbols.is_empty() { return Ok(()); }
     let source = M::read(m)?;
     let fd = source.fdefs();
-    let mut init = Init { m: &source, fd: &fd, dae: &HashSet::new(), vals: HashMap::new(), busy: HashSet::new() };
+    let dae = HashSet::new();
+    let mut init = Init::new(&source, &fd, &dae);
     for id in &symbols {
         if init.get(id)?.is_nan() {
             return Err(super::inval(format!("initial assignment {id} has no numeric value")));

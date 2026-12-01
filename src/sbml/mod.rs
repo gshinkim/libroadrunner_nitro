@@ -9,6 +9,7 @@ mod transform;
 pub(crate) mod convert;
 mod units;
 pub mod edit;
+pub mod comp;
 
 use crate::model::{EventDef, Model, Rules};
 use math::*;
@@ -248,20 +249,35 @@ struct Init<'a> {
     dae: &'a HashSet<String>,
     vals: HashMap<String, f64>,
     busy: HashSet<String>,
+    ix: HashMap<&'a str, Found<'a>>,
 }
 
+/// The first assignment rule, initial assignment, species, compartment, parameter, species reference and reaction
+/// with a given id (what a linear `find` over each list returns).
+#[derive(Default, Clone, Copy)]
+struct Found<'a> { ar: Option<&'a E>, ia: Option<&'a E>, sp: Option<&'a Sp>, comp: Option<&'a Comp>, par: Option<&'a Par>,
+                   sr: Option<&'a SRef>, rx: Option<&'a Rx> }
+
 impl<'a> Init<'a> {
+    fn new(m: &'a M, fd: &'a Fdefs, dae: &'a HashSet<String>) -> Self {
+        let mut ix: HashMap<&'a str, Found<'a>> = HashMap::new();
+        for r in m.rules.iter().filter(|r| r.kind == RK::Assign) { ix.entry(&r.var).or_default().ar.get_or_insert(&r.math); }
+        for a in &m.ias { ix.entry(&a.0).or_default().ia.get_or_insert(&a.1); }
+        for x in &m.species { ix.entry(&x.id).or_default().sp.get_or_insert(x); }
+        for x in &m.comps { ix.entry(&x.id).or_default().comp.get_or_insert(x); }
+        for x in &m.params { ix.entry(&x.id).or_default().par.get_or_insert(x); }
+        for r in m.reactions.iter().flat_map(|r| r.refs()).map(|p| p.1) {
+            if let Some(id) = &r.id { ix.entry(id).or_default().sr.get_or_insert(r); }
+        }
+        for x in &m.reactions { ix.entry(&x.id).or_default().rx.get_or_insert(x); }
+        Init { m, fd, dae, vals: HashMap::new(), busy: HashSet::new(), ix }
+    }
+
     fn get(&mut self, x: &str) -> Result<f64, Error> {
         if let Some(&v) = self.vals.get(x) { return Ok(v); }
         if !self.busy.insert(x.to_string()) { return Err(inval(format!("cyclic initial values through {x}"))); }
-        let (m, fd) = (self.m, self.fd);
-        let ar = m.rules.iter().find(|r| r.kind == RK::Assign && r.var == x).map(|r| &r.math);
-        let ia = m.ias.iter().find(|a| a.0 == x).map(|a| &a.1);
-        let sp = m.species.iter().find(|s| s.id == x);
-        let comp = m.comps.iter().find(|c| c.id == x);
-        let par = m.params.iter().find(|p| p.id == x);
-        let sr = m.reactions.iter().flat_map(|r| r.refs()).map(|p| p.1).find(|r| r.id.as_deref() == Some(x));
-        let rx = m.reactions.iter().find(|r| r.id == x);
+        let fd = self.fd;
+        let Found { ar, ia, sp, comp, par, sr, rx } = self.ix.get(x).copied().unwrap_or_default();
         let v = if let Some(e) = ar.or(ia) {
             eval(e, &mut |y| self.get(y), fd)?
         } else if let Some(s) = comp.and_then(|c| c.size) {
@@ -338,7 +354,7 @@ pub fn from_sbml(sbml: &str) -> Result<(Model, Info), Error> {
     transform::delayed_params_to_states(&mut m);
 
     let fd = m.fdefs();
-    let mut init = Init { m: &m, fd: &fd, dae: &dae, vals: HashMap::new(), busy: HashSet::new() };
+    let mut init = Init::new(&m, &fd, &dae);
     let rows: Vec<String> = m.species.iter().filter(|s| !s.boundary).map(|s| s.id.clone()).collect();
     let reactions: Vec<String> = m.reactions.iter().map(|r| r.id.clone()).collect();
     let ri: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();

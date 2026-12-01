@@ -170,8 +170,8 @@ pub(crate) fn load_v2(y: &HashMap<String, Vec<String>>, dir: &Path) -> Result<Pr
     }
     let sbml_path = dir.join(&loc[0]);
     let mut sbml = std::fs::read_to_string(&sbml_path).map_err(|e| format!("SBML {}: {e}", sbml_path.display()))?;
-    if sbml.contains("http://www.sbml.org/sbml/level3/version1/comp/") {
-        sbml = sbml_io::comp::flatten(&sbml, sbml_path.parent()).map_err(|e| format!("SBML {}: comp flattening: {e}", sbml_path.display()))?;
+    if crate::sbml::comp::is_comp_document(&sbml) {
+        sbml = crate::sbml::comp::flatten(&sbml, sbml_path.parent()).map_err(|e| format!("SBML {}: comp flattening: {e}", sbml_path.display()))?;
     }
     let (model, _) = crate::sbml::from_sbml(&sbml).map_err(|e| format!("model: {e}"))?;
     let is_species = |id: &str| model.state_ids.iter().any(|s| s == id);

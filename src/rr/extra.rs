@@ -59,8 +59,8 @@ impl RoadRunner {
     /// The runtime SBML document with comp models flattened.
     fn doc(&self) -> Result<sbml_io::Document, String> {
         let text = self.runtime_sbml()?;
-        if text.contains("/comp/") {
-            return read_doc(&sbml_io::comp::flatten(text, self.base.as_deref())?);
+        if crate::sbml::comp::is_comp_document(text) {
+            return read_doc(&crate::sbml::comp::flatten(text, self.base.as_deref())?);
         }
         read_doc(text)
     }
@@ -156,6 +156,14 @@ impl RoadRunner {
             }
         }
         Ok(entries)
+    }
+
+    /// Whether some speciesReference in the runtime SBML has id `s` (a stoichiometry id can only be one of those).
+    pub(super) fn names_sref(&self, s: &str) -> Result<bool, String> {
+        let c = self.core()?;
+        if let Some(ids) = c.sref_ids.get() { return Ok(ids.contains(s)); }
+        let ids: HashSet<String> = self.srefs()?.into_iter().filter_map(|r| r.id).collect();
+        Ok(c.sref_ids.get_or_init(|| ids).contains(s))
     }
 
     pub fn stoichiometry_ids(&self) -> Result<Vec<String>, String> {
@@ -509,7 +517,7 @@ impl RoadRunner {
         if level == 0 { return Ok(text); }
         let mut doc = read_doc(&text)?;
         let version = if version == 0 { doc.version } else { version };
-        let comp = text.contains("/comp/");
+        let comp = crate::sbml::comp::is_comp_document(&text);
         let same_version = (level, version) == (doc.level, doc.version);
         let external = comp && text.contains("externalModelDefinition");
         if same_version && !external { return Ok(text); }
@@ -520,7 +528,7 @@ impl RoadRunner {
             if !same_version && external {
                 return Err(format!("Error converting SBML to level {level} version {version}: external model definitions"));
             }
-            let flattened = sbml_io::comp::flatten(&text, self.base.as_deref())?;
+            let flattened = crate::sbml::comp::flatten(&text, self.base.as_deref())?;
             if same_version { return Ok(flattened); }
             doc = read_doc(&flattened)?;
         }

@@ -379,6 +379,13 @@ fn flatten_model(def: &El, scope: &Rc<Scope>, depth: usize) -> Result<Flat, Stri
     Ok(Flat { model: m, ports, subs })
 }
 
+/// Whether `xml` is a comp document, one `flatten` must run on: its root element declares a comp
+/// namespace. Text that does not parse counts as comp when it contains `/comp/`, so `flatten`
+/// reports the parse error.
+pub fn is_comp_document(xml: &str) -> bool {
+    xml.contains("/comp/") && roxmltree::Document::parse(xml).map_or(true, |d| d.root_element().namespaces().any(|n| n.uri().contains("/comp/")))
+}
+
 /// Flattens an SBML document that uses the `comp` package into SBML core text
 /// (the comp namespace removed). `base_dir`: the directory external model
 /// definitions are relative to (the current directory if `None`).
@@ -433,7 +440,18 @@ mod tests {
         assert!(out.contains(r#"<parameter id="A__x""#), "{out}");
         assert!(!out.contains(r#"value="1""#), "{out}");
         assert!(out.contains(r#"<assignmentRule variable="A__x">"#) && out.contains("<ci>k</ci>"), "{out}");
-        crate::read(&out).unwrap();
+        sbml_io::read(&out).unwrap();
+    }
+
+    #[test]
+    fn comp_document_is_decided_by_the_root_namespace() {
+        let core = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1"><model id="m"/></sbml>"#;
+        let comp = core.replace("level=\"3\"", r#"xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3""#);
+        assert!(!super::is_comp_document(core));
+        assert!(super::is_comp_document(&comp));
+        // "/comp/" in a note is not a comp namespace
+        assert!(!super::is_comp_document(&core.replace("<model id=\"m\"/>", "<notes>see http://x.org/comp/</notes><model id=\"m\"/>")));
+        assert!(super::is_comp_document("<sbml /comp/"));
     }
 
     #[cfg(unix)]

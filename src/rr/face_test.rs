@@ -25,6 +25,29 @@ fn set_value_sets_a_named_stoichiometry() {
 }
 
 #[test]
+fn set_value_prefers_the_stoichiometry_when_a_parameter_has_the_same_id() {
+    // a speciesReference id that is also a parameter id: the stoichiometry wins, as before the id cache
+    let mut r = load("J1: 2 S1 -> S2; S1; S1 = 1; S2 = 0; sr1 = 5", |s| s.replacen("<speciesReference species=\"S1\"", "<speciesReference id=\"sr1\" species=\"S1\"", 1));
+    r.set_value("sr1", 3.0).unwrap();
+    assert_eq!(r.stoichiometry(0).unwrap(), 3.0);
+}
+
+#[test]
+fn set_value_sees_a_speciesreference_id_added_by_an_edit() {
+    // the speciesReference ids set_value looks up are cached with the model; an edit of the SBML text invalidates them
+    let mut r = load("J1: 2 S1 -> S2; S1; S1 = 1; S2 = 0; k = 1", |s| s);
+    r.set_value("k", 2.0).unwrap(); // fills the cache: no speciesReference ids
+    r.edit(|s| { *s = s.replacen("<speciesReference species=\"S1\"", "<speciesReference id=\"sr1\" species=\"S1\"", 1); Ok(()) }, true).unwrap();
+    r.set_value("sr1", 3.0).unwrap();
+    assert_eq!(r.stoichiometry(0).unwrap(), 3.0);
+    let mut d = load("J1: 2 S1 -> S2; S1; S1 = 1; S2 = 0; k = 1", |s| s);
+    d.set_value("k", 2.0).unwrap();
+    d.edit(|s| { *s = s.replacen("<speciesReference species=\"S1\"", "<speciesReference id=\"sr1\" species=\"S1\"", 1); Ok(()) }, false).unwrap();
+    d.set_value("sr1", 3.0).unwrap(); // deferred edit, no recompile: the edited text still names sr1
+    assert_eq!(d.stoichiometry(0).unwrap(), 3.0);
+}
+
+#[test]
 fn available_symbols_are_the_c_api_groups() {
     use super::Symbols;
     let r = load("J1: S1 -> S2; k*S1; S1 = 1; S2 = 0; k = 1", |s| s);

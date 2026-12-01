@@ -492,7 +492,7 @@ fn eigenvalues<'py>(py: Python<'py>, rows: Vec<Vec<f64>>) -> PyResult<Bound<'py,
 #[pyfunction]
 #[pyo3(signature = (sbml, base=None))]
 fn flatten_comp(sbml: &str, base: Option<String>) -> PyResult<String> {
-    sbml_io::comp::flatten(sbml, base.as_deref().map(std::path::Path::new)).map_err(verr)
+    crate::sbml::comp::flatten(sbml, base.as_deref().map(std::path::Path::new)).map_err(verr)
 }
 
 /// SBML text -> (Model, info dict), without roadrunner or libsbml (see crate::sbml::from_sbml).

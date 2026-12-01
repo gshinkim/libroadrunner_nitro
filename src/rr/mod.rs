@@ -111,6 +111,9 @@ struct Core {
     rd: Option<RateDerivs>,
     csum: Vec<f64>,
     stoich_edit: Option<extra::StoichEdit>,
+    /// every speciesReference id in the runtime SBML, filled by the first set_value (reading the SBML
+    /// costs ~25 ms on a 1000-species model); a new Core or `edit` starts it empty
+    sref_ids: std::sync::OnceLock<HashSet<String>>,
     /// the SBML this model was compiled from (a deferred edit is not in it)
     src: String,
     internal_step: Option<(&'static str, f64, f64)>,
@@ -195,7 +198,7 @@ impl Core {
         })).collect();
         let w = m.work();
         Ok(Core { plan_cache: None, xi: x0.clone(), x: x0.clone(), x0, t: 0.0, tgt, ia: ok.then_some(ia), cconst, sp, rx, plain, nss, ls_nr, ls_cell: Default::default(), w, fresh: true,
-                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
+                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, sref_ids: Default::default(), src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
     }
 
     fn fids(&self) -> &[String] { &self.info.ids[0] }
@@ -429,7 +432,7 @@ impl Core {
 
 /// Engine model + info from SBML text; `sizes` override compartment sizes.
 fn compile(text: &str, base: Option<&Path>, sizes: &[(String, f64)]) -> Result<(Model, Info, String), String> {
-    let mut t = if text.contains("/comp/") { sbml_io::comp::flatten(text, base)? } else { text.to_string() };
+    let mut t = if crate::sbml::comp::is_comp_document(text) { crate::sbml::comp::flatten(text, base)? } else { text.to_string() };
     if !sizes.is_empty() {
         let mut doc = read_doc(&t)?;
         for c in doc.model.as_mut().map_or(&mut vec![], |m| &mut m.compartments) {
@@ -623,13 +626,13 @@ impl RoadRunner {
         for sr in m.reactions.iter_mut().flat_map(|r| r.reactants.iter_mut().chain(r.products.iter_mut())) {
             if sr.stoichiometry.is_none() && sr.stoichiometry_math.is_none() { sr.stoichiometry = Some(1.0); changed = true; }
         }
-        Ok(if changed && !self.sbml.contains("/comp/") { sbml_io::write(&doc) } else { self.sbml.clone() })
+        Ok(if changed && !crate::sbml::comp::is_comp_document(&self.sbml) { sbml_io::write(&doc) } else { self.sbml.clone() })
     }
 
     /// The loaded SBML with comp models flattened (the model the engine runs), for structure queries.
     pub fn flattened_sbml(&self) -> Result<String, String> {
         self.core()?;
-        if self.sbml.contains("/comp/") { sbml_io::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
+        if crate::sbml::comp::is_comp_document(&self.sbml) { crate::sbml::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
     }
 
     /// The SBML with the current values as initial values (initial assignments removed).
@@ -640,7 +643,7 @@ impl RoadRunner {
     fn current_sbml(&mut self, update_stoichiometry: bool) -> Result<String, String> {
         let runtime = self.runtime_sbml()?;
         let update_stoichiometry = update_stoichiometry || runtime != self.sbml;
-        let text = if runtime.contains("/comp/") { sbml_io::comp::flatten(runtime, self.base.as_deref())? } else { runtime.to_owned() };
+        let text = if crate::sbml::comp::is_comp_document(runtime) { crate::sbml::comp::flatten(runtime, self.base.as_deref())? } else { runtime.to_owned() };
         let mut doc = read_doc(&text)?;
         let c = self.core_mut()?;
         let Some(m) = doc.model.as_mut() else { return Ok(text) };
@@ -668,6 +671,7 @@ impl RoadRunner {
         let mut s = self.sbml.clone();
         f(&mut s)?;
         self.sbml = s;
+        if let Some(c) = &mut self.c { c.sref_ids = Default::default(); }
         if regen { self.regenerate() } else { Ok(()) }
     }
 
@@ -978,7 +982,7 @@ impl RoadRunner {
     /// libroadrunner's setValue: a selection, or a named stoichiometry (speciesReference id).
     pub fn set_value(&mut self, s: &str, v: f64) -> Result<(), String> {
         // only a plain id can name a speciesReference; skip reading the SBML for any other selection
-        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && self.names_sref(s)? {
             if let Some(i) = self.stoichiometry_ids()?.iter().position(|x| x == s) {
                 return self.set_stoichiometry(i, v).map(drop);
             }

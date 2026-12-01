@@ -1378,6 +1378,7 @@ dependencies = [
  "numpy",
  "pyo3",
  "rayon",
+ "roxmltree",
  "sbml-io",
 ]
 
