@@ -332,7 +332,7 @@ class Problem:
 
     # ------------------------------------------------------------ fitting and uncertainty
 
-    def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
+    def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=None, xtol=1e-8, gtol=None, max_nfev=0, callback=None,
             global_method=None, population=0, max_evals=0, polish=True, on_eval=None, method='auto'):
         """Multistart local fitting from Latin hypercube starts within the bounds (trust-region least squares, or
         L-BFGS-B for problems that are not least squares, unless `method` chooses another local optimizer).
@@ -350,8 +350,10 @@ class Problem:
         (0: the method's default); max_evals: objective evaluations of the search (0: 1000 per parameter, at
         least 10 000).
 
-        x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 2000 x free parameters for Nelder-Mead).
+        ftol, xtol, gtol: stopping tolerances of the local method (None: 1e-8 for least squares and Nelder-Mead;
+        L-BFGS-B's own ftol 1e-12 and gtol 1e-8). x0: a first start (theta); threads: 0 for all cores; max_nfev:
+        evaluations per local start (0: 100 x free parameters for least squares (trf, lm), 50 000 for L-BFGS-B,
+        2000 x free parameters for Nelder-Mead).
         callback(finished, total, best) runs after each start, and during a search after each generation
         (evaluations, budget, best); returning True cancels (running starts stop after their current iteration and
         keep their best point). on_eval(start, nfev, value) runs after every evaluation of a local start (value:
@@ -903,6 +905,9 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
         k_ic, log_l = k, result.log_likelihood
     aic, aicc, bic = _information(log_l, k_ic, n)
     fi, prof, intervals, ident = intervals_of(p, best)
+    if estimate and not np.isfinite(sig):
+        # no error estimate (n <= k): intervals computed at sigma = 1 would have an arbitrary scale
+        intervals = {i: (np.nan, np.nan) for i in intervals}
     values = p.to_linear(best)
     return ModelFit(values=values, intervals=intervals, identifiable=ident,
                          sigma=sig, sigma_estimated=estimate, n_data=n, level=level, problem=p, result=result, fisher=fi,
@@ -1163,8 +1168,10 @@ class ModelFit:
             return _bands(self.problem, pred, best, xs, names, 'linear', level, self.fisher.cov, None, self.x)
         if method == 'bootstrap':
             b = self.bootstrap_result
-            if b is None or len(b.x) != n_bootstrap:
+            # reused for the same n_bootstrap and seed (a result set by hand carries no seed: reused by size)
+            if b is None or len(b.x) != n_bootstrap or getattr(b, '_seed', seed) != seed:
                 b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level, threads=threads)
+                b._seed = seed
                 self.bootstrap_result = b
             return _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
         raise ValueError(f"method: {method!r} (use 'linear' or 'bootstrap')")

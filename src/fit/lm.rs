@@ -56,7 +56,12 @@ pub fn lm(f: &dyn Residuals, x0: &[f64], lb: &[f64], ub: &[f64], o: &TrfOptions)
                 am[(p, p)] += lambda * if d[kp] > 0.0 { d[kp] } else { 1.0 };
                 b[p] = -g[kp];
             }
-            let Some(ch) = am.cholesky() else { lambda *= nu; nu *= 2.0; continue };
+            let finite = am.iter().all(|v| v.is_finite());
+            let Some(ch) = am.cholesky() else {
+                // J^T J (or the damping) overflowed: more damping cannot help, and this retry counts no evaluation
+                if !finite { term = Some(Status::Failed); break; }
+                lambda *= nu; nu *= 2.0; continue
+            };
             let dx = ch.solve(&b);
             let mut xn = x.clone();
             for (p, &k) in free.iter().enumerate() { xn[k] = (x[k] + dx[p]).max(lb[k]).min(ub[k]); }
@@ -142,6 +147,24 @@ mod tests {
         // agrees with trf on the same bounded problem
         let t = super::super::trf::trf(&Rosen, &[0.3, 0.0], &[-inf, -inf], &[inf, 0.5], &o);
         assert!((t.x[0] - r.x[0]).abs() < 1e-7 && (t.x[1] - r.x[1]).abs() < 1e-7, "trf {:?} lm {:?}", t.x, r.x);
+    }
+
+    /// Finite residuals and Jacobian whose J^T J overflows.
+    struct Huge;
+    impl Residuals for Huge {
+        fn res(&self, x: &[f64]) -> Option<Vec<f64>> { Some(vec![x[0] - 1.0, x[1] - 1.0]) }
+        fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> { Some((self.res(x)?, vec![1e200, 1e200, 1e200, -1e200])) }
+    }
+
+    #[test]
+    fn overflowing_normal_equations_end() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let o = TrfOptions { max_nfev: 50, ..Default::default() };
+            let _ = tx.send(lm(&Huge, &[0.0, 0.0], &[-5.0, -5.0], &[5.0, 5.0], &o).status);
+        });
+        let s = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("lm did not return: J^T J overflowed");
+        assert!(!s.converged(), "{s:?}");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::api::{inst, run, st};
 use crate::types::*;
 use libc::{c_char, c_int, c_void};
 use roadrunner_nitro::fit::trf::Status;
-use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Method, Prior, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value, PredPoint, Prediction};
+use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Method, Prior, FitOptions, FitResult, Global, LazyProblem, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value, PredPoint, Prediction};
 use std::ptr::null_mut;
 
 type R<T> = Result<T, String>;
@@ -18,20 +18,7 @@ pub type FitPredictionHandle = *mut c_void;
 pub type FitProgressCallback = Option<unsafe extern "C" fn(c_int, c_int, f64, *mut c_void) -> c_int>;
 
 /// A problem: its definition, compiled on first use and again after a change.
-struct Prob { def: ProblemDef, p: Option<Problem>, tol: (f64, f64) }
-
-impl Prob {
-    fn new(def: ProblemDef) -> Prob { Prob { def, p: None, tol: (1e-8, 1e-12) } }
-    fn get(&mut self) -> R<&Problem> {
-        if self.p.is_none() {
-            let mut p = Problem::new(self.def.clone())?;
-            (p.rtol, p.atol) = self.tol;
-            self.p = Some(p);
-        }
-        Ok(self.p.as_ref().unwrap())
-    }
-    fn changed(&mut self) -> &mut ProblemDef { self.p = None; &mut self.def }
-}
+type Prob = LazyProblem;
 
 struct Res { r: FitResult }
 
@@ -57,9 +44,7 @@ unsafe fn theta(pr: &Problem, p: *const f64, n: c_int) -> R<Vec<f64>> {
     Ok(t)
 }
 
-fn status_code(s: Status) -> c_int {
-    match s { Status::Failed => 0, Status::MaxEval => 1, Status::Gtol => 2, Status::Ftol => 3, Status::Xtol => 4, Status::FtolXtol => 5, Status::Cancelled => 6, Status::LineSearch => 7 }
-}
+fn status_code(s: Status) -> c_int { s.code() }
 
 fn boxed<T>(v: T) -> *mut c_void { Box::into_raw(Box::new(v)) as *mut c_void }
 
@@ -185,9 +170,7 @@ pub unsafe extern "C" fn fitAddPreequilibratedMeasurements(p: FitProblemHandle, 
 pub unsafe extern "C" fn fitSetTolerances(p: FitProblemHandle, rtol: f64, atol: f64) -> bool {
     run(false, || {
         let pr = prob(p)?;
-        if !(rtol > 0.0 && atol > 0.0) { return Err("tolerances must be > 0".into()); }
-        pr.tol = (rtol, atol);
-        if let Some(q) = pr.p.as_mut() { (q.rtol, q.atol) = (rtol, atol); }
+        pr.set_tol(rtol, atol)?;
         Ok(true)
     })
 }
@@ -315,10 +298,11 @@ pub unsafe extern "C" fn fitSetOption(o: FitOptionsHandle, name: *const c_char, 
             "n_starts" => { let v = count("n_starts")?; if v == 0 { return Err("n_starts must be >= 1".into()); } o.n_starts = v }
             "seed" => o.seed = count("seed")? as u64,
             "threads" => o.threads = count("threads")?,
-            "ftol" => o.trf.ftol = tol()?,
+            // set explicitly, ftol and gtol reach L-BFGS-B too (unset, it keeps its own 1e-12 and 1e-8)
+            "ftol" => o.set_ftol(tol()?),
             "xtol" => o.trf.xtol = tol()?,
-            "gtol" => o.trf.gtol = tol()?,
-            "max_nfev" => { let v = count("max_nfev")?; o.trf.max_nfev = v; o.lbfgsb.max_fev = v; }
+            "gtol" => o.set_gtol(tol()?),
+            "max_nfev" => o.set_max_nfev(count("max_nfev")?),
             "population" => o.global_opts.population = count("population")?,
             "max_evals" => o.global_opts.max_evals = count("max_evals")?,
             "polish" => o.polish = value != 0.0,
@@ -594,7 +578,7 @@ pub unsafe extern "C" fn fitCreatePrediction(p: FitProblemHandle, conditionId: *
         let ts = doubles(times, nTimes)?;
         let points: Vec<PredPoint> = ts.iter().flat_map(|&t| outs.iter().map(move |o| (t, o)))
             .map(|(time, o)| PredPoint { condition: cond.clone(), preeq: pre.clone(), output: o.clone(), time }).collect();
-        let p = Prediction::new(&pr.def, &[], &points, pr.tol.0, pr.tol.1)?;
+        let p = Prediction::new(&pr.def, &[], &points, pr.tol().0, pr.tol().1)?;
         Ok(boxed(Pred { p, times: ts, nout: outs.len() }))
     })
 }
@@ -915,6 +899,34 @@ mod tests {
             let (_, _, s) = mat_of(fitGetStarts(r));
             assert_eq!(s.chunks(10).filter(|row| row[2] == 6.0).count(), 7);
             assert!(fitFreeResult(r) && fitFreeOptions(o) && fitFreeProblem(p));
+        }
+    }
+
+    #[test]
+    fn lbfgsb_takes_ftol_and_gtol() {
+        // ftol and gtol set through fitSetOption reach L-BFGS-B; unset, it keeps its own defaults
+        unsafe {
+            let p = build();
+            let total_nfev = |ftol: Option<f64>| -> f64 {
+                let o = fitCreateOptions();
+                assert!(fitSetMethod(o, c("lbfgsb").as_ptr()) && fitSetOption(o, c("n_starts").as_ptr(), 3.0));
+                if let Some(v) = ftol {
+                    assert!(fitSetOption(o, c("ftol").as_ptr(), v) && fitSetOption(o, c("gtol").as_ptr(), v));
+                }
+                let r = fitRun(p, o, None, null_mut());
+                assert!(!r.is_null(), "{}", err());
+                let (_, nc, s) = mat_of(fitGetStarts(r));
+                fitFreeResult(r);
+                fitFreeOptions(o);
+                s.chunks(nc).map(|row| row[3]).sum()
+            };
+            let o = fitCreateOptions();
+            let d = &*(o as *const FitOptions);
+            assert_eq!((d.lbfgsb.ftol, d.lbfgsb.gtol), (1e-12, 1e-8));
+            fitFreeOptions(o);
+            let (tight, loose) = (total_nfev(None), total_nfev(Some(1e-1)));
+            assert!(loose < tight, "loose {loose} tight {tight}");
+            assert!(fitFreeProblem(p));
         }
     }
 

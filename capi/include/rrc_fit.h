@@ -175,8 +175,8 @@ C_DECL_SPEC RRStringArrayPtr rrcCallConv fitGetMeasurementConditionIds(FitProble
  *  Options, fitting runs and their results.
  *  @{ */
 
-/** Options with defaults: n_starts 10, seed 0, threads 0 (all cores), ftol 1e-8, xtol 1e-8, gtol 1e-8,
- *  max_nfev 0 (evaluations per local start; 0: 100 x free parameters for least squares, 50 000 for L-BFGS-B). */
+/** Options with defaults: n_starts 10, seed 0, threads 0 (all cores), ftol 1e-8, xtol 1e-8, gtol 1e-8 (L-BFGS-B:
+ *  ftol 1e-12 and gtol 1e-8 unless set with fitSetOption), max_nfev 0(evaluations per local start; 0: 100 x free parameters for least squares, 50 000 for L-BFGS-B). */
 C_DECL_SPEC FitOptionsHandle rrcCallConv fitCreateOptions(void);
 
 /** Set an option by name: "n_starts", "seed", "threads", "ftol", "xtol", "gtol", "max_nfev"; for a global method

@@ -62,6 +62,11 @@ impl Default for GlobalOptions {
     fn default() -> Self { GlobalOptions { population: 0, max_evals: 0, tol: 1e-3, stall: 200 } }
 }
 
+impl GlobalOptions {
+    /// The evaluation budget for d parameters: max_evals, or 1000 per parameter and at least 10 000.
+    pub fn budget(&self, d: usize) -> usize { if self.max_evals == 0 { (1000 * d).max(10_000) } else { self.max_evals } }
+}
+
 #[derive(Clone, Debug)]
 pub struct GlobalResult {
     pub x: Vec<f64>,
@@ -128,7 +133,7 @@ pub fn minimize(cost: &dyn Cost, g: Global, lb: &[f64], ub: &[f64], init: &[Vec<
     let np = if o.population == 0 { g.default_population(d) } else { o.population };
     let min_np = match g { Global::Pso => 2, Global::De => 4, Global::Shade => 4 };
     if np < min_np { return Err(format!("{} needs a population of at least {min_np}", g.name())); }
-    let max_evals = if o.max_evals == 0 { (1000 * d).max(10_000) } else { o.max_evals };
+    let max_evals = o.budget(d);
     let unit = vec![0.0; d];
     let one = vec![1.0; d];
     let mut pop = latin_hypercube(np, &unit, &one, seed);

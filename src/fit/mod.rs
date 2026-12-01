@@ -28,7 +28,7 @@ pub use global::{Global, GlobalOptions, GlobalResult};
 pub use predict::{PredPoint, Prediction};
 pub use optimize::{fisher, fit, fit_observed, EvalProgress, FitOptions, FitResult, Fisher, GlobalSummary, Method, StartResult};
 pub use profile::{profile, End, ParamProfile, ProfileOptions, ProfilePoint, Profiles};
-pub use problem::{Data, Eval, Measurement, Prior, PriorKind, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
+pub use problem::{Data, Eval, LazyProblem, Measurement, Prior, PriorKind, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value};
 
 #[cfg(test)]
 mod tests {

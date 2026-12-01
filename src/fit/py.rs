@@ -5,8 +5,7 @@ use super::optimize::{fisher, fit_observed, FitOptions, Method};
 use super::bootstrap::{bootstrap, BootstrapOptions, Kind};
 use super::predict::{PredPoint, Prediction};
 use super::profile::{profile, ProfileOptions};
-use super::problem::{Measurement, Noise, ObservableDef, ParamDef, Prior, Problem, ProblemDef, Scale, Value};
-use super::trf::Status;
+use super::problem::{LazyProblem, Measurement, Noise, ObservableDef, ParamDef, Prior, Problem, ProblemDef, Scale, Value};
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -20,27 +19,16 @@ fn arr<'py>(py: Python<'py>, v: Vec<f64>, shape: &[usize]) -> PyResult<Bound<'py
     Ok(PyArray1::from_vec(py, v).reshape(shape)?.into_any())
 }
 
-fn status_code(s: Status) -> i32 {
-    match s { Status::Failed => 0, Status::MaxEval => 1, Status::Gtol => 2, Status::Ftol => 3, Status::Xtol => 4, Status::FtolXtol => 5, Status::Cancelled => 6, Status::LineSearch => 7 }
-}
-
 /// FitProblem(sbml): a fitting problem on an SBML model (text). FitProblem.from_petab(yaml_path) loads PEtab v1.
 /// Compiled on first use and again after a change. Parameter vectors (theta) hold the free parameters in
 /// `free_ids` order, each on its scale. Evaluation errors (a failed simulation) raise RuntimeError; bad input
 /// raises ValueError.
 #[pyclass(name = "FitProblem", module = "roadrunner_nitro.core")]
-pub struct PyFitProblem { def: ProblemDef, p: Option<Problem>, tol: (f64, f64) }
+pub struct PyFitProblem { h: LazyProblem }
 
 impl PyFitProblem {
-    fn get(&mut self) -> PyResult<&Problem> {
-        if self.p.is_none() {
-            let mut p = Problem::new(self.def.clone()).map_err(verr)?;
-            (p.rtol, p.atol) = self.tol;
-            self.p = Some(p);
-        }
-        Ok(self.p.as_ref().unwrap())
-    }
-    fn changed(&mut self) -> &mut ProblemDef { self.p = None; &mut self.def }
+    fn get(&mut self) -> PyResult<&Problem> { self.h.get().map_err(verr) }
+    fn changed(&mut self) -> &mut ProblemDef { self.h.changed() }
 }
 
 fn theta(p: &Problem, t: PyReadonlyArray1<f64>) -> PyResult<Vec<f64>> {
@@ -54,13 +42,13 @@ impl PyFitProblem {
     #[new]
     fn new(sbml: String) -> PyResult<Self> {
         crate::sbml::from_sbml(&sbml).map_err(|e| verr(e.to_string()))?;
-        Ok(PyFitProblem { def: ProblemDef { sbml, ..Default::default() }, p: None, tol: (1e-8, 1e-12) })
+        Ok(PyFitProblem { h: LazyProblem::new(ProblemDef { sbml, ..Default::default() }) })
     }
 
     #[staticmethod]
     fn from_petab(py: Python<'_>, path: String) -> PyResult<Self> {
         let def = py.detach(|| super::petab::load(std::path::Path::new(&path))).map_err(verr)?;
-        let mut p = PyFitProblem { def, p: None, tol: (1e-8, 1e-12) };
+        let mut p = PyFitProblem { h: LazyProblem::new(def) };
         p.get()?;
         Ok(p)
     }
@@ -70,7 +58,7 @@ impl PyFitProblem {
     #[allow(clippy::too_many_arguments)]
     fn add_parameter(&mut self, id: String, scale: &str, lower: f64, upper: f64, nominal: f64, estimate: bool,
                      prior: Option<(String, f64, f64)>) -> PyResult<()> {
-        if self.def.params.iter().any(|q| q.id == id) { return Err(verr(format!("parameter '{id}' already added"))); }
+        if self.h.def.params.iter().any(|q| q.id == id) { return Err(verr(format!("parameter '{id}' already added"))); }
         let scale = Scale::parse(scale).map_err(verr)?;
         let prior = match prior { None => None, Some((k, a, b)) => Prior::parse(&k, &format!("{a};{b}")).map_err(verr)? };
         self.changed().params.push(ParamDef { id, scale, lb: lower, ub: upper, nominal, estimate, prior });
@@ -80,7 +68,7 @@ impl PyFitProblem {
     /// overrides: [(target, value)], value a number, a parameter id, or None / NaN (keep the model's value).
     #[pyo3(signature = (id, overrides=vec![]))]
     fn add_condition(&mut self, id: String, overrides: Vec<(String, Option<Bound<'_, PyAny>>)>) -> PyResult<()> {
-        if self.def.conditions.iter().any(|c| c.0 == id) { return Err(verr(format!("condition '{id}' already added"))); }
+        if self.h.def.conditions.iter().any(|c| c.0 == id) { return Err(verr(format!("condition '{id}' already added"))); }
         let mut e = vec![];
         for (t, v) in overrides {
             let v = match v {
@@ -95,7 +83,7 @@ impl PyFitProblem {
 
     #[pyo3(signature = (id, formula, noise_formula, transformation="lin", noise="normal"))]
     fn add_observable(&mut self, id: String, formula: String, noise_formula: String, transformation: &str, noise: &str) -> PyResult<()> {
-        if self.def.observables.iter().any(|o| o.id == id) { return Err(verr(format!("observable '{id}' already added"))); }
+        if self.h.def.observables.iter().any(|o| o.id == id) { return Err(verr(format!("observable '{id}' already added"))); }
         let o = ObservableDef { id, formula, noise_formula, transform: Scale::parse(transformation).map_err(verr)?, noise: Noise::parse(noise).map_err(verr)? };
         self.changed().observables.push(o);
         Ok(())
@@ -111,20 +99,15 @@ impl PyFitProblem {
         Ok(())
     }
 
-    #[getter] fn rtol(&self) -> f64 { self.tol.0 }
-    #[getter] fn atol(&self) -> f64 { self.tol.1 }
-    #[setter] fn set_rtol(&mut self, v: f64) -> PyResult<()> { self.set_tol(v, self.tol.1) }
-    #[setter] fn set_atol(&mut self, v: f64) -> PyResult<()> { self.set_tol(self.tol.0, v) }
+    #[getter] fn rtol(&self) -> f64 { self.h.tol().0 }
+    #[getter] fn atol(&self) -> f64 { self.h.tol().1 }
+    #[setter] fn set_rtol(&mut self, v: f64) -> PyResult<()> { self.set_tol(v, self.h.tol().1) }
+    #[setter] fn set_atol(&mut self, v: f64) -> PyResult<()> { self.set_tol(self.h.tol().0, v) }
 
-    fn set_tol(&mut self, rtol: f64, atol: f64) -> PyResult<()> {
-        if !(rtol > 0.0 && atol > 0.0) { return Err(verr("tolerances must be > 0".into())); }
-        self.tol = (rtol, atol);
-        if let Some(p) = self.p.as_mut() { (p.rtol, p.atol) = self.tol; }
-        Ok(())
-    }
+    fn set_tol(&mut self, rtol: f64, atol: f64) -> PyResult<()> { self.h.set_tol(rtol, atol).map_err(verr) }
 
     /// The model (SBML text).
-    #[getter] fn sbml(&self) -> String { self.def.sbml.clone() }
+    #[getter] fn sbml(&self) -> String { self.h.def.sbml.clone() }
     #[getter] fn free_ids(&mut self) -> PyResult<Vec<String>> { Ok(self.get()?.free_ids()) }
     #[getter] fn free_scales(&mut self) -> PyResult<Vec<String>> {
         let p = self.get()?;
@@ -140,23 +123,23 @@ impl PyFitProblem {
         let row = |p: &ParamDef| (p.id.clone(), p.scale.name().into(), p.lb, p.ub, p.nominal, p.estimate);
         match self.get() {
             Ok(p) => p.params.iter().map(row).collect(),
-            Err(_) => self.def.params.iter().map(row).collect(),
+            Err(_) => self.h.def.params.iter().map(row).collect(),
         }
     }
     /// The measurements: [(condition, observable, time, value)].
     #[getter] fn measurements(&self) -> Vec<(String, String, f64, f64)> {
-        self.def.measurements.iter().map(|m| (m.condition.clone(), m.observable.clone(), m.time, m.value)).collect()
+        self.h.def.measurements.iter().map(|m| (m.condition.clone(), m.observable.clone(), m.time, m.value)).collect()
     }
     /// The pre-equilibration condition of every measurement ("" = none).
     #[getter] fn preequilibration_conditions(&self) -> Vec<String> {
-        self.def.measurements.iter().map(|m| m.preeq_condition.clone()).collect()
+        self.h.def.measurements.iter().map(|m| m.preeq_condition.clone()).collect()
     }
     /// The observables: [(id, formula, noise formula, transformation, noise distribution)].
     #[getter] fn observables(&self) -> Vec<(String, String, String, String, String)> {
-        self.def.observables.iter().map(|o| (o.id.clone(), o.formula.clone(), o.noise_formula.clone(), o.transform.name().into(),
+        self.h.def.observables.iter().map(|o| (o.id.clone(), o.formula.clone(), o.noise_formula.clone(), o.transform.name().into(),
             match o.noise { Noise::Normal => "normal".into(), Noise::Laplace => "laplace".into() })).collect()
     }
-    #[getter] fn condition_ids(&self) -> Vec<String> { self.def.conditions.iter().map(|c| c.0.clone()).collect() }
+    #[getter] fn condition_ids(&self) -> Vec<String> { self.h.def.conditions.iter().map(|c| c.0.clone()).collect() }
 
     /// Negative log-likelihood at theta.
     fn objective(&mut self, py: Python<'_>, theta_: PyReadonlyArray1<f64>) -> PyResult<f64> {
@@ -213,11 +196,11 @@ impl PyFitProblem {
     /// called after each start, and during a global stage after each generation (evaluations, budget, best), from
     /// a worker thread holding the GIL; a true return value cancels. on_eval(start, nfev, value) is called after every
     /// evaluation of a local start (progress inside long starts), likewise. Returns a dict of per-start results, best first.
-    #[pyo3(signature = (n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
+    #[pyo3(signature = (n_starts=10, seed=0, threads=0, x0=None, ftol=None, xtol=1e-8, gtol=None, max_nfev=0, callback=None,
                         global_method=None, population=0, max_evals=0, polish=true, on_eval=None, method="auto"))]
     #[allow(clippy::too_many_arguments)]
-    fn fit<'py>(&mut self, py: Python<'py>, n_starts: usize, seed: u64, threads: usize, x0: Option<Vec<f64>>, ftol: f64, xtol: f64,
-                gtol: f64, max_nfev: usize, callback: Option<Py<PyAny>>, global_method: Option<String>, population: usize,
+    fn fit<'py>(&mut self, py: Python<'py>, n_starts: usize, seed: u64, threads: usize, x0: Option<Vec<f64>>, ftol: Option<f64>, xtol: f64,
+                gtol: Option<f64>, max_nfev: usize, callback: Option<Py<PyAny>>, global_method: Option<String>, population: usize,
                 max_evals: usize, polish: bool, on_eval: Option<Py<PyAny>>, method: &str) -> PyResult<Bound<'py, PyDict>> {
         if n_starts == 0 { return Err(verr("n_starts must be >= 1".into())); }
         let global = global_method.as_deref().map(Global::parse).transpose().map_err(verr)?;
@@ -225,8 +208,11 @@ impl PyFitProblem {
         let method = Method::parse(method).map_err(verr)?;
         let mut o = FitOptions { n_starts, seed, threads, x0, global, polish, method,
                                  global_opts: GlobalOptions { population, max_evals, ..Default::default() }, ..Default::default() };
-        (o.trf.ftol, o.trf.xtol, o.trf.gtol, o.trf.max_nfev) = (ftol, xtol, gtol, max_nfev);
-        o.lbfgsb.max_fev = max_nfev; // the cap per local start, whichever local method the problem uses
+        o.trf.xtol = xtol;
+        o.set_max_nfev(max_nfev);
+        // ftol and gtol given (None: trf's 1e-8 and L-BFGS-B's own 1e-12 and 1e-8) apply to every local method
+        if let Some(v) = ftol { o.set_ftol(v); }
+        if let Some(v) = gtol { o.set_gtol(v); }
         let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
         let progress = |done: usize, total: usize, best: f64| -> bool {
             let Some(cb) = &callback else { return false };
@@ -253,7 +239,7 @@ impl PyFitProblem {
         d.set_item("x", arr(py, r.starts.iter().flat_map(|s| s.x.clone()).collect(), &[ns, n])?)?;
         d.set_item("x0", arr(py, r.starts.iter().flat_map(|s| s.x0.clone()).collect(), &[ns, n])?)?;
         d.set_item("value", arr(py, r.starts.iter().map(|s| s.nllh).collect(), &[ns])?)?;
-        d.set_item("status", r.starts.iter().map(|s| status_code(s.status)).collect::<Vec<_>>())?;
+        d.set_item("status", r.starts.iter().map(|s| s.status.code()).collect::<Vec<_>>())?;
         d.set_item("message", r.starts.iter().map(|s| s.status.message()).collect::<Vec<_>>())?;
         d.set_item("converged", r.starts.iter().map(|s| s.status.converged()).collect::<Vec<_>>())?;
         d.set_item("nfev", r.starts.iter().map(|s| s.nfev).collect::<Vec<_>>())?;
@@ -425,7 +411,7 @@ impl PyFitProblem {
             conds.push((id, e));
         }
         let pts: Vec<PredPoint> = points.into_iter().map(|(condition, preeq, output, time)| PredPoint { condition, preeq, output, time }).collect();
-        let (def, tol) = (self.def.clone(), self.tol);
+        let (def, tol) = (self.h.def.clone(), self.h.tol());
         let pr = py.detach(|| Prediction::new(&def, &conds, &pts, tol.0, tol.1)).map_err(verr)?;
         Ok(PyFitPrediction { p: pr })
     }

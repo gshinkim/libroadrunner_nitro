@@ -536,6 +536,13 @@ def test_fit_model_problem_carries_the_estimated_error():
     assert g.result.best_value == pytest.approx(g.problem.objective(g.result.best), rel=1e-12)
 
 
+def test_fit_model_error_not_estimable():
+    # sigma estimated from as many points as parameters: no error estimate, so no intervals (not those of sigma = 1)
+    r = fit.fit_model(SIMPLE, {'time': T10[[2, 5]], 'S1': Y10[[2, 5]]}, ['k1', 'k2'])
+    assert np.isnan(r.sigma)
+    assert all(np.isnan(lo) and np.isnan(hi) for lo, hi in r.intervals.values()), r.intervals
+
+
 def test_fit_model_matches_curve_fit():
     so = pytest.importorskip('scipy.optimize')
     r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
@@ -597,6 +604,25 @@ def test_local_methods():
     r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], method='lm')
     r0 = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
     assert r.values['k1'] == pytest.approx(r0.values['k1'], rel=1e-5) and r.values['k2'] == pytest.approx(r0.values['k2'], rel=1e-5)
+
+
+def test_ftol_gtol_reach_lbfgsb():
+    # a problem that is not least squares fits with L-BFGS-B: ftol and gtol set by the caller stop it earlier,
+    # unset it keeps its own defaults (the same fit, to the last bit, as before they reached it)
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    q.add_parameter('k2', 'log10', 1e-3, 1e3, 1.0)
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    tight = q.fit(n_starts=3, seed=2)
+    loose = q.fit(n_starts=3, seed=2, ftol=1e-1, gtol=1e-1)
+    assert sum(loose.nfev) < sum(tight.nfev)
+    again = q.fit(n_starts=3, seed=2)
+    assert np.array_equal(again.value, tight.value) and np.array_equal(again.best, tight.best)
+    # least squares still takes them too
+    p = problem(noise=0.05)
+    assert sum(p.fit(n_starts=3, seed=1, ftol=1e-1, gtol=1e-1).nfev) < sum(p.fit(n_starts=3, seed=1).nfev)
 
 
 def test_threads_in_fit_model_and_model_fitter():
@@ -786,6 +812,13 @@ def test_prediction_bands_fit_model():
     np.testing.assert_allclose(bb.value[1:, 0], bl.value[1:, 0], atol=0.1 * np.max(w_lin))
     v, lo, hi = bl['S1']
     assert v is not None and lo.shape == (201,)
+    # the cached bootstrap is reused for the same arguments only: another seed makes a new one
+    b1 = r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=1)
+    cached = r.bootstrap_result
+    assert r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=1).upper.tolist() == b1.upper.tolist()
+    assert r.bootstrap_result is cached
+    b2 = r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=2)
+    assert r.bootstrap_result is not cached and not np.array_equal(b1.upper, b2.upper)
     with pytest.raises(ValueError, match='method'):
         r.prediction_bands(method='bogus')
     # against another variable (a formula model): bands over x
