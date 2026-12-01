@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "roadrunner-nitro"
-version = "1.0.0rc4"
+version = "1.0.0rc5"
 description = "libroadrunner's API, extended with model fitting (parameter estimation, PEtab), written in Rust"
 readme = "README.md"
 license = { file = "LICENSE" }
