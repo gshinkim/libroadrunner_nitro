@@ -107,7 +107,18 @@ fn show(d: &Dag, n: N, nm: &dyn Fn(u32) -> String, o: &mut String) {
         Par(_) => unreachable!("lifted DAGs have no Par leaves"),
         Time => o.push_str("__time__"),
         Neg(a) => { o.push_str("(-"); show(d, a, nm, o); o.push(')'); }
-        Add(a, c) => bin(o, a, "+", c), Sub(a, c) => bin(o, a, "-", c),
+        Add(..) | Sub(..) => { // (a+b-c): left operands unparenthesised (the parser folds left the same way), so a
+            // long sum prints flat and neither this nor the parser recurses down it
+            let (mut a, mut spine) = (n, vec![]);
+            while let Add(l, r) | Sub(l, r) = d.nodes[a as usize] { spine.push((a, r)); a = l; }
+            o.push('(');
+            show(d, a, nm, o);
+            for &(s, r) in spine.iter().rev() {
+                o.push(if matches!(d.nodes[s as usize], Add(..)) { '+' } else { '-' });
+                show(d, r, nm, o);
+            }
+            o.push(')');
+        }
         Mul(a, c) => bin(o, a, "*", c), Div(a, c) => bin(o, a, "/", c),
         Pow(a, c) => f(o, "pow", &[a, c]),
         PowI(a, k) => { o.push_str("pow("); show(d, a, nm, o); let _ = write!(o, ",{k})"); }
@@ -543,6 +554,56 @@ mod tests {
                 assert!((s1[t * m.nx + i] - fd).abs() < 1e-3 * (1.0 + fd.abs()), "t{t} x{i}: {} vs {fd}", s1[t * m.nx + i]);
             }
         }
+    }
+
+    /// Runs the ignored test `name` in a child test process, so a stack overflow (which aborts) fails this test
+    /// instead of killing the run.
+    fn in_child(name: &str) -> Option<String> {
+        let st = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("sens::tests::{name}"), "--ignored", "--test-threads=1"])
+            .output().unwrap();
+        (!st.status.success()).then(|| format!("{name}: {:?}\n{}", st.status, String::from_utf8_lossy(&st.stderr)))
+    }
+
+    /// f on a thread with a 2 MB stack, the default for test threads and rayon workers.
+    fn small_stack(f: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new().stack_size(2 << 20).spawn(f).unwrap().join().unwrap();
+    }
+
+    /// One species in n reactions (a cofactor of a genome-scale network): d X / d k0.
+    fn cofactor(n: usize) {
+        let ks: Vec<String> = (0..n).map(|j| format!("k{j}")).collect();
+        let m = Model::new(s(&["X"]), vec![1.0], vec![1.0], (0..n).map(|j| format!("R{j}")).collect(),
+                           ks.iter().map(|k| format!("{k}*X")).collect(), vec![-1.0; n], ks, vec![1e-4; n],
+                           Rules::default()).unwrap();
+        let (_, sv) = time_sens(&m, &[], &[], &[0.0, 1.0], &[Key::Par(0)], 1e-8, 1e-12, 0).unwrap();
+        assert!(sv[1] < 0.0 && sv[1].is_finite(), "{}", sv[1]);
+    }
+
+    /// One rate law that is a flat sum of n terms: d X / d k0.
+    fn flat_sum(n: usize) {
+        let ks: Vec<String> = (0..n).map(|j| format!("k{j}")).collect();
+        let v = ks.iter().map(|k| format!("{k}*X")).collect::<Vec<_>>().join(" + ");
+        let m = Model::new(s(&["X"]), vec![1.0], vec![1.0], s(&["R"]), vec![v], vec![-1.0], ks, vec![1e-4; n],
+                           Rules::default()).unwrap();
+        let (_, sv) = time_sens(&m, &[], &[], &[0.0, 1.0], &[Key::Par(0)], 1e-8, 1e-12, 0).unwrap();
+        assert!(sv[1] < 0.0 && sv[1].is_finite(), "{}", sv[1]);
+    }
+
+    #[test]
+    #[ignore = "run by deep_sensitivities_do_not_overflow"]
+    fn deep_cofactor() { small_stack(|| cofactor(3_000)) }
+    #[test]
+    #[ignore = "run by deep_sensitivities_do_not_overflow"]
+    fn deep_flat_sum_sens() { small_stack(|| flat_sum(6_000)) }
+    #[test]
+    #[ignore = "run by deep_sensitivities_do_not_overflow"]
+    fn deep_flat_sum_build() { small_stack(|| flat_sum(15_000)) }
+
+    #[test]
+    fn deep_sensitivities_do_not_overflow() {
+        let fails: Vec<String> = ["deep_cofactor", "deep_flat_sum_sens", "deep_flat_sum_build"].into_iter().filter_map(in_child).collect();
+        assert!(fails.is_empty(), "{}", fails.join("\n"));
     }
 
     #[test]
