@@ -577,8 +577,9 @@ impl Tape {
         for (i, op) in dag.nodes.iter().enumerate() {
             if !need[i] { continue; }
             reg[i] = match *op {
-                Op::Var(k) => k,
-                Op::Par(k) => ns as u32 + k,
+                // leaves index the register file directly: `exec` and the compiled code rely on these bounds
+                Op::Var(k) => { assert!((k as usize) < ns, "Var({k}) out of range ({ns} states)"); k }
+                Op::Par(k) => { assert!((k as usize) < np, "Par({k}) out of range ({np} parameters)"); ns as u32 + k }
                 Op::Time => time,
                 Op::Const(x) => { consts.push((next, f64::from_bits(x))); next += 1; next - 1 }
                 _ => { next += 1; next - 1 }
@@ -704,6 +705,24 @@ mod tests {
         assert!((e("exp(ln(x)) + time") - 2.5).abs() < 1e-15);
         assert!(parse("foo(1)", &mut Dag::default(), |_| None).is_err());
         assert!(parse("x + ", &mut Dag::default(), |_| Some(Op::Var(0))).is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn tape_rejects_var_out_of_range() {
+        let mut d = Dag::default();
+        let x = d.mk(Op::Var(1000));
+        let r = d.mk(Op::Exp(x));
+        Tape::new(&d, &[r], 1, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn tape_rejects_par_out_of_range() {
+        let mut d = Dag::default();
+        let x = d.mk(Op::Par(1)); // np = 1: would alias the time register
+        let r = d.mk(Op::Exp(x));
+        Tape::new(&d, &[r], 1, 1);
     }
 
     #[test]
