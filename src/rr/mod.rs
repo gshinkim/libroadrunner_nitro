@@ -11,6 +11,8 @@ mod eig_aed;
 mod ss;
 #[cfg(test)]
 mod regen_test;
+#[cfg(test)]
+mod face_test;
 pub use eig::eigenvalues;
 mod sel;
 mod settings;
@@ -25,6 +27,10 @@ use crate::sbml::Info;
 use crate::sens::RateDerivs;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// One group of `available_*_symbols`: selections, or (name, selections) per reaction / species.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Symbols { Ids(Vec<String>), Groups(Vec<(String, Vec<String>)>) }
 
 /// Row-major matrix with optional row and column labels.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -97,7 +103,7 @@ struct Core {
     /// libstruct's view: SBML species without boundaryCondition (constant ones too), N from the SBML
     ls_rows: Vec<String>, ls_n: Vec<f64>, ls_nr: usize,
     /// libstruct's analysis and csum_dep, computed on first use (a dense QR: seconds on big models)
-    ls_cell: std::cell::OnceCell<(Ls, Vec<usize>)>,
+    ls_cell: std::sync::OnceLock<(Ls, Vec<usize>)>,
     /// initial concentrations of rule-set floating species as the SBML declares them (0 if unset)
     rule_init: HashMap<String, f64>,
     w: Work, fresh: bool, live: bool, // the running simulation (event state, delay history)
@@ -620,6 +626,12 @@ impl RoadRunner {
         Ok(if changed && !self.sbml.contains("/comp/") { sbml_io::write(&doc) } else { self.sbml.clone() })
     }
 
+    /// The loaded SBML with comp models flattened (the model the engine runs), for structure queries.
+    pub fn flattened_sbml(&self) -> Result<String, String> {
+        self.core()?;
+        if self.sbml.contains("/comp/") { sbml_io::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
+    }
+
     /// The SBML with the current values as initial values (initial assignments removed).
     pub fn get_current_sbml(&mut self) -> Result<String, String> {
         self.current_sbml(false)
@@ -771,22 +783,42 @@ impl RoadRunner {
         rr.iter().filter(|r| !fs.contains(r)).cloned().chain(fs.iter().filter(|s| !skip.contains(s)).cloned())
             .map(|s| format!("{s}'")).collect()
     }
-    pub fn floating_init_ids(&self) -> Vec<String> { self.floating_ids().iter().map(|s| format!("init([{s}])")).collect() }
+    /// Selections of libroadrunner's id lists: `[S]`, `init([S])`, `S'` per floating species, `[B]` per boundary species.
+    pub fn floating_concentration_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "[{}]") }
+    pub fn boundary_concentration_ids(&self) -> Vec<String> { Self::fmt(&self.boundary_ids(), "[{}]") }
+    pub fn floating_init_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "init([{}])") }
+    pub fn floating_rate_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "{}'") }
     fn ids(&self, k: usize) -> Vec<String> { self.c.as_ref().map_or(vec![], |c| c.info.ids[k].clone()) }
 
     /// Time-course symbol groups as the C API lists them (elasticities: `ec_ids`).
-    pub fn available_time_course_symbols(&self) -> Vec<(&'static str, Vec<String>)> {
-        let fs = self.floating_ids();
-        let bs = self.boundary_ids();
-        vec![("Time", vec!["time".into()]), ("Floating Species", fs.iter().map(|s| format!("[{s}]")).collect()),
-             ("Boundary Species", bs.iter().map(|s| format!("[{s}]")).collect()), ("Floating Species (amount)", fs),
-             ("Boundary Species (amount)", bs), ("Global Parameters", self.global_parameter_ids()), ("Fluxes", self.reaction_ids()),
-             ("Rates of Change", self.rates_of_change_ids()), ("Volumes", self.compartment_ids()), ("Eigenvalues", self.eigenvalue_ids())]
-    }
-    /// Steady-state symbol groups as the C API lists them (control coefficients: `cc_ids`, `ec_ids`).
-    pub fn available_steady_state_symbols(&self) -> Vec<(&'static str, Vec<String>)> {
-        let mut v = self.available_time_course_symbols();
-        v.retain(|g| !matches!(g.0, "Time" | "Rates of Change"));
+    pub fn available_time_course_symbols(&self) -> Vec<(&'static str, Symbols)> { self.symbols(false) }
+    /// Steady-state symbol groups as the C API lists them.
+    pub fn available_steady_state_symbols(&self) -> Vec<(&'static str, Symbols)> { self.symbols(true) }
+    /// libroadrunner's C API groups (getAvailableTimeCourseSymbols / getAvailableSteadyStateSymbols).
+    fn symbols(&self, steady: bool) -> Vec<(&'static str, Symbols)> {
+        use Symbols::{Groups, Ids};
+        let (fs, bs) = (self.floating_ids(), self.boundary_ids());
+        let mut v = vec![];
+        if !steady { v.push(("Time", Ids(vec!["time".into()]))); }
+        v.push(("Floating Species", Ids(self.floating_concentration_ids())));
+        v.push(("Boundary Species", Ids(self.boundary_concentration_ids())));
+        v.push(("Floating Species (amount)", Ids(fs)));
+        v.push(("Boundary Species (amount)", Ids(bs)));
+        v.push(("Global Parameters", Ids(self.global_parameter_ids())));
+        if steady {
+            v.push(("Volumes", Ids(self.compartment_ids())));
+            v.push(("Fluxes", Ids(self.reaction_ids())));
+            v.push(("Flux Control Coefficients", Groups(self.cc_ids(true, true))));
+            v.push(("Concentration Control Coefficients", Groups(self.cc_ids(false, true))));
+            v.push(("Unscaled Concentration Control Coefficients", Groups(self.cc_ids(false, false))));
+        } else {
+            v.push(("Fluxes", Ids(self.reaction_ids())));
+            v.push(("Rates of Change", Ids(self.rates_of_change_ids())));
+            v.push(("Volumes", Ids(self.compartment_ids())));
+        }
+        v.push(("Elasticity Coefficients", Groups(self.ec_ids(true))));
+        v.push(("Unscaled Elasticity Coefficients", Groups(self.ec_ids(false))));
+        v.push(("Eigenvalues", Ids(self.eigenvalue_ids())));
         v
     }
     /// Per floating species (`flux`: per reaction): its control coefficient selections over global
@@ -943,7 +975,19 @@ impl RoadRunner {
         Ok(r * vol + v * dv)
     }
 
+    /// libroadrunner's setValue: a selection, or a named stoichiometry (speciesReference id).
     pub fn set_value(&mut self, s: &str, v: f64) -> Result<(), String> {
+        // only a plain id can name a speciesReference; skip reading the SBML for any other selection
+        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if let Some(i) = self.stoichiometry_ids()?.iter().position(|x| x == s) {
+                return self.set_stoichiometry(i, v).map(drop);
+            }
+        }
+        self.set_symbol(s, v)
+    }
+
+    /// `set_value` without named stoichiometries.
+    pub(super) fn set_symbol(&mut self, s: &str, v: f64) -> Result<(), String> {
         let sel = sel::parse(s)?;
         if let Sel::Id(k) = &sel {
             if let Some(n) = self.csum_index(k) {
@@ -1034,9 +1078,9 @@ impl RoadRunner {
         sels.iter().zip(v).try_for_each(|(s, &x)| self.set_value(s, x))
     }
     fn fmt(ids: &[String], f: &str) -> Vec<String> { ids.iter().map(|s| f.replace("{}", s)).collect() }
-    pub fn floating_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = Self::fmt(&self.floating_ids(), "[{}]"); self.values(&s) }
+    pub fn floating_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = self.floating_concentration_ids(); self.values(&s) }
     pub fn floating_amounts(&mut self) -> Result<Vec<f64>, String> { let s = self.floating_ids(); self.values(&s) }
-    pub fn boundary_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = Self::fmt(&self.boundary_ids(), "[{}]"); self.values(&s) }
+    pub fn boundary_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = self.boundary_concentration_ids(); self.values(&s) }
     pub fn boundary_amounts(&mut self) -> Result<Vec<f64>, String> { let s = self.boundary_ids(); self.values(&s) }
     pub fn global_parameter_values(&mut self) -> Result<Vec<f64>, String> { let s = self.global_parameter_ids(); self.values(&s) }
     pub fn compartment_volumes(&mut self) -> Result<Vec<f64>, String> { let s = self.compartment_ids(); self.values(&s) }
@@ -1081,10 +1125,11 @@ impl RoadRunner {
         let Some(c) = &self.c else { return };
         let fs = self.floating_ids();
         let mut sel = vec!["time".to_string()];
-        sel.extend(fs.iter().map(|s| format!("[{s}]")));
+        let conc = self.floating_concentration_ids();
+        sel.extend(conc.iter().cloned());
         sel.extend(c.info.rate_rule_ids.iter().filter(|r| !fs.contains(r)).cloned());
         self.sel = sel;
-        self.ssel = fs.iter().map(|s| format!("[{s}]")).collect();
+        self.ssel = conc;
     }
 
     pub fn selections(&self) -> &[String] { &self.sel }

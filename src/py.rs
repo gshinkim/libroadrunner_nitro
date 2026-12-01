@@ -546,13 +546,29 @@ fn simulate_fixed<'py>(py: Python<'py>, model: &PyModel, method: &str, times: Py
     arr(py, out, &[times.len(), outs.len()])
 }
 
-/// Model editing (crate::sbml::edit) for tests: ``sbml_edit("add_parameter", sbml, "k", 1.0)`` ->
-/// new SBML (get_kinetic_law: the formula; validate_current_sbml: ""). ValueError as libroadrunner raises.
+/// Model editing and queries (crate::sbml::edit): ``sbml_edit("add_parameter", sbml, "k", 1.0)`` ->
+/// new SBML (get_kinetic_law: the formula; validate_current_sbml: ""; the get_* queries: their value).
+/// ValueError as libroadrunner raises.
 #[pyfunction]
 #[pyo3(signature = (op, sbml, *args))]
-fn sbml_edit(op: &str, sbml: &str, args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<String> {
+fn sbml_edit<'py>(py: Python<'py>, op: &str, sbml: &str, args: &Bound<'py, pyo3::types::PyTuple>) -> PyResult<Bound<'py, PyAny>> {
     use crate::sbml::edit::*;
     let s = |i: usize| args.get_item(i)?.extract::<String>();
+    // queries (get_model_name/_id, get_species_compartment: str; get_*_ids: list; get_has_only_substance_units: bool)
+    let text = |r: Result<String, String>| Ok(r.map_err(PyValueError::new_err)?.into_pyobject(py)?.into_any());
+    let list = |r: Result<Vec<String>, String>| Ok(r.map_err(PyValueError::new_err)?.into_pyobject(py)?.into_any());
+    match op {
+        "get_model_name" => return text(get_model_name(sbml)),
+        "get_model_id" => return text(get_model_id(sbml)),
+        "get_species_compartment" => return text(get_species_compartment(sbml, &s(0)?)),
+        "get_assignment_rule_ids" => return list(get_assignment_rule_ids(sbml)),
+        "get_initial_assignment_ids" => return list(get_initial_assignment_ids(sbml)),
+        "get_has_only_substance_units" => {
+            let b = get_has_only_substance_units(sbml, &s(0)?).map_err(PyValueError::new_err)?;
+            return Ok(pyo3::types::PyBool::new(py, b).to_owned().into_any());
+        }
+        _ => {}
+    }
     let f = |i: usize| args.get_item(i)?.extract::<f64>();
     let b = |i: usize| args.get_item(i)?.extract::<bool>();
     let v = |i: usize| args.get_item(i)?.extract::<Vec<String>>();
@@ -597,7 +613,7 @@ fn sbml_edit(op: &str, sbml: &str, args: &Bound<'_, pyo3::types::PyTuple>) -> Py
         "get_param_promoted_sbml" => get_param_promoted_sbml(sbml),
         _ => return Err(PyValueError::new_err(format!("unknown edit '{op}'"))),
     };
-    r.map_err(PyValueError::new_err)
+    Ok(r.map_err(PyValueError::new_err)?.into_pyobject(py)?.into_any())
 }
 
 /// The raw engine binding, `roadrunner_nitro.core`. The public `roadrunner_nitro` package (python/)
@@ -627,13 +643,12 @@ type Mat<'py> = (Bound<'py, PyAny>, Vec<String>, Vec<String>);
 /// libroadrunner-like instance on the Rust core (crate::rr): RoadRunner(sbml=None, base=None).
 /// Matrices come back as (array, row ids, column ids).
 /// Usable from any thread: every method takes `&mut self`, so PyO3's borrow flag gives one caller at a time
-/// (another thread meanwhile gets RuntimeError "Already borrowed"), and the long runs release the GIL. The Mutex
-/// is never locked; it only makes the type Sync (RoadRunner's lazy libstruct cache is a OnceCell).
+/// (another thread meanwhile gets RuntimeError "Already borrowed"), and the long runs release the GIL.
 #[pyclass(name = "RoadRunner")]
-struct PyRR { r: std::sync::Mutex<RoadRunner> }
+struct PyRR { r: RoadRunner }
 
 impl PyRR {
-    fn rr(&mut self) -> &mut RoadRunner { self.r.get_mut().unwrap_or_else(|e| e.into_inner()) }
+    fn rr(&mut self) -> &mut RoadRunner { &mut self.r }
 }
 
 /// RoadRunner's errors: roadrunner_nitro.RoadRunnerError, a ValueError and, as libroadrunner raises, a RuntimeError.
@@ -683,7 +698,7 @@ impl PyRR {
     fn new(sbml: Option<&str>, base: Option<String>) -> PyResult<Self> {
         let mut r = RoadRunner::new();
         if let Some(s) = sbml { r.load_sbml(s, base.as_deref().map(std::path::Path::new)).map_err(rerr)?; }
-        Ok(PyRR { r: r.into() })
+        Ok(PyRR { r })
     }
     #[pyo3(signature = (sbml, base=None))]
     fn load(&mut self, sbml: &str, base: Option<String>) -> PyResult<()> { self.rr().load_sbml(sbml, base.as_deref().map(std::path::Path::new)).map_err(rerr) }
@@ -693,6 +708,8 @@ impl PyRR {
     fn getSBML(&mut self, level: u32, version: u32) -> PyResult<String> {
         self.rr().sbml_converted(level, version).map_err(rerr)
     }
+    /// The loaded SBML with comp models flattened, for structure queries (core.sbml_edit's get_* ops).
+    fn getFlattenedSBML(&mut self) -> PyResult<String> { self.rr().flattened_sbml().map_err(rerr) }
     #[pyo3(signature = (level=0, version=0))]
     fn getCurrentSBML(&mut self, level: u32, version: u32) -> PyResult<String> {
         self.rr().current_sbml_converted(level, version).map_err(rerr)
@@ -773,6 +790,9 @@ impl PyRR {
     fn getValues(&mut self, sels: Vec<String>) -> PyResult<Vec<f64>> { self.rr().values(&sels).map_err(rerr) }
 
     fn getFloatingSpeciesIds(&mut self) -> Vec<String> { self.rr().floating_ids() }
+    fn getFloatingSpeciesConcentrationIds(&mut self) -> Vec<String> { self.rr().floating_concentration_ids() }
+    fn getBoundarySpeciesConcentrationIds(&mut self) -> Vec<String> { self.rr().boundary_concentration_ids() }
+    fn getFloatingSpeciesInitialConcentrationIds(&mut self) -> Vec<String> { self.rr().floating_init_ids() }
     fn getBoundarySpeciesIds(&mut self) -> Vec<String> { self.rr().boundary_ids() }
     fn getGlobalParameterIds(&mut self) -> Vec<String> { self.rr().global_parameter_ids() }
     fn getCompartmentIds(&mut self) -> Vec<String> { self.rr().compartment_ids() }
@@ -785,13 +805,10 @@ impl PyRR {
     fn getRatesOfChangeIds(&mut self) -> Vec<String> { self.rr().rates_of_change_ids() }
     /// The groups libroadrunner's C API lists (and this C API): coefficient groups as [(reaction, ids), ...].
     fn getAvailableTimeCourseSymbols<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<(&'static str, Bound<'py, PyAny>)>> {
-        let r = self.rr();
-        let mut v = r.available_time_course_symbols().into_iter()
-            .map(|(k, ids)| Ok((k, ids.into_pyobject(py)?.into_any()))).collect::<PyResult<Vec<_>>>()?;
-        let eig = v.len() - 1; // before Eigenvalues
-        v.insert(eig, ("Unscaled Elasticity Coefficients", r.ec_ids(false).into_pyobject(py)?.into_any()));
-        v.insert(eig, ("Elasticity Coefficients", r.ec_ids(true).into_pyobject(py)?.into_any()));
-        Ok(v)
+        self.rr().available_time_course_symbols().into_iter().map(|(k, g)| Ok((k, match g {
+            crate::rr::Symbols::Ids(ids) => ids.into_pyobject(py)?.into_any(),
+            crate::rr::Symbols::Groups(v) => v.into_pyobject(py)?.into_any(),
+        }))).collect()
     }
     fn getFloatingSpeciesConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_concentrations().map_err(rerr) }
     fn getFloatingSpeciesAmounts(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_amounts().map_err(rerr) }

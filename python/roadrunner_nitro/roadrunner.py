@@ -192,12 +192,10 @@ class RoadRunner(object):
         return core.sbml_edit('validate_current_sbml', self.getSBML())
 
     def getModelName(self):
-        m = re.search(r'<(?:\w+:)?model\b[^>]*?\bname\s*=\s*"([^"]*)"', self._rr.getSBML())
-        return m.group(1) if m else self.getModelId()
+        return core.sbml_edit('get_model_name', self._rr.getSBML())
 
     def getModelId(self):
-        m = re.search(r'<(?:\w+:)?model\b[^>]*?\bid\s*=\s*"([^"]*)"', self._rr.getSBML())
-        return m.group(1) if m else ''
+        return core.sbml_edit('get_model_id', self._rr.getSBML())
 
     def getInfo(self):
         rr = self._rr
@@ -222,10 +220,6 @@ class RoadRunner(object):
             raise RoadRunnerError(str(e)) from None
 
     def setValue(self, sel, value):
-        ids = self._rr.getStoichiometryIds() if self._rr.isModelLoaded() else []
-        if sel in ids and not sel.startswith('stoich('):  # a named stoichiometry (speciesReference id)
-            self._rr.setStoichiometry(ids.index(sel), float(value))
-            return
         try:
             self._rr.setValue(sel, float(value))
         except ValueError as e:
@@ -268,14 +262,12 @@ class RoadRunner(object):
     def resetSelectionLists(self):
         """Selections back to the defaults: time, floating species concentrations, rate-rule values."""
         fs = self._rr.getFloatingSpeciesIds()
-        self.timeCourseSelections = ['time'] + ['[%s]' % s for s in fs] + [v for v in self._rr.getRateRuleIds() if v not in fs]
-        self.steadyStateSelections = ['[%s]' % s for s in fs]
+        conc = self._rr.getFloatingSpeciesConcentrationIds()
+        self.timeCourseSelections = ['time'] + conc + [v for v in self._rr.getRateRuleIds() if v not in fs]
+        self.steadyStateSelections = conc
 
     def getHasOnlySubstanceUnits(self, sid):
-        m = re.search(r'<(?:\w+:)?species\b[^>]*?\bid\s*=\s*"%s"[^>]*' % re.escape(sid), self._rr.getSBML())
-        if m is None:
-            raise ValueError("no species '%s'" % sid)
-        return re.search(r'\bhasOnlySubstanceUnits\s*=\s*"(true|1)"', m.group(0)) is not None
+        return core.sbml_edit('get_has_only_substance_units', self._rr.getFlattenedSBML(), sid)
 
     def getSelectedValues(self):
         return np.array(self._rr.getValues(self.timeCourseSelections))
@@ -992,11 +984,10 @@ class RoadRunner(object):
         self._changed()
 
     def regenerateModel(self, forceRegenerate=True, reset=False):
-        """Recompile the (edited) model, keeping the current values (``reset``: then resetAll)."""
-        self._rr.regenerate()
+        """Recompile the (edited) model, keeping the current values (``reset``: then reset(), as libroadrunner,
+        unless the model ran since the last reset)."""
+        self._rr.regenerate(bool(reset))
         self._changed()
-        if reset:
-            self.resetAll()
 
     def addSpecies(self, sid, compartment, initAmount=0.0, initConcentration=0.0, hasOnlySubstanceUnits=False,
                    boundaryCondition=False, substanceUnits='', forceRegenerate=True):
