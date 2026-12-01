@@ -12,7 +12,7 @@
 //! of the successful replicates' estimates (linear interpolation), on the parameters' scales.
 use super::global::{normal, stream, Cost};
 use super::lbfgsb::{LbfgsbOptions, Objective};
-use super::optimize::{run_local, Local, Method, Progress};
+use super::optimize::{in_pool, run_local, Local, Method, Progress};
 use super::problem::{Data, Noise, Problem};
 use super::trf::{Residuals, Status, TrfOptions};
 use rayon::prelude::*;
@@ -170,9 +170,7 @@ pub fn bootstrap(p: &Problem, theta: &[f64], o: &BootstrapOptions, progress: Opt
             rep
         }).collect()
     };
-    let replicates = if o.threads == 0 { run() } else {
-        rayon::ThreadPoolBuilder::new().num_threads(o.threads).build().map_err(|e| e.to_string())?.install(run)
-    };
+    let replicates = in_pool(o.threads, run)?;
     // Replicates used: every one that ended at a minimum. L-BFGS-B's "no further decrease along the search
     // direction" counts: started at the fit, it almost always means the minimum is reached to the precision of the
     // integrated objective (Boehm: 108 of 1000 replicates). Left out: no evaluable point, budget used up, cancelled.

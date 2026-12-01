@@ -227,7 +227,7 @@ fn distinct(members: &[(Vec<f64>, f64)], lb: &[f64], ub: &[f64], n: usize, sep: 
     out
 }
 
-fn in_pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> Result<T, String> {
+pub(super) fn in_pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> Result<T, String> {
     if threads == 0 { Ok(f()) } else { Ok(rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| e.to_string())?.install(f)) }
 }
 
@@ -293,7 +293,7 @@ pub fn fit_observed(p: &Problem, o: &FitOptions, progress: Option<Progress>, on_
             s
         }
         Some(g) => {
-            let budget = if o.global_opts.max_evals == 0 { (1000 * n).max(10_000) } else { o.global_opts.max_evals };
+            let budget = o.global_opts.budget(n);
             let cost = NllhOnly { p, stop: &stop, progress, budget };
             let init: Vec<Vec<f64>> = o.x0.iter().cloned().collect();
             let gr = in_pool(o.threads, || minimize(&cost, g, &lb, &ub, &init, o.seed, &o.global_opts))??;

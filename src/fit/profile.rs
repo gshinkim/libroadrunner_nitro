@@ -14,7 +14,7 @@
 //! run in parallel; each is deterministic, so the result does not depend on the number of threads.
 use super::lbfgsb::{LbfgsbOptions, Objective};
 use super::global::Cost;
-use super::optimize::{normal_quantile, run_local, Local, Method, Progress};
+use super::optimize::{in_pool, normal_quantile, run_local, Local, Method, Progress};
 use super::problem::Problem;
 use super::trf::{Residuals, Status, TrfOptions};
 use rayon::prelude::*;
@@ -264,9 +264,7 @@ pub fn profile(p: &Problem, theta: &[f64], o: &ProfileOptions, progress: Option<
             r
         }).collect()
     };
-    let walks = if o.threads == 0 { run() } else {
-        rayon::ThreadPoolBuilder::new().num_threads(o.threads).build().map_err(|e| e.to_string())?.install(run)
-    };
+    let walks = in_pool(o.threads, run)?;
     let ids = p.free_ids();
     let mut better: Option<(f64, Vec<f64>)> = None;
     let mut params = vec![];
