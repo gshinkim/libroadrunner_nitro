@@ -35,7 +35,9 @@ or built by hand:
 
 Parameter vectors ("theta") hold the free parameters in `Problem.free_ids` order, each on its own scale (lin, log
 or log10). Objective values are negative log-likelihoods (PEtab's convention, constants included), plus the
-priors' negative log densities. A failed simulation raises RuntimeError; bad input raises ValueError.
+priors' negative log densities. A failed simulation raises RuntimeError; bad input raises ValueError. fit, profile
+and bootstrap raise roadrunner_nitro.roadrunner.RoadRunnerError for both, which is a ValueError and a RuntimeError.
+
 
 Covered: normal and Laplace noise, lin/log/log10 observable transformations and parameter scales, condition
 overrides of parameters, initial values and compartment sizes (fixed values; sizes are not estimated),
