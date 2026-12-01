@@ -124,6 +124,10 @@ fn find(scope: &Rc<Scope>, id: &str, depth: usize) -> Result<(El, Rc<Scope>), St
         let src = x.comp("source").ok_or("comp: externalModelDefinition without source")?;
         let src = src.strip_prefix("file://").or(src.strip_prefix("file:")).unwrap_or(src);
         let path = scope.base.as_ref().map_or(PathBuf::from(src), |b| b.join(src));
+        // a regular file only: a device or pipe (/dev/zero) can be endless
+        if !std::fs::metadata(&path).map_err(|e| format!("comp: {}: {e}", path.display()))?.is_file() {
+            return Err(format!("comp: {}: not a file", path.display()));
+        }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("comp: {}: {e}", path.display()))?;
         let ext = scope_of(&parse(&text)?, path.parent().map(Path::to_path_buf));
         return match x.comp("modelRef") {
@@ -430,5 +434,17 @@ mod tests {
         assert!(!out.contains(r#"value="1""#), "{out}");
         assert!(out.contains(r#"<assignmentRule variable="A__x">"#) && out.contains("<ci>k</ci>"), "{out}");
         crate::read(&out).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_source_must_be_a_file() {
+        // /dev/zero never ends: reading it grew memory without bound
+        let xml = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="m"><comp:listOfSubmodels><comp:submodel comp:id="x" comp:modelRef="E"/></comp:listOfSubmodels></model>
+  <comp:listOfExternalModelDefinitions><comp:externalModelDefinition comp:id="E" comp:source="/dev/zero"/></comp:listOfExternalModelDefinitions>
+</sbml>"#;
+        let e = super::flatten(xml, None).unwrap_err();
+        assert!(e.contains("not a file"), "{e}");
     }
 }
