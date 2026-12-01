@@ -712,7 +712,7 @@ impl Model {
                 if (0..nr).any(|j| stoich[i * nr + j] != 0.0) { return Err(format!("species '{name}' has a rate rule and reactions")); }
                 i
             } else {
-                let k = pnames.iter().position(|p| p == name).ok_or(format!("rate rule target '{name}' is not a species or parameter"))?;
+                let k = pnames.iter().position(|p| p == name).ok_or_else(|| format!("rate rule target '{name}' is not a species or parameter"))?;
                 state_ids.push(name.clone()); init.push(pvals[k]); vol.push(1.0);
                 state_ids.len() - 1
             };
@@ -757,7 +757,7 @@ impl Model {
         let mut dly = vec![];
         let mut droots = vec![];
         for (pn, e, tau, pre) in &x.delays {
-            let k = pnames.iter().position(|p| p == pn).ok_or(format!("delay parameter '{pn}' missing"))? as u32;
+            let k = pnames.iter().position(|p| p == pn).ok_or_else(|| format!("delay parameter '{pn}' missing"))? as u32;
             droots.push(p(tau, &format!("delay time of {pn}"), &mut dag)?);
             droots.push(p(e, &format!("delayed expression of {pn}"), &mut dag)?);
             droots.push(p(pre, &format!("delayed expression of {pn}"), &mut dag)?);
@@ -903,12 +903,12 @@ impl Model {
 
     /// Keys are state ids (initial value) or parameters.
     pub fn resolve(&self, keys: &[String]) -> Result<Vec<Key>, String> {
-        keys.iter().map(|k| self.keymap.get(k).copied().ok_or(format!("unknown parameter or species '{k}'"))).collect()
+        keys.iter().map(|k| self.keymap.get(k).copied().ok_or_else(|| format!("unknown parameter or species '{k}'"))).collect()
     }
 
     /// Output ids -> aux registers.
     pub fn output_regs(&self, ids: &[String]) -> Result<Vec<u32>, String> {
-        ids.iter().map(|k| self.outmap.get(k).copied().ok_or(format!("unknown output '{k}'"))).collect()
+        ids.iter().map(|k| self.outmap.get(k).copied().ok_or_else(|| format!("unknown output '{k}'"))).collect()
     }
 
     pub fn has_events(&self) -> bool { !self.events.is_empty() }

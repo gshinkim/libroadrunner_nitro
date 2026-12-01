@@ -322,7 +322,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             out.push(Tok::Id(c[st..i].iter().collect()));
         } else {
             let rest: String = c[i..(i + 2).min(c.len())].iter().collect();
-            let sym = SYMS.iter().find(|s| rest.starts_with(**s)).ok_or(format!("unexpected '{ch}' in '{s}'"))?;
+            let sym = SYMS.iter().find(|s| rest.starts_with(**s)).ok_or_else(|| format!("unexpected '{ch}' in '{s}'"))?;
             out.push(Tok::Sym(sym));
             i += sym.len();
         }
