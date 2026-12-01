@@ -984,11 +984,10 @@ class RoadRunner(object):
         self._changed()
 
     def regenerateModel(self, forceRegenerate=True, reset=False):
-        """Recompile the (edited) model, keeping the current values (``reset``: then resetAll)."""
-        self._rr.regenerate()
+        """Recompile the (edited) model, keeping the current values (``reset``: then reset(), as libroadrunner,
+        unless the model ran since the last reset)."""
+        self._rr.regenerate(bool(reset))
         self._changed()
-        if reset:
-            self.resetAll()
 
     def addSpecies(self, sid, compartment, initAmount=0.0, initConcentration=0.0, hasOnlySubstanceUnits=False,
                    boundaryCondition=False, substanceUnits='', forceRegenerate=True):
