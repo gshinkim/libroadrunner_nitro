@@ -4,6 +4,7 @@ the exact answer where there is one; tests/test_biomodels_regression.py checks t
 
 All run at rtol 1e-8, atol 1e-12, the settings of the BioModels comparison.
 """
+import os
 import warnings
 
 import antimony
@@ -105,3 +106,165 @@ def test_time_modulo_switch_at_tight_atol():
             12, 13, ['[T]'])
     np.testing.assert_allclose(y[1:9, 1], 0.2, rtol=1e-6)
     np.testing.assert_allclose(y[10:, 1], 0, atol=1e-12)
+
+
+def test_failed_edit_keeps_the_loaded_model():
+    """An edit whose model does not compile left no model loaded; libroadrunner 2.11 keeps its model, values and
+    time (and the edited document)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        r = rn.RoadRunner(sbml_of('S1 = 10; S2 = 0; k = 0.1; J1: S1 -> S2; k*S1'))
+    r.simulate(0, 2, 5)
+    s1 = r['S1']
+    with pytest.raises(Exception):
+        r.addReaction('J9', ['S1'], ['S2'], 'nosuch*S1', True)
+    assert r.isModelLoaded()
+    assert (r.getCurrentTime(), r['S1']) == (2.0, s1)
+    np.testing.assert_allclose(r.simulate(2, 3, 3)[-1, 1], 10 * np.exp(-0.3), rtol=1e-6)
+
+# ---------------------------------------------------------------- Python face (bindings audit)
+
+AB = 'S1 = 10; S2 = 0; J1: S1 -> S2; k1*S1; k1 = 0.1'
+
+
+def quiet(src=AB):
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return rn.RoadRunner(sbml_of(src))
+
+
+def test_dir_without_model():
+    """dir() on an empty RoadRunner raised 'no model loaded' (getStoichiometryIds in _attr_map)."""
+    r = rn.RoadRunner()
+    assert 'simulate' in dir(r)
+    r.load(sbml_of(AB))
+    assert 'k1' in dir(r) and 'S1_amt' in dir(r)
+
+
+def test_named_array_names_follow_slices():
+    """A slice or transpose kept its parent's names, so res[:, 1:]['[S1]'] returned the [S2] column."""
+    res = quiet().simulate(0, 10, 11)
+    a = np.asarray(res)
+    b = res[:, 1:]
+    assert b.colnames == ['[S1]', '[S2]']
+    np.testing.assert_array_equal(b['[S1]'], a[:, 1])
+    assert res[:, [2, 0]].colnames == ['[S2]', 'time'] and res[:, [False, True, True]].colnames == ['[S1]', '[S2]']
+    np.testing.assert_array_equal(res[:, [2, 0]]['time'], a[:, 0])
+    assert res[2:5].colnames == res.colnames and res[2:5].rownames == []
+    assert res[1].colnames == res.colnames and res[1]['[S2]'] == a[1, 2]
+    t = res.T
+    assert t.rownames == res.colnames and t.colnames == []
+    np.testing.assert_array_equal(t['[S1]'], a[:, 1])
+    assert res.transpose().rownames == res.colnames and np.transpose(res).rownames == res.colnames
+    n = rn.NamedArray(np.arange(6.0).reshape(2, 3), ['r0', 'r1'], ['a', 'b', 'c'])
+    assert (n.T.rownames, n.T.colnames) == (['a', 'b', 'c'], ['r0', 'r1'])
+    assert (n[::-1, 1:].rownames, n[::-1, 1:].colnames) == (['r1', 'r0'], ['b', 'c'])
+    assert n[:, 1].colnames == ['r0', 'r1'] and n[:, 1]['r1'] == 4.0
+    assert n.copy().colnames == ['a', 'b', 'c'] and (n * 2).rownames == ['r0', 'r1']  # same shape: names kept
+    assert n[n > 2].colnames == [] and n.reshape(3, 2).colnames == []
+
+
+def test_named_array_pickle_any_dtype_and_ndim():
+    """Pickling forced float and a 2-D shape: 3-D arrays failed, int and complex arrays came back as float."""
+    import copy
+    import pickle
+    for a in [np.arange(24.0).reshape(2, 3, 4), np.arange(6).reshape(2, 3), np.array([[1 + 2j, 3j]])]:
+        n = rn.NamedArray(a, colnames=['x'] * a.shape[-1])
+        for b in (pickle.loads(pickle.dumps(n)), copy.copy(n), copy.deepcopy(n)):
+            assert type(b) is rn.NamedArray and b.dtype == a.dtype and b.colnames == n.colnames
+            np.testing.assert_array_equal(b, a)
+    res = quiet().simulate(0, 1, 3)
+    b = pickle.loads(pickle.dumps(res))
+    assert b.colnames == res.colnames and b.dtype == float
+    np.testing.assert_array_equal(b, res)
+
+
+def test_engine_errors_are_runtime_errors():
+    """libroadrunner raises RuntimeError for a missing model and for failed integration or steady state; the
+    engine raised only ValueError. Both must catch it."""
+    for f in (rn.RoadRunner().simulate, rn.RoadRunner().steadyState):
+        with pytest.raises(RuntimeError):
+            f()
+        with pytest.raises(ValueError):
+            f()
+    r = quiet('S1 = 1; J1: -> S1; 1')
+    with pytest.raises(RuntimeError):
+        r.steadyState()
+    r = quiet('S1 = 1; J1: -> S1; k*S1^2; k = 1')
+    r.integrator.maximum_num_steps = 5
+    with pytest.raises(RuntimeError):
+        r.simulate(0, 100, 10)
+
+
+def test_roadrunner_from_another_thread():
+    """RoadRunner was unsendable: used from any thread but its creator it panicked (PanicException)."""
+    from concurrent.futures import ThreadPoolExecutor
+    def run_(x):
+        x.reset()
+        return np.asarray(x.simulate(0, 10, 11))
+    r = quiet()
+    want = run_(r)
+    with ThreadPoolExecutor(2) as ex:
+        np.testing.assert_array_equal(ex.submit(run_, r).result(), want)
+        r2 = ex.submit(quiet).result()  # made on a worker, used and dropped here
+    np.testing.assert_array_equal(run_(r2), want)
+    with ThreadPoolExecutor(4) as ex:  # one RoadRunner per thread, the GIL released while they run
+        for y in ex.map(run_, [quiet() for _ in range(4)]):
+            np.testing.assert_array_equal(y, want)
+
+
+def test_set_model_value_named_like_a_method():
+    """r.plot = 7 for a parameter named plot stored a float on the instance (model unchanged, r.plot() broken);
+    libroadrunner sets the model value."""
+    r = quiet('plot = 2; keys = 3; S1 = 1; J1: S1 -> ; plot*S1')
+    r.plot = 7
+    r.keys = 9
+    assert r['plot'] == 7 and r['keys'] == 9
+    assert callable(r.plot) and callable(r.keys)
+
+
+def test_available_time_course_symbols_as_c_api():
+    """The Python list lacked the elasticity groups the C face (and libroadrunner's C API) lists."""
+    r = quiet()
+    g = r.getAvailableTimeCourseSymbols()
+    assert [x[0] for x in g] == ['Time', 'Floating Species', 'Boundary Species', 'Floating Species (amount)',
+                                 'Boundary Species (amount)', 'Global Parameters', 'Fluxes', 'Rates of Change', 'Volumes',
+                                 'Elasticity Coefficients', 'Unscaled Elasticity Coefficients', 'Eigenvalues']
+    assert g[9][1][0] == ('J1', ['ec(J1, S1)', 'ec(J1, S2)', 'ec(J1, k1)'])
+    assert g[10][1][0][1][0] == 'uec(J1, S1)'
+
+
+def test_regenerate_model_reset_as_libroadrunner():
+    """regenerateModel(reset=True) called resetAll unconditionally; libroadrunner 2.11 resets (reset(), not
+    resetAll: parameters kept) only if the model has not run since the last reset."""
+    def run(ran, edit):
+        r = quiet('J1: S1 -> S2; k*S1; S1 = 10; S2 = 0; k = 0.5')
+        if ran:
+            r.simulate(0, 1, 3)
+        for k, v in edit.items():
+            r[k] = v
+        r.regenerateModel(True, True)
+        return r.getCurrentTime(), round(r['S1'], 4), r['k']
+    # recorded with libroadrunner 2.11.0
+    assert run(False, {'k': 0.9}) == (0.0, 10.0, 0.9)
+    assert run(False, {'S1': 3}) == (0.0, 10.0, 0.5)
+    assert run(True, {'k': 0.9}) == (1.0, 6.0653, 0.9)
+    assert run(True, {'S1': 3}) == (1.0, 3.0, 0.5)
+
+
+def test_sbml_queries_read_the_document():
+    """getModelName, getHasOnlySubstanceUnits & co were regexes over the text: single-quoted attributes were
+    missed, and on comp models they listed the submodels' unflattened ids (libroadrunner: the flat model's)."""
+    sbml = sbml_of('S1 = 1; k = 2; x := 2*k; J1: S1 -> ; k*S1')
+    sbml = sbml.replace('<model ', "<model name='quoted' ", 1)
+    r = rn.RoadRunner(sbml)
+    assert r.getModelName() == 'quoted'
+    assert r.getAssignmentRuleIds() == ('x',)
+    assert r.getHasOnlySubstanceUnits('S1') is False
+    with pytest.raises(ValueError, match="no species 'nope'"):
+        r.getHasOnlySubstanceUnits('nope')
+    case = os.path.join(os.path.dirname(__file__), 'models', 'sbml-test-suite', 'cases', 'semantic')
+    f = os.path.join(case, '01181', '01181-sbml-l3v2.xml')
+    if os.path.exists(f):  # recorded with libroadrunner 2.11.0
+        assert rn.RoadRunner(f).getAssignmentRuleIds() == ('sub1__p80',)
+        assert rn.RoadRunner(os.path.join(case, '01127', '01127-sbml-l3v2.xml')).getInitialAssignmentIds() == ('param1',)

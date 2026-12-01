@@ -124,6 +124,10 @@ fn find(scope: &Rc<Scope>, id: &str, depth: usize) -> Result<(El, Rc<Scope>), St
         let src = x.comp("source").ok_or("comp: externalModelDefinition without source")?;
         let src = src.strip_prefix("file://").or(src.strip_prefix("file:")).unwrap_or(src);
         let path = scope.base.as_ref().map_or(PathBuf::from(src), |b| b.join(src));
+        // a regular file only: a device or pipe (/dev/zero) can be endless
+        if !std::fs::metadata(&path).map_err(|e| format!("comp: {}: {e}", path.display()))?.is_file() {
+            return Err(format!("comp: {}: not a file", path.display()));
+        }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("comp: {}: {e}", path.display()))?;
         let ext = scope_of(&parse(&text)?, path.parent().map(Path::to_path_buf));
         return match x.comp("modelRef") {
@@ -375,6 +379,13 @@ fn flatten_model(def: &El, scope: &Rc<Scope>, depth: usize) -> Result<Flat, Stri
     Ok(Flat { model: m, ports, subs })
 }
 
+/// Whether `xml` is a comp document, one `flatten` must run on: its root element declares a comp
+/// namespace. Text that does not parse counts as comp when it contains `/comp/`, so `flatten`
+/// reports the parse error.
+pub fn is_comp_document(xml: &str) -> bool {
+    xml.contains("/comp/") && roxmltree::Document::parse(xml).map_or(true, |d| d.root_element().namespaces().any(|n| n.uri().contains("/comp/")))
+}
+
 /// Flattens an SBML document that uses the `comp` package into SBML core text
 /// (the comp namespace removed). `base_dir`: the directory external model
 /// definitions are relative to (the current directory if `None`).
@@ -429,6 +440,29 @@ mod tests {
         assert!(out.contains(r#"<parameter id="A__x""#), "{out}");
         assert!(!out.contains(r#"value="1""#), "{out}");
         assert!(out.contains(r#"<assignmentRule variable="A__x">"#) && out.contains("<ci>k</ci>"), "{out}");
-        crate::read(&out).unwrap();
+        sbml_io::read(&out).unwrap();
+    }
+
+    #[test]
+    fn comp_document_is_decided_by_the_root_namespace() {
+        let core = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1"><model id="m"/></sbml>"#;
+        let comp = core.replace("level=\"3\"", r#"xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3""#);
+        assert!(!super::is_comp_document(core));
+        assert!(super::is_comp_document(&comp));
+        // "/comp/" in a note is not a comp namespace
+        assert!(!super::is_comp_document(&core.replace("<model id=\"m\"/>", "<notes>see http://x.org/comp/</notes><model id=\"m\"/>")));
+        assert!(super::is_comp_document("<sbml /comp/"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_source_must_be_a_file() {
+        // /dev/zero never ends: reading it grew memory without bound
+        let xml = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="1" comp:required="true">
+  <model id="m"><comp:listOfSubmodels><comp:submodel comp:id="x" comp:modelRef="E"/></comp:listOfSubmodels></model>
+  <comp:listOfExternalModelDefinitions><comp:externalModelDefinition comp:id="E" comp:source="/dev/zero"/></comp:listOfExternalModelDefinitions>
+</sbml>"#;
+        let e = super::flatten(xml, None).unwrap_err();
+        assert!(e.contains("not a file"), "{e}");
     }
 }

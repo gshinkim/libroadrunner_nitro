@@ -183,6 +183,7 @@ pub fn eval(e: &E, get: &mut dyn FnMut(&str) -> Result<f64, Error>, fd: &Fdefs) 
         E::Avogadro => return Ok(AVOGADRO),
         E::Call(f, a) => {
             let Some((args, body)) = fd.get(f) else { return Err(nimp(format!("initial value of {}", s(e)))) };
+            if args.len() != a.len() { return Err(super::inval(format!("{f}() takes {} arguments", args.len()))); }
             let v = a.iter().map(|x| eval(x, get, fd)).collect::<Result<Vec<_>, _>>()?;
             return eval(body, &mut |x| match args.iter().position(|y| y == x) { Some(i) => Ok(v[i]), None => get(x) }, fd);
         }
@@ -191,7 +192,10 @@ pub fn eval(e: &E, get: &mut dyn FnMut(&str) -> Result<f64, Error>, fd: &Fdefs) 
     if f == "rateOf" {
         return match a.first() { Some(E::Name(x)) => get(&format!("__rateof__{x}")), _ => Err(nimp(format!("initial value of {}", s(e)))) };
     }
-    if f == "delay" { return eval(&a[0], get, fd); } // before the start, every value is its initial one
+    if f == "delay" { // before the start, every value is its initial one
+        if a.len() != 2 { return Err(super::inval("delay() takes 2 arguments".into())); }
+        return eval(&a[0], get, fd);
+    }
     if f == "piecewise" {
         let n = a.len();
         for i in (0..n.saturating_sub(1)).step_by(2) {

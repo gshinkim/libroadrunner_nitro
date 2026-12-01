@@ -18,8 +18,49 @@ class NamedArray(np.ndarray):
         return obj
 
     def __array_finalize__(self, obj):
-        self.rownames = list(getattr(obj, 'rownames', ()))
-        self.colnames = list(getattr(obj, 'colnames', ()))
+        # Names carry over (a copy, a ufunc, a reduction over rows) only where their count still fits the axis;
+        # __getitem__ and transpose set them for slices and transposes. (libroadrunner drops them on every
+        # derived array.)
+        rn, cn = list(getattr(obj, 'rownames', ())), list(getattr(obj, 'colnames', ()))
+        fits = self.ndim > 0
+        self.rownames = rn if fits and len(rn) == self.shape[0] else []
+        self.colnames = cn if fits and len(cn) == self.shape[-1] else []
+
+    def _axis_names(self):
+        """Names per axis (1-D: whichever of colnames/rownames is set), None above 2-D."""
+        if self.ndim == 2:
+            return [self.rownames, self.colnames]
+        return [self.colnames or self.rownames] if self.ndim == 1 else None
+
+    def _names_after(self, key):
+        """Names per axis of self[key] (slices, integers, one index list or mask), None when unknown."""
+        names = self._axis_names()
+        k = key if isinstance(key, tuple) else (key,)
+        if names is None or len(k) > len(names) or any(x is Ellipsis or x is None for x in k):
+            return None
+        k = k + (slice(None),) * (len(names) - len(k))
+        if sum(not isinstance(x, (int, np.integer, slice)) for x in k) > 1:
+            return None  # several index arrays broadcast together
+        out = []
+        for x, n, size in zip(k, names, self.shape):
+            if isinstance(x, (int, np.integer)):
+                continue
+            if not isinstance(x, slice) and np.ndim(x) != 1:
+                return None
+            out.append(list(np.asarray(n, dtype=object)[x]) if len(n) == size else [])
+        return out
+
+    def transpose(self, *axes):
+        out = super(NamedArray, self).transpose(*axes)
+        if self.ndim == 2 and axes in ((), (None,), ((1, 0),), (1, 0)):
+            out.rownames, out.colnames = list(self.colnames), list(self.rownames)
+        elif self.ndim != 1:
+            out.rownames, out.colnames = [], []
+        return out
+
+    @property
+    def T(self):
+        return self.transpose()
 
     # Pickling as libroadrunner's NamedArray: NamedArray(shape) then __setstate__(dict).
     def __getstate__(self):
@@ -29,6 +70,9 @@ class NamedArray(np.ndarray):
                 'dim1': a.shape[0] if a.ndim > 0 else 0, 'dim2': a.shape[1] if a.ndim > 1 else 0}
 
     def __reduce_ex__(self, protocol):
+        if self.ndim > 2 or self.dtype != float:  # outside libroadrunner's format: numpy's, plus the names
+            f, args, state = np.ndarray.__reduce__(self)
+            return f, args, (state, list(self.rownames), list(self.colnames))
         return NamedArray, (tuple(self.shape),), self.__getstate__(), None, None
 
     def __reduce__(self):
@@ -51,7 +95,16 @@ class NamedArray(np.ndarray):
             if key in self.rownames:
                 return a[self.rownames.index(key)]
             raise KeyError(key)
-        return super(NamedArray, self).__getitem__(key)
+        out = super(NamedArray, self).__getitem__(key)
+        if isinstance(out, NamedArray):
+            names = self._names_after(key)
+            if names is not None and len(names) == out.ndim == 2:
+                out.rownames, out.colnames = names
+            elif names is not None and len(names) == out.ndim == 1:
+                out.rownames, out.colnames = [], names[0]
+            else:
+                out.rownames, out.colnames = [], []
+        return out
 
     def __str__(self):
         a = np.asarray(self)

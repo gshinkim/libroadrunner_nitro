@@ -1,6 +1,10 @@
 """roadrunner_nitro vs roadrunner: MCA to 1e-8, simulation (rules, events) to 1e-4, SSA statistics,
 plus timings.
-Run: ~/venvs/tellurium/bin/python rrs/check.py
+
+Not runnable from this repository: it comes from Tellurium Nitro (https://github.com/gshinkimchi/tellurium-nitro),
+where this code was its `rrs/` folder, and imports `tellurium_nitro` (and `tellurium_nitro.analysis.rrs_bridge`)
+from the directory above it. It needs that package, plus `roadrunner` (libroadrunner). There it ran as
+`python rrs/check.py`.
 """
 import os
 import sys

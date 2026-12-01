@@ -11,6 +11,8 @@ mod eig_aed;
 mod ss;
 #[cfg(test)]
 mod regen_test;
+#[cfg(test)]
+mod face_test;
 pub use eig::eigenvalues;
 mod sel;
 mod settings;
@@ -27,6 +29,10 @@ use crate::sbml::Info;
 use crate::sens::RateDerivs;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// One group of `available_*_symbols`: selections, or (name, selections) per reaction / species.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Symbols { Ids(Vec<String>), Groups(Vec<(String, Vec<String>)>) }
 
 /// Row-major matrix with optional row and column labels.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -99,7 +105,7 @@ struct Core {
     /// libstruct's view: SBML species without boundaryCondition (constant ones too), N from the SBML
     ls_rows: Vec<String>, ls_n: Vec<f64>, ls_nr: usize,
     /// libstruct's analysis and csum_dep, computed on first use (a dense QR: seconds on big models)
-    ls_cell: std::cell::OnceCell<(Ls, Vec<usize>)>,
+    ls_cell: std::sync::OnceLock<(Ls, Vec<usize>)>,
     /// initial concentrations of rule-set floating species as the SBML declares them (0 if unset)
     rule_init: HashMap<String, f64>,
     w: Work, fresh: bool, live: bool, // the running simulation (event state, delay history)
@@ -107,6 +113,11 @@ struct Core {
     rd: Option<RateDerivs>,
     csum: Vec<f64>,
     stoich_edit: Option<extra::StoichEdit>,
+    /// every speciesReference id in the runtime SBML, filled by the first set_value (reading the SBML
+    /// costs ~25 ms on a 1000-species model); a new Core or `edit` starts it empty
+    sref_ids: std::sync::OnceLock<HashSet<String>>,
+    /// the SBML this model was compiled from (a deferred edit is not in it)
+    src: String,
     internal_step: Option<(&'static str, f64, f64)>,
 }
 
@@ -189,7 +200,7 @@ impl Core {
         })).collect();
         let w = m.work();
         Ok(Core { plan_cache: None, xi: x0.clone(), x: x0.clone(), x0, t: 0.0, tgt, ia: ok.then_some(ia), cconst, sp, rx, plain, nss, ls_nr, ls_cell: Default::default(), w, fresh: true,
-                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
+                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, sref_ids: Default::default(), src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
     }
 
     fn fids(&self) -> &[String] { &self.info.ids[0] }
@@ -423,7 +434,7 @@ impl Core {
 
 /// Engine model + info from SBML text; `sizes` override compartment sizes.
 fn compile(text: &str, base: Option<&Path>, sizes: &[(String, f64)]) -> Result<(Model, Info, String), String> {
-    let mut t = if text.contains("/comp/") { sbml_io::comp::flatten(text, base)? } else { text.to_string() };
+    let mut t = if crate::sbml::comp::is_comp_document(text) { crate::sbml::comp::flatten(text, base)? } else { text.to_string() };
     if !sizes.is_empty() {
         let mut doc = read_doc(&t)?;
         for c in doc.model.as_mut().map_or(&mut vec![], |m| &mut m.compartments) {
@@ -437,6 +448,17 @@ fn compile(text: &str, base: Option<&Path>, sizes: &[(String, f64)]) -> Result<(
 
 fn read_doc(t: &str) -> Result<sbml_io::Document, String> {
     sbml_io::read(t).map(|r| r.document).map_err(|e| format!("SBML errors: {}", e.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("; ")))
+}
+
+/// What a recompile carries from the loaded model into the new one (RoadRunner::build).
+#[derive(Clone, Copy, PartialEq)]
+enum Carry {
+    /// nothing: the model as loaded
+    Fresh,
+    /// regenerate(): current values and time by id; initial values where the SBML did not change them
+    Regen,
+    /// a stoichiometry change of the same model: also the values at load and `fresh`
+    Stoich,
 }
 
 /// A libroadrunner-like simulator instance. Errors are `Err(String)` (the C API's getLastError).
@@ -490,12 +512,16 @@ impl RoadRunner {
         } else {
             (text_or_path.to_string(), base.map(Path::to_path_buf))
         };
-        let (old, olds) = (std::mem::take(&mut self.sbml), self.base.take());
-        let prev = self.c.take();
-        self.sbml = text;
-        self.base = base;
-        if let Err(e) = self.rebuild(None) {
-            (self.sbml, self.base, self.c) = (old, olds, prev);
+        self.load_core(text, base, |_| Ok(()))
+    }
+
+    /// Compile `text` as a new model, `fill` its state; the instance changes only if both succeed.
+    fn load_core(&mut self, text: String, base: Option<PathBuf>, fill: impl FnOnce(&mut Core) -> Result<(), String>) -> Result<(), String> {
+        let olds = std::mem::replace(&mut self.base, base);
+        let c = self.build(&text, None, Carry::Fresh).and_then(|mut c| { fill(&mut c)?; Ok(c) });
+        let oldt = std::mem::replace(&mut self.sbml, text);
+        if let Err(e) = c.and_then(|c| self.install(c)) {
+            (self.sbml, self.base) = (oldt, olds);
             return Err(e);
         }
         self.seed_ctr = (u64::MAX, 0);
@@ -505,42 +531,76 @@ impl RoadRunner {
         Ok(())
     }
 
-    /// Compile self.sbml; carry the state of `old` (by id; ids whose initial value changed take the
-    /// new one), and bake changed compartment volumes into the engine model.
-    fn rebuild(&mut self, mut old: Option<Core>) -> Result<(), String> {
-        let edited = old.as_ref().and_then(|c| c.stoich_edit.as_ref()).filter(|e| e.source == self.sbml);
-        let runtime = edited.map_or(self.sbml.as_str(), |e| e.runtime.as_str());
+    /// Compile `src` (or `runtime`, a stoichiometry edit of it) into a new Core that carries the loaded
+    /// model's state by `carry`, with changed compartment volumes baked in. The loaded model stays
+    /// loaded (a failed build changes nothing); with Carry::Regen a stoichiometry edit of `src` moves over.
+    fn build(&mut self, src: &str, runtime: Option<&str>, carry: Carry) -> Result<Core, String> {
+        let old = if carry == Carry::Fresh { None } else { self.c.as_ref() };
+        let edited = old.and_then(|c| c.stoich_edit.as_ref()).filter(|e| carry == Carry::Regen && e.source == src);
+        let text = runtime.or(edited.map(|e| e.runtime.as_str())).unwrap_or(src);
         let compile1 = |sizes: &[(String, f64)]| -> Result<Core, String> {
-            let (m, info, text) = compile(runtime, self.base.as_deref(), sizes)?;
-            let nss = self.sbml.contains("symbols/time") || info.n_events > 0;
+            let (m, info, text) = compile(text, self.base.as_deref(), sizes)?;
+            let nss = match old {
+                Some(o) if carry == Carry::Stoich => o.nss,
+                _ => src.contains("symbols/time") || info.n_events > 0,
+            };
             Core::new(m, info, nss, &text)
         };
         let mut c = compile1(&[])?;
-        if let Some(o) = &old {
-            // as libroadrunner's LLVMModelGenerator::regenerateModel: every current value (species,
+        if let Some(o) = old {
+            // Regen, as libroadrunner's LLVMModelGenerator::regenerateModel: every current value (species,
             // compartments, parameters) and the time carry over; initial values are the edited SBML's
-            // where the edit changed them, else the user's (libroadrunner keeps init() edits in its document)
+            // where the edit changed them, else the user's (libroadrunner keeps init() edits in its document).
+            // Stoich: the same model, so the values at load, initial values and `fresh` carry too.
             for (j, k) in c.keys.iter().enumerate() {
-                if let Some(&i) = o.kpos.get(k) {
-                    c.x[j] = o.x[i];
-                    if o.x0[i] == c.x0[j] || (o.x0[i].is_nan() && c.x0[j].is_nan()) { c.xi[j] = o.xi[i]; }
+                let Some(&i) = o.kpos.get(k) else { continue };
+                c.x[j] = o.x[i];
+                let same = o.x0[i] == c.x0[j] || (o.x0[i].is_nan() && c.x0[j].is_nan());
+                if carry == Carry::Stoich { c.x0[j] = o.x0[i]; }
+                if carry == Carry::Stoich || same {
+                    c.xi[j] = o.xi[i];
+                    // an init() value set over an initial assignment stays (as libroadrunner)
+                    let dropped = o.info.ia.iter().any(|(n, _)| n == k) && o.ia.as_ref().is_some_and(|ia| !ia.iter().any(|(n, _)| n == k));
+                    if let (true, Some(ia)) = (dropped, c.ia.as_mut()) { ia.retain(|(n, _)| n != k); }
                 }
             }
             c.t = o.t;
+            if carry == Carry::Stoich { c.fresh = o.fresh; }
         }
         let sizes: Vec<(String, f64)> = c.cconst.iter().filter_map(|k| c.kpos.get(k).filter(|&&j| c.x[j] != c.x0[j]).map(|&j| (k.clone(), c.x[j]))).collect();
         if !sizes.is_empty() {
             let mut c2 = compile1(&sizes)?;
             if c2.keys != c.keys { return Err("recompiled model differs".into()); }
-            (c2.x0, c2.xi, c2.x, c2.t, c2.ia) = (c.x0, c.xi, c.x, c.t, c.ia);
+            (c2.x0, c2.xi, c2.x, c2.t, c2.ia, c2.fresh) = (c.x0, c.xi, c.x, c.t, c.ia, c.fresh);
             c = c2;
         }
-        if edited.is_some() { c.carry_stoich_edit(old.as_mut().unwrap()); }
+        if edited.is_some() { c.carry_stoich_edit(self.c.as_mut().unwrap()); }
+        c.src = src.to_string();
+        Ok(c)
+    }
+
+    /// Make `c` the loaded model (moiety totals, random streams); if that fails the previous one stays.
+    fn install(&mut self, mut c: Core) -> Result<(), String> {
         c.touch();
-        self.c = Some(c);
-        if self.cma { self.c.as_mut().unwrap().csum = self.csum_now()?; }
+        let prev = self.c.replace(c);
+        if self.cma {
+            match self.csum_now() {
+                Ok(t) => self.c.as_mut().unwrap().csum = t,
+                Err(e) => { self.c = prev; return Err(e); }
+            }
+        }
         self.reseed_model();
         Ok(())
+    }
+
+    /// Recompile the loaded model (not a deferred edit) for changed compartment volumes, which are
+    /// baked into the engine model; if that fails, the current values go back to `x`.
+    fn rebake(&mut self, x: Vec<f64>) -> Result<(), String> {
+        let src = self.core()?.src.clone();
+        match self.build(&src, None, Carry::Regen) {
+            Ok(c) => self.install(c),
+            Err(e) => { self.core_mut()?.x = x; Err(e) }
+        }
     }
 
     /// Seed the model's random streams (event tie-breaks, and through them SBML distrib draws) from the
@@ -568,7 +628,13 @@ impl RoadRunner {
         for sr in m.reactions.iter_mut().flat_map(|r| r.reactants.iter_mut().chain(r.products.iter_mut())) {
             if sr.stoichiometry.is_none() && sr.stoichiometry_math.is_none() { sr.stoichiometry = Some(1.0); changed = true; }
         }
-        Ok(if changed && !self.sbml.contains("/comp/") { sbml_io::write(&doc) } else { self.sbml.clone() })
+        Ok(if changed && !crate::sbml::comp::is_comp_document(&self.sbml) { sbml_io::write(&doc) } else { self.sbml.clone() })
+    }
+
+    /// The loaded SBML with comp models flattened (the model the engine runs), for structure queries.
+    pub fn flattened_sbml(&self) -> Result<String, String> {
+        self.core()?;
+        if crate::sbml::comp::is_comp_document(&self.sbml) { crate::sbml::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
     }
 
     /// The SBML with the current values as initial values (initial assignments removed).
@@ -579,7 +645,7 @@ impl RoadRunner {
     fn current_sbml(&mut self, update_stoichiometry: bool) -> Result<String, String> {
         let runtime = self.runtime_sbml()?;
         let update_stoichiometry = update_stoichiometry || runtime != self.sbml;
-        let text = if runtime.contains("/comp/") { sbml_io::comp::flatten(runtime, self.base.as_deref())? } else { runtime.to_owned() };
+        let text = if crate::sbml::comp::is_comp_document(runtime) { crate::sbml::comp::flatten(runtime, self.base.as_deref())? } else { runtime.to_owned() };
         let mut doc = read_doc(&text)?;
         let c = self.core_mut()?;
         let Some(m) = doc.model.as_mut() else { return Ok(text) };
@@ -607,6 +673,7 @@ impl RoadRunner {
         let mut s = self.sbml.clone();
         f(&mut s)?;
         self.sbml = s;
+        if let Some(c) = &mut self.c { c.sref_ids = Default::default(); }
         if regen { self.regenerate() } else { Ok(()) }
     }
 
@@ -624,8 +691,9 @@ impl RoadRunner {
     }
 
     fn regenerate_inner(&mut self) -> Result<(), String> {
-        let old = self.c.take();
-        if let Err(e) = self.rebuild(old) { return Err(e); }
+        let src = self.sbml.clone();
+        let c = self.build(&src, None, Carry::Regen)?;
+        self.install(c)?;
         if self.plan(&self.sel.clone()).is_err() || self.check(&self.ssel.clone()).is_err() { self.default_selections(); }
         Ok(())
     }
@@ -662,19 +730,21 @@ impl RoadRunner {
             } else { f.insert(k, v); }
         }
         let get = |k: &str| f.get(k).copied().ok_or_else(bad);
-        self.load_sbml(sbml, None)?;
-        self.cma = get("cma")? == "1";
-        let c = self.c.as_mut().unwrap();
-        let (x, xi) = (nums(get("x")?)?, nums(get("xi")?)?);
-        if x.len() != c.keys.len() || xi.len() != c.keys.len() { return Err(bad()); }
-        (c.x, c.xi, c.t, c.fresh) = (x, xi, get("t")?.parse().map_err(|_| bad())?, get("fresh")? == "1");
-        let prev = get("prev")?.split_whitespace().map(|b| b == "1").collect();
-        c.m.set_event_state(&mut c.w, prev, pend)?;
-        if let (Some(t), Some(y), Some(fv)) = (f.get("hist_t"), f.get("hist_y"), f.get("hist_f")) {
-            c.w.hist.restore((nums(t)?, nums(y)?, nums(fv)?));
-        }
-        c.touch();
-        if self.cma { self.c.as_mut().unwrap().csum = self.csum_now()?; }
+        let cma = get("cma")? == "1";
+        // the instance changes only once the whole file is read and matches the model
+        self.load_core(sbml.to_string(), None, |c| {
+            let (x, xi) = (nums(get("x")?)?, nums(get("xi")?)?);
+            if x.len() != c.keys.len() || xi.len() != c.keys.len() { return Err(bad()); }
+            (c.x, c.xi, c.t, c.fresh) = (x, xi, get("t")?.parse().map_err(|_| bad())?, get("fresh")? == "1");
+            let prev = get("prev")?.split_whitespace().map(|b| b == "1").collect();
+            c.m.set_event_state(&mut c.w, prev, pend)?;
+            if let (Some(t), Some(y), Some(fv)) = (f.get("hist_t"), f.get("hist_y"), f.get("hist_f")) {
+                c.w.hist.restore((nums(t)?, nums(y)?, nums(fv)?));
+            }
+            Ok(())
+        })?;
+        if cma { let t = self.csum_now()?; self.core_mut()?.csum = t; }
+        self.cma = cma;
         self.default_selections();
         Ok(())
     }
@@ -719,22 +789,42 @@ impl RoadRunner {
         rr.iter().filter(|r| !fs.contains(r)).cloned().chain(fs.iter().filter(|s| !skip.contains(s)).cloned())
             .map(|s| format!("{s}'")).collect()
     }
-    pub fn floating_init_ids(&self) -> Vec<String> { self.floating_ids().iter().map(|s| format!("init([{s}])")).collect() }
+    /// Selections of libroadrunner's id lists: `[S]`, `init([S])`, `S'` per floating species, `[B]` per boundary species.
+    pub fn floating_concentration_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "[{}]") }
+    pub fn boundary_concentration_ids(&self) -> Vec<String> { Self::fmt(&self.boundary_ids(), "[{}]") }
+    pub fn floating_init_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "init([{}])") }
+    pub fn floating_rate_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "{}'") }
     fn ids(&self, k: usize) -> Vec<String> { self.c.as_ref().map_or(vec![], |c| c.info.ids[k].clone()) }
 
     /// Time-course symbol groups as the C API lists them (elasticities: `ec_ids`).
-    pub fn available_time_course_symbols(&self) -> Vec<(&'static str, Vec<String>)> {
-        let fs = self.floating_ids();
-        let bs = self.boundary_ids();
-        vec![("Time", vec!["time".into()]), ("Floating Species", fs.iter().map(|s| format!("[{s}]")).collect()),
-             ("Boundary Species", bs.iter().map(|s| format!("[{s}]")).collect()), ("Floating Species (amount)", fs),
-             ("Boundary Species (amount)", bs), ("Global Parameters", self.global_parameter_ids()), ("Fluxes", self.reaction_ids()),
-             ("Rates of Change", self.rates_of_change_ids()), ("Volumes", self.compartment_ids()), ("Eigenvalues", self.eigenvalue_ids())]
-    }
-    /// Steady-state symbol groups as the C API lists them (control coefficients: `cc_ids`, `ec_ids`).
-    pub fn available_steady_state_symbols(&self) -> Vec<(&'static str, Vec<String>)> {
-        let mut v = self.available_time_course_symbols();
-        v.retain(|g| !matches!(g.0, "Time" | "Rates of Change"));
+    pub fn available_time_course_symbols(&self) -> Vec<(&'static str, Symbols)> { self.symbols(false) }
+    /// Steady-state symbol groups as the C API lists them.
+    pub fn available_steady_state_symbols(&self) -> Vec<(&'static str, Symbols)> { self.symbols(true) }
+    /// libroadrunner's C API groups (getAvailableTimeCourseSymbols / getAvailableSteadyStateSymbols).
+    fn symbols(&self, steady: bool) -> Vec<(&'static str, Symbols)> {
+        use Symbols::{Groups, Ids};
+        let (fs, bs) = (self.floating_ids(), self.boundary_ids());
+        let mut v = vec![];
+        if !steady { v.push(("Time", Ids(vec!["time".into()]))); }
+        v.push(("Floating Species", Ids(self.floating_concentration_ids())));
+        v.push(("Boundary Species", Ids(self.boundary_concentration_ids())));
+        v.push(("Floating Species (amount)", Ids(fs)));
+        v.push(("Boundary Species (amount)", Ids(bs)));
+        v.push(("Global Parameters", Ids(self.global_parameter_ids())));
+        if steady {
+            v.push(("Volumes", Ids(self.compartment_ids())));
+            v.push(("Fluxes", Ids(self.reaction_ids())));
+            v.push(("Flux Control Coefficients", Groups(self.cc_ids(true, true))));
+            v.push(("Concentration Control Coefficients", Groups(self.cc_ids(false, true))));
+            v.push(("Unscaled Concentration Control Coefficients", Groups(self.cc_ids(false, false))));
+        } else {
+            v.push(("Fluxes", Ids(self.reaction_ids())));
+            v.push(("Rates of Change", Ids(self.rates_of_change_ids())));
+            v.push(("Volumes", Ids(self.compartment_ids())));
+        }
+        v.push(("Elasticity Coefficients", Groups(self.ec_ids(true))));
+        v.push(("Unscaled Elasticity Coefficients", Groups(self.ec_ids(false))));
+        v.push(("Eigenvalues", Ids(self.eigenvalue_ids())));
         v
     }
     /// Per floating species (`flux`: per reaction): its control coefficient selections over global
@@ -891,7 +981,19 @@ impl RoadRunner {
         Ok(r * vol + v * dv)
     }
 
+    /// libroadrunner's setValue: a selection, or a named stoichiometry (speciesReference id).
     pub fn set_value(&mut self, s: &str, v: f64) -> Result<(), String> {
+        // only a plain id can name a speciesReference; skip reading the SBML for any other selection
+        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && self.names_sref(s)? {
+            if let Some(i) = self.stoichiometry_ids()?.iter().position(|x| x == s) {
+                return self.set_stoichiometry(i, v).map(drop);
+            }
+        }
+        self.set_symbol(s, v)
+    }
+
+    /// `set_value` without named stoichiometries.
+    pub(super) fn set_symbol(&mut self, s: &str, v: f64) -> Result<(), String> {
         let sel = sel::parse(s)?;
         if let Sel::Id(k) = &sel {
             if let Some(n) = self.csum_index(k) {
@@ -958,7 +1060,7 @@ impl RoadRunner {
         } else if c.cconst.contains(k) && c.x[j] != v {
             if c.info.ia.iter().any(|(n, _)| n == k) { return Err(format!("cannot set '{k}': it has an initial assignment")); }
             // species amounts stay, concentrations change (as roadrunner); the volume is baked in: recompile
-            let old = c.x[j];
+            let (old, saved) = (c.x[j], c.x.clone());
             // floating and boundary species held as concentrations (boundary species held as amounts keep them)
             let species: Vec<String> = c.fids().iter().chain(c.info.ids[1].iter()).cloned().collect();
             for s in species {
@@ -967,9 +1069,7 @@ impl RoadRunner {
                 }
             }
             c.x[j] = v;
-            let c = self.c.take();
-            self.rebuild(c)?;
-            return Ok(());
+            return self.rebake(saved);
         } else {
             c.x[j] = v;
         }
@@ -984,9 +1084,9 @@ impl RoadRunner {
         sels.iter().zip(v).try_for_each(|(s, &x)| self.set_value(s, x))
     }
     fn fmt(ids: &[String], f: &str) -> Vec<String> { ids.iter().map(|s| f.replace("{}", s)).collect() }
-    pub fn floating_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = Self::fmt(&self.floating_ids(), "[{}]"); self.values(&s) }
+    pub fn floating_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = self.floating_concentration_ids(); self.values(&s) }
     pub fn floating_amounts(&mut self) -> Result<Vec<f64>, String> { let s = self.floating_ids(); self.values(&s) }
-    pub fn boundary_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = Self::fmt(&self.boundary_ids(), "[{}]"); self.values(&s) }
+    pub fn boundary_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = self.boundary_concentration_ids(); self.values(&s) }
     pub fn boundary_amounts(&mut self) -> Result<Vec<f64>, String> { let s = self.boundary_ids(); self.values(&s) }
     pub fn global_parameter_values(&mut self) -> Result<Vec<f64>, String> { let s = self.global_parameter_ids(); self.values(&s) }
     pub fn compartment_volumes(&mut self) -> Result<Vec<f64>, String> { let s = self.compartment_ids(); self.values(&s) }
@@ -1010,8 +1110,8 @@ impl RoadRunner {
         self.reset_stoichiometry()?;
         let c = self.core_mut()?;
         let vols_changed = c.cconst.iter().any(|k| c.kpos.get(k).is_some_and(|&j| c.x[j] != c.xi[j]));
-        c.x = c.xi.clone();
-        if vols_changed { let c = self.c.take(); self.rebuild(c)?; }
+        let saved = std::mem::replace(&mut c.x, c.xi.clone());
+        if vols_changed { self.rebake(saved)?; }
         self.reset()
     }
     /// Everything as loaded (initial values set since are dropped).
@@ -1031,10 +1131,11 @@ impl RoadRunner {
         let Some(c) = &self.c else { return };
         let fs = self.floating_ids();
         let mut sel = vec!["time".to_string()];
-        sel.extend(fs.iter().map(|s| format!("[{s}]")));
+        let conc = self.floating_concentration_ids();
+        sel.extend(conc.iter().cloned());
         sel.extend(c.info.rate_rule_ids.iter().filter(|r| !fs.contains(r)).cloned());
         self.sel = sel;
-        self.ssel = fs.iter().map(|s| format!("[{s}]")).collect();
+        self.ssel = conc;
     }
 
     pub fn selections(&self) -> &[String] { &self.sel }
@@ -1093,6 +1194,8 @@ impl RoadRunner {
                 _ => return Err(format!("selection '{s}' is not available in time courses")),
             });
         }
+        // only pre-run values: the engine still gives one row per time point
+        if outs.is_empty() { outs.push(c.reg("time")?); }
         Ok(Plan { outs, cols })
     }
 
@@ -1560,27 +1663,29 @@ impl RoadRunner {
     }
 
     /// (unscaled CCC species x reactions, unscaled FCC, v, [S]) at steady state (model left there).
-    fn mca(&mut self) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<String>), String> {
+    /// (concentration, flux) unscaled control coefficients; `flux`: the flux ones too (else empty).
+    fn mca(&mut self, flux: bool) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<String>), String> {
         let ids = self.floating_ids();
         let cfg = ss::SsCfg::of(&self.ss)?;
         let c = self.core_mut()?;
         c.need_mca()?;
         c.solve(&cfg)?;
         let (ns, nr) = (c.m.ns, c.m.nr);
-        let (mut e, mut uc, mut uf, mut cc, mut fc, mut el) = (vec![0.0; nr * ns], vec![0.0; ns * nr], vec![0.0; nr * nr], vec![0.0; ns * nr], vec![0.0; nr * nr], vec![0.0; nr * ns]);
+        let (mut e, mut uc, mut uf) = (vec![0.0; nr * ns], vec![0.0; ns * nr], vec![0.0; if flux { nr * nr } else { 0 }]);
+        let (mut cc, mut fc, mut el) = (vec![], vec![], vec![]); // the scaled ones are not used here
         if !c.m.mca(&mut c.q, &mut e, &mut uc, &mut uf, &mut cc, &mut fc, &mut el) { return Err("MCA: singular Jacobian".into()); }
         let st: Vec<Option<usize>> = ids.iter().map(|s| c.sp[c.fids().iter().position(|x| x == s).unwrap()]).collect();
         let v: Vec<f64> = c.rx.iter().map(|&r| c.q.v[r]).collect();
         let s: Vec<f64> = st.iter().map(|&j| j.map_or(1.0, |j| c.q.s[j])).collect();
         let (uc, uf) = (&uc, &uf);
-        let ucc = st.iter().flat_map(|&i| c.rx.iter().map(move |&r| i.map_or(0.0, |i| uc[i * nr + r]))).collect();
-        let ufc = c.rx.iter().flat_map(|&i| c.rx.iter().map(move |&r| uf[i * nr + r])).collect();
+        let ucc = if flux { vec![] } else { st.iter().flat_map(|&i| c.rx.iter().map(move |&r| i.map_or(0.0, |i| uc[i * nr + r]))).collect() };
+        let ufc = if flux { c.rx.iter().flat_map(|&i| c.rx.iter().map(move |&r| uf[i * nr + r])).collect() } else { vec![] };
         Ok((ucc, ufc, v, s, ids))
     }
 
     /// Concentration control coefficients (floating species x reactions) at steady state.
     pub fn cc_matrix(&mut self, scaled: bool) -> Result<Matrix, String> {
-        let (mut uc, _, v, s, ids) = self.mca()?;
+        let (mut uc, _, v, s, ids) = self.mca(false)?;
         let nr = v.len();
         if scaled { for i in 0..s.len() { for j in 0..nr { if uc[i * nr + j] != 0.0 { uc[i * nr + j] *= v[j] / s[i]; } } } }
         Ok(Matrix::new(ids, self.reaction_ids(), uc))
@@ -1589,7 +1694,7 @@ impl RoadRunner {
     /// Flux control coefficients (reactions x reactions) at steady state; scaled rows of fluxes
     /// below the flux threshold are 0.
     pub fn fcc_matrix(&mut self, scaled: bool) -> Result<Matrix, String> {
-        let (_, mut uf, v, _, _) = self.mca()?;
+        let (_, mut uf, v, _, _) = self.mca(true)?;
         let nr = v.len();
         if scaled {
             for i in 0..nr { for j in 0..nr {

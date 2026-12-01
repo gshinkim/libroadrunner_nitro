@@ -11,8 +11,8 @@
 //! the last bit, whatever the number of threads. Intervals are the (1 - level) / 2 and (1 + level) / 2 quantiles
 //! of the successful replicates' estimates (linear interpolation), on the parameters' scales.
 use super::global::{normal, stream, Cost};
-use super::lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective};
-use super::optimize::{Local, Method, Progress};
+use super::lbfgsb::{LbfgsbOptions, Objective};
+use super::optimize::{in_pool, run_local, Local, Method, Progress};
 use super::problem::{Data, Noise, Problem};
 use super::trf::{Residuals, Status, TrfOptions};
 use rayon::prelude::*;
@@ -151,23 +151,16 @@ pub fn bootstrap(p: &Problem, theta: &[f64], o: &BootstrapOptions, progress: Opt
                 },
             };
             let w = Wrap { p, d: &d, stop: &stop };
-            let rep = if local == Local::NelderMead {
-                let no = super::nm::NmOptions { ftol: o.trf.ftol, xtol: o.trf.xtol, max_nfev: o.trf.max_nfev };
-                let t = super::nm::nelder_mead(&w, &x0, &lb, &ub, &no);
-                Replicate { x: t.x, nllh: if t.status == Status::Failed { f64::NAN } else { t.f }, status: t.status }
-            } else if local != Local::Lbfgsb {
-                let t = super::lm::least_squares(&w, &x0, &lb, &ub, &o.trf, local == Local::Lm);
-                let nllh = if t.status == Status::Failed { f64::NAN } else { p.evaluate_data(&t.x, false, false, Some(&d)).map_or(f64::NAN, |e| e.nllh) };
-                Replicate { x: t.x, nllh, status: t.status }
-            } else {
-                let t = lbfgsb(&w, &x0, &lb, &ub, &o.lbfgsb);
-                let status = match t.status {
-                    LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval,
-                    LbfgsbStatus::Gtol => Status::Gtol, LbfgsbStatus::Ftol => Status::Ftol,
-                    LbfgsbStatus::LineSearch => Status::LineSearch, LbfgsbStatus::Cancelled => Status::Cancelled,
-                };
-                Replicate { x: t.x, nllh: t.f, status }
+            let t = run_local(&w, local, &x0, &lb, &ub, &o.trf, &o.lbfgsb);
+            // a failed replicate has no objective (NaN), except L-BFGS-B's, reported as it ends; least squares: nllh
+            // from the objective itself on the replicate's data
+            let nllh = match local {
+                Local::Lbfgsb => t.f,
+                _ if t.status == Status::Failed => f64::NAN,
+                Local::NelderMead => t.f,
+                Local::Trf | Local::Lm => p.evaluate_data(&t.x, false, false, Some(&d)).map_or(f64::NAN, |e| e.nllh),
             };
+            let rep = Replicate { x: t.x, nllh, status: t.status };
             if let Some(cb) = progress {
                 let mut g = done.lock().unwrap();
                 g.0 += 1;
@@ -177,9 +170,7 @@ pub fn bootstrap(p: &Problem, theta: &[f64], o: &BootstrapOptions, progress: Opt
             rep
         }).collect()
     };
-    let replicates = if o.threads == 0 { run() } else {
-        rayon::ThreadPoolBuilder::new().num_threads(o.threads).build().map_err(|e| e.to_string())?.install(run)
-    };
+    let replicates = in_pool(o.threads, run)?;
     // Replicates used: every one that ended at a minimum. L-BFGS-B's "no further decrease along the search
     // direction" counts: started at the fit, it almost always means the minimum is reached to the precision of the
     // integrated objective (Boehm: 108 of 1000 replicates). Left out: no evaluable point, budget used up, cancelled.

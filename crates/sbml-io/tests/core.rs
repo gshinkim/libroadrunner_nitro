@@ -333,3 +333,26 @@ fn numbers_are_written_as_sbml_writes_them() {
     assert_eq!(fmt_f64(f64::NEG_INFINITY), "-INF");
     assert_eq!(fmt_f64(f64::NAN), "NaN");
 }
+
+#[test]
+fn deeply_nested_math_is_an_error_not_a_stack_overflow() {
+    // Each <apply> level is a few stack frames: unbounded nesting overflowed the stack and killed the process.
+    // Above the limit (1000 levels) it is a read error; at the limit it reads.
+    let doc = |n: usize| {
+        let body = format!("{}<cn>1</cn>{}", "<apply><minus/>".repeat(n), "</apply>".repeat(n));
+        format!(
+            r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model><listOfParameters><parameter id="p" constant="false"/></listOfParameters>
+    <listOfRules><assignmentRule variable="p">
+      <math xmlns="http://www.w3.org/1998/Math/MathML">{body}</math>
+    </assignmentRule></listOfRules></model></sbml>"#
+        )
+    };
+    // A thread with room for the unoptimised build's frames (~8 KB per level), so 1001 levels fail as an error
+    // before the fix rather than as an overflow.
+    let run = |n: usize| std::thread::Builder::new().stack_size(64 << 20).spawn(move || read(&doc(n)).map(|_| ()))
+        .unwrap().join().unwrap();
+    assert!(run(999).is_ok());
+    let e = run(1001).unwrap_err();
+    assert!(e[0].message.contains("nested more than 1000"), "{e:?}");
+}

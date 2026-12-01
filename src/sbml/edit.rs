@@ -515,6 +515,39 @@ pub fn get_kinetic_law(sbml: &str, id: &str) -> R {
     Ok(r.kinetic_law.as_ref().and_then(|k| k.math.as_ref()).map(formula).unwrap_or_default())
 }
 
+// ---------------------------------------------------------------- queries
+
+fn read_model(sbml: &str) -> R<Model> { read_doc(sbml)?.model.ok_or_else(|| "the document has no model".into()) }
+
+/// getModelName: the model's name, else its id ("" if neither).
+pub fn get_model_name(sbml: &str) -> R {
+    let m = read_model(sbml)?;
+    Ok(m.name.or(m.id).unwrap_or_default())
+}
+
+/// getModelId ("" if none).
+pub fn get_model_id(sbml: &str) -> R { Ok(read_model(sbml)?.id.unwrap_or_default()) }
+
+/// Variables of the assignment rules, in document order.
+pub fn get_assignment_rule_ids(sbml: &str) -> R<Vec<String>> {
+    Ok(read_model(sbml)?.rules.into_iter().filter_map(|r| match r { Rule::Assignment { variable, .. } => Some(variable), _ => None }).collect())
+}
+
+/// Symbols of the initial assignments, in document order.
+pub fn get_initial_assignment_ids(sbml: &str) -> R<Vec<String>> {
+    Ok(read_model(sbml)?.initial_assignments.into_iter().map(|a| a.symbol).collect())
+}
+
+fn find_species(m: Model, id: &str) -> R<Species> { m.species.into_iter().find(|s| s.id == id).ok_or(format!("no species '{id}'")) }
+
+/// getHasOnlySubstanceUnits of species `id` (false when not written).
+pub fn get_has_only_substance_units(sbml: &str, id: &str) -> R<bool> {
+    Ok(find_species(read_model(sbml)?, id)?.has_only_substance_units.unwrap_or(false))
+}
+
+/// The compartment of species `id`.
+pub fn get_species_compartment(sbml: &str, id: &str) -> R { Ok(find_species(read_model(sbml)?, id)?.compartment) }
+
 // ---------------------------------------------------------------- parameters, compartments
 
 /// addParameter (constant="false", as upstream)
@@ -866,5 +899,18 @@ mod tests {
         assert!(model(&remove_event(&s, "E1").unwrap()).events.is_empty());
         assert!(remove_event(M, "E1").is_err());
         assert!(validate_current_sbml(M).is_ok());
+    }
+
+    #[test]
+    fn queries() {
+        assert_eq!((get_model_name(M).unwrap(), get_model_id(M).unwrap()), ("m".to_string(), "m".to_string()));
+        // single-quoted attributes, which the Python regexes missed
+        let q = M.replacen(r#"<model id="m">"#, "<model id='m' name='Model M'>", 1).replacen(r#"hasOnlySubstanceUnits="false""#, "hasOnlySubstanceUnits='true'", 1);
+        assert_eq!(get_model_name(&q).unwrap(), "Model M");
+        assert_eq!((get_has_only_substance_units(&q, "S1"), get_has_only_substance_units(M, "S1")), (Ok(true), Ok(false)));
+        assert_eq!(get_has_only_substance_units(M, "nope").unwrap_err(), "no species 'nope'");
+        assert_eq!(get_species_compartment(M, "S2").unwrap(), "C");
+        let s = add_initial_assignment(&add_assignment_rule(M, "k2", "2*k").unwrap(), "S2", "k").unwrap();
+        assert_eq!((get_assignment_rule_ids(&s).unwrap(), get_initial_assignment_ids(&s).unwrap()), (vec!["k2".to_string()], vec!["S2".to_string()]));
     }
 }

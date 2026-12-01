@@ -59,8 +59,8 @@ impl RoadRunner {
     /// The runtime SBML document with comp models flattened.
     fn doc(&self) -> Result<sbml_io::Document, String> {
         let text = self.runtime_sbml()?;
-        if text.contains("/comp/") {
-            return read_doc(&sbml_io::comp::flatten(text, self.base.as_deref())?);
+        if crate::sbml::comp::is_comp_document(text) {
+            return read_doc(&crate::sbml::comp::flatten(text, self.base.as_deref())?);
         }
         read_doc(text)
     }
@@ -156,6 +156,14 @@ impl RoadRunner {
             }
         }
         Ok(entries)
+    }
+
+    /// Whether some speciesReference in the runtime SBML has id `s` (a stoichiometry id can only be one of those).
+    pub(super) fn names_sref(&self, s: &str) -> Result<bool, String> {
+        let c = self.core()?;
+        if let Some(ids) = c.sref_ids.get() { return Ok(ids.contains(s)); }
+        let ids: HashSet<String> = self.srefs()?.into_iter().filter_map(|r| r.id).collect();
+        Ok(c.sref_ids.get_or_init(|| ids).contains(s))
     }
 
     pub fn stoichiometry_ids(&self) -> Result<Vec<String>, String> {
@@ -256,7 +264,7 @@ impl RoadRunner {
         if let Some(id) = &s.id {
             let c = self.core()?;
             if c.info.rate_rule_ids.contains(id) {
-                self.set_value(id, value)?;
+                self.set_symbol(id, value)?;
                 return Ok(1);
             }
             if c.info.rule_vars.contains(id) { return Err(format!("'{id}' is governed by an assignment rule")); }
@@ -271,7 +279,8 @@ impl RoadRunner {
             doc.model.as_mut().unwrap().initial_assignments.retain(|a| &a.symbol != id);
         }
         let text = sbml_io::write(&doc);
-        let mut core = self.recompile_stoich(&text)?;
+        let src = self.core()?.src.clone();
+        let mut core = self.build(&src, Some(&text), Carry::Stoich)?;
         let old = self.core_mut()?;
         let (prev, pending) = old.m.event_state(&old.w);
         core.m.set_event_state(&mut core.w, prev, pending)?;
@@ -287,27 +296,10 @@ impl RoadRunner {
         Ok(1)
     }
 
-    fn recompile_stoich(&self, text: &str) -> Result<Core, String> {
-        let old = self.core()?;
-        let sizes: Vec<_> = old.cconst.iter().filter_map(|id| {
-            let i = *old.kpos.get(id)?;
-            (old.x[i] != old.x0[i]).then(|| (id.clone(), old.x[i]))
-        }).collect();
-        let (model, info, compiled) = compile(text, self.base.as_deref(), &sizes)?;
-        let mut core = Core::new(model, info, old.nss, &compiled)?;
-        for (j, key) in core.keys.iter().enumerate() {
-            if let Some(&i) = old.kpos.get(key) {
-                (core.x0[j], core.xi[j], core.x[j]) = (old.x0[i], old.xi[i], old.x[i]);
-            }
-        }
-        core.t = old.t;
-        core.fresh = old.fresh;
-        Ok(core)
-    }
-
     pub(super) fn reset_stoichiometry(&mut self) -> Result<(), String> {
         if self.core()?.stoich_edit.is_some() {
-            self.c = Some(self.recompile_stoich(&self.sbml)?);
+            let src = self.core()?.src.clone();
+            self.c = Some(self.build(&src, None, Carry::Stoich)?);
         }
         Ok(())
     }
@@ -492,7 +484,9 @@ impl RoadRunner {
         crate::rand::seed(seed);
         if self.c.is_some() {
             if self.sbml.contains("/distrib/") {
-                self.rebuild(None)?;
+                let src = self.core()?.src.clone();
+                let c = self.build(&src, None, Carry::Fresh)?;
+                self.install(c)?;
             } else {
                 let c = self.core_mut()?;
                 c.xi.clone_from(&c.x0);
@@ -523,7 +517,7 @@ impl RoadRunner {
         if level == 0 { return Ok(text); }
         let mut doc = read_doc(&text)?;
         let version = if version == 0 { doc.version } else { version };
-        let comp = text.contains("/comp/");
+        let comp = crate::sbml::comp::is_comp_document(&text);
         let same_version = (level, version) == (doc.level, doc.version);
         let external = comp && text.contains("externalModelDefinition");
         if same_version && !external { return Ok(text); }
@@ -534,7 +528,7 @@ impl RoadRunner {
             if !same_version && external {
                 return Err(format!("Error converting SBML to level {level} version {version}: external model definitions"));
             }
-            let flattened = sbml_io::comp::flatten(&text, self.base.as_deref())?;
+            let flattened = crate::sbml::comp::flatten(&text, self.base.as_deref())?;
             if same_version { return Ok(flattened); }
             doc = read_doc(&flattened)?;
         }

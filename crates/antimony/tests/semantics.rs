@@ -561,3 +561,12 @@ fn core_subset_classifies_every_symbol() {
         }
     }
 }
+
+#[test]
+fn dotted_name_needs_a_submodule() {
+    // Local patch 5a4099b (crates/UPSTREAM): `a.b` with no submodule `a` is an error, as in libAntimony,
+    // not a new parameter called "a.b".
+    let r = a("x.k = 2; J: A -> B; x.k*A; A = 1; B = 0");
+    assert!(r.has(Code::UndefinedSymbol), "{}", r.0.diagnostics);
+    assert_eq!(r.message(Code::UndefinedSymbol), "'k' is not a subvariable of 'x'");
+}

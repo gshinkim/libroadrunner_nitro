@@ -82,8 +82,46 @@ impl Method {
 }
 
 impl FitOptions {
+    /// ftol set by the caller: every local method's (unset, L-BFGS-B keeps its own 1e-12).
+    pub fn set_ftol(&mut self, v: f64) { (self.trf.ftol, self.lbfgsb.ftol) = (v, v); }
+    /// gtol set by the caller: every local method's.
+    pub fn set_gtol(&mut self, v: f64) { (self.trf.gtol, self.lbfgsb.gtol) = (v, v); }
+    /// The evaluations allowed per local start, whichever local method the problem uses.
+    pub fn set_max_nfev(&mut self, v: usize) { (self.trf.max_nfev, self.lbfgsb.max_fev) = (v, v); }
     /// Nelder-Mead's settings: the shared ftol, xtol and max_nfev (0: 2000 evaluations per parameter).
-    pub fn nm(&self) -> super::nm::NmOptions { super::nm::NmOptions { ftol: self.trf.ftol, xtol: self.trf.xtol, max_nfev: self.trf.max_nfev } }
+    pub fn nm(&self) -> super::nm::NmOptions { nm_options(&self.trf) }
+}
+
+fn nm_options(t: &TrfOptions) -> super::nm::NmOptions { super::nm::NmOptions { ftol: t.ftol, xtol: t.xtol, max_nfev: t.max_nfev } }
+
+/// One local run, whatever the method: the final point, the method's own final objective (NaN for least squares,
+/// whose cost leaves out the objective's constant terms), evaluations, iterations and why it stopped.
+pub(super) struct LocalRun { pub x: Vec<f64>, pub f: f64, pub nfev: usize, pub njev: usize, pub nit: usize, pub status: Status }
+
+/// Run the local method `local` on `a` from x0 within [lb, ub], for fit, profile and bootstrap alike: trf and lm
+/// take `trf`, L-BFGS-B takes `lbfgsb`, Nelder-Mead takes trf's ftol, xtol and max_nfev.
+pub(super) fn run_local<A: Residuals + Objective + Cost>(a: &A, local: Local, x0: &[f64], lb: &[f64], ub: &[f64],
+                                                        trf: &TrfOptions, lbfgsb_o: &LbfgsbOptions) -> LocalRun {
+    match local {
+        Local::Trf | Local::Lm => {
+            let r = least_squares_fit(a, x0, lb, ub, trf, local == Local::Lm);
+            LocalRun { x: r.x, f: f64::NAN, nfev: r.nfev, njev: r.njev, nit: r.nit, status: r.status }
+        }
+        Local::Lbfgsb => {
+            let r = lbfgsb(a, x0, lb, ub, lbfgsb_o);
+            let status = match r.status {
+                LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval,
+                LbfgsbStatus::Gtol => Status::Gtol, LbfgsbStatus::Ftol => Status::Ftol,
+                LbfgsbStatus::LineSearch => Status::LineSearch, LbfgsbStatus::Cancelled => Status::Cancelled,
+            };
+            // every evaluation gives the gradient too
+            LocalRun { x: r.x, f: r.f, nfev: r.nfev, njev: r.nfev, nit: r.nit, status }
+        }
+        Local::NelderMead => {
+            let r = nelder_mead(a, x0, lb, ub, &nm_options(trf));
+            LocalRun { x: r.x, f: r.f, nfev: r.nfev, njev: 0, nit: r.nit, status: r.status }
+        }
+    }
 }
 
 /// Per-evaluation progress of the local starts: (start index, evaluations of that start so far, objective of this
@@ -105,9 +143,10 @@ impl Watch<'_> {
     }
 }
 
-struct Nllh<'a> { p: &'a Problem, w: Watch<'a> }
+/// The problem seen by one local start: every evaluation counted and reported (Watch).
+struct Watched<'a> { p: &'a Problem, w: Watch<'a> }
 
-impl Objective for Nllh<'_> {
+impl Objective for Watched<'_> {
     fn eval(&self, x: &[f64]) -> Option<(f64, Vec<f64>)> {
         self.w.note(self.p.evaluate(x, true, false), |e| e.nllh).map(|e| (e.nllh, e.grad))
     }
@@ -194,7 +233,7 @@ fn distinct(members: &[(Vec<f64>, f64)], lb: &[f64], ub: &[f64], n: usize, sep: 
     out
 }
 
-fn in_pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> Result<T, String> {
+pub(super) fn in_pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> Result<T, String> {
     if threads == 0 { Ok(f()) } else { Ok(rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| e.to_string())?.install(f)) }
 }
 
@@ -206,17 +245,12 @@ impl FitResult {
 /// running finish their current iteration and keep their best point.
 pub type Progress<'a> = &'a (dyn Fn(usize, usize, f64) -> bool + Sync);
 
-/// The objective alone, for Nelder-Mead.
-struct NllhCost<'a> { p: &'a Problem, w: Watch<'a> }
-
-impl Cost for NllhCost<'_> {
+impl Cost for Watched<'_> {
     fn f(&self, x: &[f64]) -> Option<f64> { self.w.note(self.p.evaluate(x, false, false), |e| e.nllh).map(|e| e.nllh) }
     fn cancel(&self, _nfev: usize, _best: f64) -> bool { self.w.stop.load(Ordering::Relaxed) }
 }
 
-struct Lsq<'a> { p: &'a Problem, w: Watch<'a> }
-
-impl Residuals for Lsq<'_> {
+impl Residuals for Watched<'_> {
     fn res(&self, x: &[f64]) -> Option<Vec<f64>> { self.w.note(self.p.evaluate_residuals(x, None), |e| e.nllh).map(|e| e.res) }
     fn res_jac(&self, x: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
         self.w.note(self.p.evaluate(x, false, true), |e| e.nllh).map(|e| (e.res, e.jac))
@@ -265,7 +299,7 @@ pub fn fit_observed(p: &Problem, o: &FitOptions, progress: Option<Progress>, on_
             s
         }
         Some(g) => {
-            let budget = if o.global_opts.max_evals == 0 { (1000 * n).max(10_000) } else { o.global_opts.max_evals };
+            let budget = o.global_opts.budget(n);
             let cost = NllhOnly { p, stop: &stop, progress, budget };
             let init: Vec<Vec<f64>> = o.x0.iter().cloned().collect();
             let gr = in_pool(o.threads, || minimize(&cost, g, &lb, &ub, &init, o.seed, &o.global_opts))??;
@@ -287,23 +321,14 @@ pub fn fit_observed(p: &Problem, o: &FitOptions, progress: Option<Progress>, on_
         starts.par_iter().enumerate().map(|(i, x0)| {
             let s = if stop.load(Ordering::Relaxed) {
                 StartResult { start: i, x0: x0.clone(), x: x0.clone(), nllh: f64::INFINITY, nfev: 0, njev: 0, nit: 0, status: Status::Cancelled }
-            } else if local == Local::NelderMead {
-                let r = nelder_mead(&NllhCost { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.nm());
-                StartResult { start: i, x0: x0.clone(), x: r.x, nllh: r.f, nfev: r.nfev, njev: 0, nit: r.nit, status: r.status }
-            } else if local != Local::Lbfgsb {
-                let r = least_squares_fit(&Lsq { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.trf, local == Local::Lm);
-                // nllh from the objective itself (cost + the constant terms)
-                let nllh = if r.status == Status::Failed { f64::INFINITY } else { p.evaluate(&r.x, false, false).map_or(f64::INFINITY, |e| e.nllh) };
-                StartResult { start: i, x0: x0.clone(), x: r.x, nllh, nfev: r.nfev, njev: r.njev, nit: r.nit, status: r.status }
             } else {
-                let r = lbfgsb(&Nllh { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } }, x0, &lb, &ub, &o.lbfgsb);
-                let status = match r.status {
-                    LbfgsbStatus::Failed => Status::Failed, LbfgsbStatus::MaxIter | LbfgsbStatus::MaxEval => Status::MaxEval,
-                    LbfgsbStatus::Gtol => Status::Gtol, LbfgsbStatus::Ftol => Status::Ftol,
-                    LbfgsbStatus::LineSearch => Status::LineSearch, LbfgsbStatus::Cancelled => Status::Cancelled,
+                let w = Watched { p, w: Watch { start: i, n: AtomicUsize::new(0), on_eval, stop: &stop } };
+                let r = run_local(&w, local, x0, &lb, &ub, &o.trf, &o.lbfgsb);
+                // least squares: nllh from the objective itself (cost + the constant terms)
+                let nllh = if !matches!(local, Local::Trf | Local::Lm) { r.f } else if r.status == Status::Failed { f64::INFINITY } else {
+                    p.evaluate(&r.x, false, false).map_or(f64::INFINITY, |e| e.nllh)
                 };
-                // every evaluation gives the gradient too
-                StartResult { start: i, x0: x0.clone(), x: r.x, nllh: r.f, nfev: r.nfev, njev: r.nfev, nit: r.nit, status }
+                StartResult { start: i, x0: x0.clone(), x: r.x, nllh, nfev: r.nfev, njev: r.njev, nit: r.nit, status: r.status }
             };
             if let Some(cb) = progress {
                 let mut d = done.lock().unwrap();

@@ -9,6 +9,7 @@ import pytest
 
 import roadrunner_nitro as rn
 from roadrunner_nitro import fit
+from roadrunner_nitro.roadrunner import RoadRunnerError
 
 MODEL = """
 model m
@@ -536,6 +537,58 @@ def test_fit_model_problem_carries_the_estimated_error():
     assert g.result.best_value == pytest.approx(g.problem.objective(g.result.best), rel=1e-12)
 
 
+def test_fit_model_error_not_estimable():
+    # sigma estimated from as many points as parameters: no error estimate, so no intervals (not those of sigma = 1)
+    r = fit.fit_model(SIMPLE, {'time': T10[[2, 5]], 'S1': Y10[[2, 5]]}, ['k1', 'k2'])
+    assert np.isnan(r.sigma)
+    assert all(np.isnan(lo) and np.isnan(hi) for lo, hi in r.intervals.values()), r.intervals
+    # nor any other precision taken from sigma = 1: Fisher sd, bounds and covariance, the standard errors, the
+    # standardized residuals and the bands are NaN, with their usual shapes (the fit, x and corr do not need sigma)
+    f = r.fisher
+    for a in (f.sd, f.lower, f.upper, f.cov):
+        assert a.shape in ((2,), (2, 2)) and np.isnan(a).all(), f
+    assert np.isfinite(f.x).all() and np.isnan(f.lower_linear).all() and np.isnan(f.upper_linear).all()
+    assert set(r.stderr) == {'k1', 'k2'} and all(np.isnan(v) for v in r.stderr.values()), r.stderr
+    assert np.isnan(r.residuals(standardized=True)['S1']).all()
+    assert np.isfinite(r.residuals()['S1']).all()
+    lb = r.prediction_bands(points=5)
+    assert lb.value.shape == lb.sd.shape == lb.lower.shape == lb.upper.shape == (5, 1)
+    assert np.isfinite(lb.value).all() and np.isnan(lb.sd).all() and np.isnan(lb.lower).all() and np.isnan(lb.upper).all()
+    bb = r.prediction_bands(method='bootstrap', points=5, n_bootstrap=8)
+    assert bb.lower.shape == bb.upper.shape == (5, 1) and np.isnan(bb.lower).all() and np.isnan(bb.upper).all()
+
+
+def test_fit_model_error_estimable_unchanged():
+    # n > k, or sigma given: the sigma-dependent quantities are finite (the n <= k case above does not touch them)
+    for sigma in (None, 0.5):
+        r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=sigma)
+        assert np.isfinite(r.fisher.sd).all() and np.isfinite(r.fisher.cov).all()
+        assert all(np.isfinite(v) for v in r.stderr.values())
+        assert np.isfinite(r.residuals(standardized=True)['S1']).all()
+        lb = r.prediction_bands(points=5)
+        assert np.isfinite(lb.lower).all() and (lb.upper[1:] > lb.lower[1:]).all()
+
+
+def test_bad_input_one_exception_class():
+    # bad input raises roadrunner_nitro.RoadRunnerError from fit, profile and bootstrap alike: a ValueError (as fit
+    # and bootstrap raised) and a RuntimeError (as profile raised)
+    p = problem(noise=0.05)
+    best = p.fit(n_starts=2, seed=1).best
+    calls = [lambda: p.profile(best, level=1.5), lambda: p.bootstrap(best, n=2, level=1.5),
+             lambda: p.fit(n_starts=2, x0=[1.0] * (len(best) + 1))]
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    calls += [lambda: q.fit(n_starts=2, method='lm'), lambda: q.profile([0.0], method='lm'),
+              lambda: q.bootstrap([0.0], n=2, method='lm')]
+    for c in calls:
+        with pytest.raises(RoadRunnerError) as e:
+            c()
+        assert isinstance(e.value, ValueError) and isinstance(e.value, RuntimeError)
+
+
 def test_fit_model_matches_curve_fit():
     so = pytest.importorskip('scipy.optimize')
     r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
@@ -597,6 +650,25 @@ def test_local_methods():
     r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], method='lm')
     r0 = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
     assert r.values['k1'] == pytest.approx(r0.values['k1'], rel=1e-5) and r.values['k2'] == pytest.approx(r0.values['k2'], rel=1e-5)
+
+
+def test_ftol_gtol_reach_lbfgsb():
+    # a problem that is not least squares fits with L-BFGS-B: ftol and gtol set by the caller stop it earlier,
+    # unset it keeps its own defaults (the same fit, to the last bit, as before they reached it)
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    q.add_parameter('k2', 'log10', 1e-3, 1e3, 1.0)
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    tight = q.fit(n_starts=3, seed=2)
+    loose = q.fit(n_starts=3, seed=2, ftol=1e-1, gtol=1e-1)
+    assert sum(loose.nfev) < sum(tight.nfev)
+    again = q.fit(n_starts=3, seed=2)
+    assert np.array_equal(again.value, tight.value) and np.array_equal(again.best, tight.best)
+    # least squares still takes them too
+    p = problem(noise=0.05)
+    assert sum(p.fit(n_starts=3, seed=1, ftol=1e-1, gtol=1e-1).nfev) < sum(p.fit(n_starts=3, seed=1).nfev)
 
 
 def test_threads_in_fit_model_and_model_fitter():
@@ -786,6 +858,13 @@ def test_prediction_bands_fit_model():
     np.testing.assert_allclose(bb.value[1:, 0], bl.value[1:, 0], atol=0.1 * np.max(w_lin))
     v, lo, hi = bl['S1']
     assert v is not None and lo.shape == (201,)
+    # the cached bootstrap is reused for the same arguments only: another seed makes a new one
+    b1 = r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=1)
+    cached = r.bootstrap_result
+    assert r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=1).upper.tolist() == b1.upper.tolist()
+    assert r.bootstrap_result is cached
+    b2 = r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=2)
+    assert r.bootstrap_result is not cached and not np.array_equal(b1.upper, b2.upper)
     with pytest.raises(ValueError, match='method'):
         r.prediction_bands(method='bogus')
     # against another variable (a formula model): bands over x

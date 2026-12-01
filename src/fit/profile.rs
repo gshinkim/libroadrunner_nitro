@@ -12,9 +12,9 @@
 //! delta / 10 (halved and retried when a step rises by more than twice that, doubled when by less than half),
 //! within [min_step, max_step] times the parameter's range. Walks (parameters x directions) are independent and
 //! run in parallel; each is deterministic, so the result does not depend on the number of threads.
-use super::lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective};
+use super::lbfgsb::{LbfgsbOptions, Objective};
 use super::global::Cost;
-use super::optimize::{normal_quantile, Local, Method, Progress};
+use super::optimize::{in_pool, normal_quantile, run_local, Local, Method, Progress};
 use super::problem::Problem;
 use super::trf::{Residuals, Status, TrfOptions};
 use rayon::prelude::*;
@@ -164,25 +164,9 @@ fn refit(p: &Problem, k: usize, v: f64, y0: &[f64], lb: &[f64], ub: &[f64], loca
         let x = f.full(y0);
         return p.evaluate(&x, false, false).ok().map(|e| (x, e.nllh));
     }
-    let y = match local {
-        Local::Trf | Local::Lm => {
-            let r = super::lm::least_squares(&f, y0, lb, ub, &o.trf, local == Local::Lm);
-            if r.status == Status::Failed { return None; }
-            r.x
-        }
-        Local::Lbfgsb => {
-            let r = lbfgsb(&f, y0, lb, ub, &o.lbfgsb);
-            if r.status == LbfgsbStatus::Failed { return None; }
-            r.x
-        }
-        Local::NelderMead => {
-            let no = super::nm::NmOptions { ftol: o.trf.ftol, xtol: o.trf.xtol, max_nfev: o.trf.max_nfev };
-            let r = super::nm::nelder_mead(&f, y0, lb, ub, &no);
-            if r.status == Status::Failed { return None; }
-            r.x
-        }
-    };
-    let x = f.full(&y);
+    let r = run_local(&f, local, y0, lb, ub, &o.trf, &o.lbfgsb);
+    if r.status == Status::Failed { return None; }
+    let x = f.full(&r.x);
     let e = p.evaluate(&x, false, false).ok()?;
     e.nllh.is_finite().then_some((x, e.nllh))
 }
@@ -280,9 +264,7 @@ pub fn profile(p: &Problem, theta: &[f64], o: &ProfileOptions, progress: Option<
             r
         }).collect()
     };
-    let walks = if o.threads == 0 { run() } else {
-        rayon::ThreadPoolBuilder::new().num_threads(o.threads).build().map_err(|e| e.to_string())?.install(run)
-    };
+    let walks = in_pool(o.threads, run)?;
     let ids = p.free_ids();
     let mut better: Option<(f64, Vec<f64>)> = None;
     let mut params = vec![];

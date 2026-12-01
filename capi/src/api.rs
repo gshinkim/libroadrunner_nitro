@@ -5,7 +5,7 @@
 use crate::types::*;
 use crate::{has_error, last_error_ptr, set_error};
 use libc::{c_char, c_int, c_uint};
-use roadrunner_nitro::rr::{Matrix, RoadRunner, Solver, Value, INTEGRATORS, STEADY_STATE_SOLVERS};
+use roadrunner_nitro::rr::{Matrix, RoadRunner, Solver, Symbols, Value, INTEGRATORS, STEADY_STATE_SOLVERS};
 use roadrunner_nitro::sbml::edit;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -406,8 +406,6 @@ fn groups(v: Vec<(String, Vec<String>)>) -> Vec<L> { v.into_iter().map(|(n, i)| 
 fn idx(i: c_int, n: usize, what: &str) -> R<usize> {
     usize::try_from(i).ok().filter(|&i| i < n).ok_or_else(|| format!("Index in {what} out of range: [{i}]"))
 }
-
-fn conc(ids: Vec<String>) -> Vec<String> { ids.into_iter().map(|s| format!("[{s}]")).collect() }
 
 // ---------------------------------------------------------------- instances
 
@@ -1104,26 +1102,26 @@ pub unsafe extern "C" fn getRatesOfChange(handle: RRHandle) -> *mut RRVector {
     wm(handle, null_mut(), |rr| { let v = rr.rates_of_change()?; Ok(if v.is_empty() { null_mut() } else { vector(&v) }) })
 }
 
-/// The value of selection `fmt(ids[index])`.
-fn by_index(rr: &mut RoadRunner, ids: Vec<String>, index: c_int, f: &str, what: &str) -> R<f64> {
-    let i = idx(index, ids.len(), what)?;
-    rr.get_value(&f.replace("{}", &ids[i]))
+/// The value of selection `sels[index]`.
+fn by_index(rr: &mut RoadRunner, sels: Vec<String>, index: c_int, what: &str) -> R<f64> {
+    let i = idx(index, sels.len(), what)?;
+    rr.get_value(&sels[i])
 }
 
-fn set_by_index(rr: &mut RoadRunner, ids: Vec<String>, index: c_int, f: &str, what: &str, v: f64) -> R<bool> {
-    let i = idx(index, ids.len(), what)?;
-    rr.set_value(&f.replace("{}", &ids[i]), v)?;
+fn set_by_index(rr: &mut RoadRunner, sels: Vec<String>, index: c_int, what: &str, v: f64) -> R<bool> {
+    let i = idx(index, sels.len(), what)?;
+    rr.set_value(&sels[i], v)?;
     Ok(true)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn setBoundarySpeciesByIndex(handle: RRHandle, index: c_uint, value: f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.boundary_ids(); set_by_index(rr, ids, index.min(i32::MAX as u32) as c_int, "[{}]", "setBoundarySpeciesByIndex", value) })
+    wm(handle, false, |rr| { let ids = rr.boundary_concentration_ids(); set_by_index(rr, ids, index.min(i32::MAX as u32) as c_int, "setBoundarySpeciesByIndex", value) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn getBoundarySpeciesByIndex(handle: RRHandle, index: c_int, value: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.boundary_ids(); out(value, by_index(rr, ids, index, "[{}]", "getBoundarySpeciesByIndex")?) })
+    wm(handle, false, |rr| { let ids = rr.boundary_concentration_ids(); out(value, by_index(rr, ids, index, "getBoundarySpeciesByIndex")?) })
 }
 
 /// Initial concentration of floating species `index`, then reset() (parameters keep their values).
@@ -1140,64 +1138,64 @@ pub unsafe extern "C" fn setFloatingSpeciesInitialConcentrationByIndex(handle: R
 /// Out of range is an error (upstream returns true without writing *value).
 #[no_mangle]
 pub unsafe extern "C" fn getFloatingSpeciesInitialConcentrationByIndex(handle: RRHandle, index: c_int, value: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.floating_ids(); out(value, by_index(rr, ids, index, "init([{}])", "getFloatingSpeciesInitialConcentrationByIndex")?) })
+    wm(handle, false, |rr| { let ids = rr.floating_init_ids(); out(value, by_index(rr, ids, index, "getFloatingSpeciesInitialConcentrationByIndex")?) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn setFloatingSpeciesByIndex(handle: RRHandle, index: c_int, value: f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.floating_ids(); set_by_index(rr, ids, index, "[{}]", "setFloatingSpeciesByIndex", value) })
+    wm(handle, false, |rr| { let ids = rr.floating_concentration_ids(); set_by_index(rr, ids, index, "setFloatingSpeciesByIndex", value) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn getFloatingSpeciesByIndex(handle: RRHandle, index: c_int, value: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.floating_ids(); out(value, by_index(rr, ids, index, "[{}]", "getFloatingSpeciesByIndex")?) })
+    wm(handle, false, |rr| { let ids = rr.floating_concentration_ids(); out(value, by_index(rr, ids, index, "getFloatingSpeciesByIndex")?) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn setGlobalParameterByIndex(handle: RRHandle, index: c_int, value: f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.global_parameter_ids(); set_by_index(rr, ids, index, "{}", "setGlobalParameterByIndex", value) })
+    wm(handle, false, |rr| { let ids = rr.global_parameter_ids(); set_by_index(rr, ids, index, "setGlobalParameterByIndex", value) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn getGlobalParameterByIndex(handle: RRHandle, index: c_int, value: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.global_parameter_ids(); out(value, by_index(rr, ids, index, "{}", "getGlobalParameterByIndex")?) })
+    wm(handle, false, |rr| { let ids = rr.global_parameter_ids(); out(value, by_index(rr, ids, index, "getGlobalParameterByIndex")?) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn getCompartmentByIndex(handle: RRHandle, index: c_int, value: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.compartment_ids(); out(value, by_index(rr, ids, index, "{}", "getCompartmentByIndex")?) })
+    wm(handle, false, |rr| { let ids = rr.compartment_ids(); out(value, by_index(rr, ids, index, "getCompartmentByIndex")?) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn setCompartmentByIndex(handle: RRHandle, index: c_int, value: f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.compartment_ids(); set_by_index(rr, ids, index, "{}", "setCompartmentByIndex", value) })
+    wm(handle, false, |rr| { let ids = rr.compartment_ids(); set_by_index(rr, ids, index, "setCompartmentByIndex", value) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn getReactionRate(handle: RRHandle, index: c_int, rate: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.reaction_ids(); out(rate, by_index(rr, ids, index, "{}", "getReactionRate")?) })
+    wm(handle, false, |rr| { let ids = rr.reaction_ids(); out(rate, by_index(rr, ids, index, "getReactionRate")?) })
 }
 
 /// Amount rate of change of floating species `index` (as upstream).
 #[no_mangle]
 pub unsafe extern "C" fn getRateOfChange(handle: RRHandle, index: c_int, value: *mut f64) -> bool {
-    wm(handle, false, |rr| { let ids = rr.floating_ids(); out(value, by_index(rr, ids, index, "{}'", "getRateOfChange")?) })
+    wm(handle, false, |rr| { let ids = rr.floating_rate_ids(); out(value, by_index(rr, ids, index, "getRateOfChange")?) })
 }
 
-/// Set the first len(vec) values of `ids` (selection format `f`).
-fn set_all(rr: &mut RoadRunner, ids: Vec<String>, v: &[f64], f: &str) -> R<()> {
-    if v.len() > ids.len() { return Err(format!("{} values for {} species", v.len(), ids.len())); }
-    ids.iter().zip(v).try_for_each(|(s, &x)| rr.set_value(&f.replace("{}", s), x))
+/// Set the first len(vec) values of selections `sels`.
+fn set_all(rr: &mut RoadRunner, sels: Vec<String>, v: &[f64]) -> R<()> {
+    if v.len() > sels.len() { return Err(format!("{} values for {} species", v.len(), sels.len())); }
+    sels.iter().zip(v).try_for_each(|(s, &x)| rr.set_value(s, x))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn setFloatingSpeciesConcentrations(handle: RRHandle, vec: *mut RRVector) -> bool {
-    wm(handle, false, |rr| { let ids = rr.floating_ids(); set_all(rr, ids, &vec_arg(vec)?, "[{}]")?; Ok(true) })
+    wm(handle, false, |rr| { let ids = rr.floating_concentration_ids(); set_all(rr, ids, &vec_arg(vec)?)?; Ok(true) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn setBoundarySpeciesConcentrations(handle: RRHandle, vec: *mut RRVector) -> bool {
-    wm(handle, false, |rr| { let ids = rr.boundary_ids(); set_all(rr, ids, &vec_arg(vec)?, "[{}]")?; Ok(true) })
+    wm(handle, false, |rr| { let ids = rr.boundary_concentration_ids(); set_all(rr, ids, &vec_arg(vec)?)?; Ok(true) })
 }
 
 /// changeInitialConditions: initial and current concentrations of the first len(vec) floating
@@ -1208,7 +1206,8 @@ pub unsafe extern "C" fn setFloatingSpeciesInitialConcentrations(handle: RRHandl
         let (ids, v) = (rr.floating_ids(), vec_arg(vec)?);
         if v.len() > ids.len() { return Err(format!("{} values for {} species", v.len(), ids.len())); }
         for (s, &x) in ids.iter().zip(&v) { rr.set_init(s, true, x)?; }
-        set_all(rr, ids, &v, "[{}]")?;
+        let sels = rr.floating_concentration_ids();
+        set_all(rr, sels, &v)?;
         Ok(true)
     })
 }
@@ -1216,13 +1215,13 @@ pub unsafe extern "C" fn setFloatingSpeciesInitialConcentrations(handle: RRHandl
 /// Sets the floating species concentrations (they stay), returns the reaction rates.
 #[no_mangle]
 pub unsafe extern "C" fn getReactionRatesEx(handle: RRHandle, vec: *mut RRVector) -> *mut RRVector {
-    wm(handle, null_mut(), |rr| { let ids = rr.floating_ids(); set_all(rr, ids, &vec_arg(vec)?, "[{}]")?; Ok(vector(&rr.reaction_rates()?)) })
+    wm(handle, null_mut(), |rr| { let ids = rr.floating_concentration_ids(); set_all(rr, ids, &vec_arg(vec)?)?; Ok(vector(&rr.reaction_rates()?)) })
 }
 
 /// Sets the floating species concentrations (they stay), returns getRatesOfChange.
 #[no_mangle]
 pub unsafe extern "C" fn getRatesOfChangeEx(handle: RRHandle, vec: *mut RRVector) -> *mut RRVector {
-    wm(handle, null_mut(), |rr| { let ids = rr.floating_ids(); set_all(rr, ids, &vec_arg(vec)?, "[{}]")?; Ok(vector(&rr.rates_of_change()?)) })
+    wm(handle, null_mut(), |rr| { let ids = rr.floating_concentration_ids(); set_all(rr, ids, &vec_arg(vec)?)?; Ok(vector(&rr.rates_of_change()?)) })
 }
 
 /// The engine evaluates on demand: only checks that a model is loaded.
@@ -1298,11 +1297,11 @@ fn always(v: &[String]) -> *mut RRStringArray { string_array(v) }
 id_lists! {
     getReactionIds list_or_null => |rr| rr.reaction_ids();
     getBoundarySpeciesIds list_or_null => |rr| rr.boundary_ids();
-    getBoundarySpeciesConcentrationIds list_or_null => |rr| conc(rr.boundary_ids());
+    getBoundarySpeciesConcentrationIds list_or_null => |rr| rr.boundary_concentration_ids();
     getFloatingSpeciesIds list_or_null => |rr| rr.floating_ids();
     getDependentFloatingSpeciesIds list_or_null => |rr| rr.dependent_ids();
     getIndependentFloatingSpeciesIds list_or_null => |rr| rr.independent_ids();
-    getFloatingSpeciesConcentrationIds list_or_null => |rr| conc(rr.floating_ids());
+    getFloatingSpeciesConcentrationIds list_or_null => |rr| rr.floating_concentration_ids();
     getGlobalParameterIds list_or_null => |rr| rr.global_parameter_ids();
     getRatesOfChangeIds list_or_null => |rr| rr.rates_of_change_ids();
     getCompartmentIds always => |rr| rr.compartment_ids();
@@ -1320,30 +1319,11 @@ macro_rules! rr_lists {
 
 /// Upstream's group list ({label, {items}} per group; nested coefficient groups {label, {{name, {items}}, ...}}).
 fn symbols(rr: &RoadRunner, steady: bool) -> Vec<L> {
-    let (fs, bs) = (rr.floating_ids(), rr.boundary_ids());
-    let nested = |label: &str, v| L::L(vec![L::S(label.into()), L::L(groups(v))]);
-    let mut v = vec![];
-    if !steady { v.push(group("Time", vec!["time".into()])); }
-    v.push(group("Floating Species", conc(fs.clone())));
-    v.push(group("Boundary Species", conc(bs.clone())));
-    v.push(group("Floating Species (amount)", fs));
-    v.push(group("Boundary Species (amount)", bs));
-    v.push(group("Global Parameters", rr.global_parameter_ids()));
-    if steady {
-        v.push(group("Volumes", rr.compartment_ids()));
-        v.push(group("Fluxes", rr.reaction_ids()));
-        v.push(nested("Flux Control Coefficients", rr.cc_ids(true, true)));
-        v.push(nested("Concentration Control Coefficients", rr.cc_ids(false, true)));
-        v.push(nested("Unscaled Concentration Control Coefficients", rr.cc_ids(false, false)));
-    } else {
-        v.push(group("Fluxes", rr.reaction_ids()));
-        v.push(group("Rates of Change", rr.rates_of_change_ids()));
-        v.push(group("Volumes", rr.compartment_ids()));
-    }
-    v.push(nested("Elasticity Coefficients", rr.ec_ids(true)));
-    v.push(nested("Unscaled Elasticity Coefficients", rr.ec_ids(false)));
-    v.push(group("Eigenvalues", rr.eigenvalue_ids()));
-    v
+    let v = if steady { rr.available_steady_state_symbols() } else { rr.available_time_course_symbols() };
+    v.into_iter().map(|(label, g)| match g {
+        Symbols::Ids(ids) => group(label, ids),
+        Symbols::Groups(v) => L::L(vec![L::S(label.into()), L::L(groups(v))]),
+    }).collect()
 }
 
 rr_lists! {
@@ -1437,23 +1417,18 @@ pub unsafe extern "C" fn gillespieOnGridEx(handle: RRHandle, timeStart: f64, tim
 
 /// n runs from the reset state on the grid: (mean, sample sd); zeros for n <= 0 (as upstream).
 fn gillespie_stats(r: &mut Inst, n: c_int) -> R<(Matrix, Vec<f64>)> {
+    if !r.rr.is_model_loaded() { return Err(NO_MODEL.into()); }
     use_gillespie(r, false)?;
     let rr = &mut r.rr;
-    if !rr.is_model_loaded() { return Err(NO_MODEL.into()); }
     rr.reset()?;
     let (nr, nc) = (rr.points, rr.selections().len());
-    let per = nr * nc;
-    let (mut mean, mut sd) = (vec![0.0; per], vec![0.0; per]);
-    if n > 0 {
-        let n = n as usize;
-        let y = rr.gillespie_runs(n, rr.start, rr.end, nr, None)?;
-        for run in y.chunks(per) { for (m, v) in mean.iter_mut().zip(run) { *m += v / n as f64; } }
-        if n > 1 {
-            for run in y.chunks(per) { for k in 0..per { sd[k] += (run[k] - mean[k]).powi(2) / (n - 1) as f64; } }
-            sd.iter_mut().for_each(|v| *v = v.sqrt());
-        }
+    let cols = rr.selections().to_vec();
+    let zeros = vec![0.0; nr * nc];
+    match n {
+        ..=0 => Ok((Matrix { nr, nc, data: zeros.clone(), rows: vec![], cols }, zeros)),
+        1 => Ok((Matrix { nr, nc, data: rr.gillespie_runs(1, rr.start, rr.end, nr, None)?, rows: vec![], cols }, zeros)),
+        _ => { let (mean, sd) = rr.gillespie_mean_sd(n as usize, rr.start, rr.end, nr)?; Ok((mean, sd.data)) }
     }
-    Ok((Matrix { nr, nc, data: mean, rows: vec![], cols: rr.selections().to_vec() }, sd))
 }
 
 #[no_mangle]
