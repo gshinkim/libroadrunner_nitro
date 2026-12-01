@@ -256,7 +256,7 @@ impl RoadRunner {
         if let Some(id) = &s.id {
             let c = self.core()?;
             if c.info.rate_rule_ids.contains(id) {
-                self.set_value(id, value)?;
+                self.set_symbol(id, value)?;
                 return Ok(1);
             }
             if c.info.rule_vars.contains(id) { return Err(format!("'{id}' is governed by an assignment rule")); }

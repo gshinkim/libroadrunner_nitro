@@ -222,10 +222,6 @@ class RoadRunner(object):
             raise RoadRunnerError(str(e)) from None
 
     def setValue(self, sel, value):
-        ids = self._rr.getStoichiometryIds() if self._rr.isModelLoaded() else []
-        if sel in ids and not sel.startswith('stoich('):  # a named stoichiometry (speciesReference id)
-            self._rr.setStoichiometry(ids.index(sel), float(value))
-            return
         try:
             self._rr.setValue(sel, float(value))
         except ValueError as e:

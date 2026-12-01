@@ -945,7 +945,19 @@ impl RoadRunner {
         Ok(r * vol + v * dv)
     }
 
+    /// libroadrunner's setValue: a selection, or a named stoichiometry (speciesReference id).
     pub fn set_value(&mut self, s: &str, v: f64) -> Result<(), String> {
+        // only a plain id can name a speciesReference; skip reading the SBML for any other selection
+        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if let Some(i) = self.stoichiometry_ids()?.iter().position(|x| x == s) {
+                return self.set_stoichiometry(i, v).map(drop);
+            }
+        }
+        self.set_symbol(s, v)
+    }
+
+    /// `set_value` without named stoichiometries.
+    pub(super) fn set_symbol(&mut self, s: &str, v: f64) -> Result<(), String> {
         let sel = sel::parse(s)?;
         if let Sel::Id(k) = &sel {
             if let Some(n) = self.csum_index(k) {
