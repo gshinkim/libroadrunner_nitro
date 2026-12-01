@@ -158,6 +158,14 @@ impl RoadRunner {
         Ok(entries)
     }
 
+    /// Whether some speciesReference in the runtime SBML has id `s` (a stoichiometry id can only be one of those).
+    pub(super) fn names_sref(&self, s: &str) -> Result<bool, String> {
+        let c = self.core()?;
+        if let Some(ids) = c.sref_ids.get() { return Ok(ids.contains(s)); }
+        let ids: HashSet<String> = self.srefs()?.into_iter().filter_map(|r| r.id).collect();
+        Ok(c.sref_ids.get_or_init(|| ids).contains(s))
+    }
+
     pub fn stoichiometry_ids(&self) -> Result<Vec<String>, String> {
         Ok(self.stoich_entries()?.into_iter().map(|e| e.1).collect())
     }

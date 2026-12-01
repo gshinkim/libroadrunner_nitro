@@ -111,6 +111,9 @@ struct Core {
     rd: Option<RateDerivs>,
     csum: Vec<f64>,
     stoich_edit: Option<extra::StoichEdit>,
+    /// every speciesReference id in the runtime SBML, filled by the first set_value (reading the SBML
+    /// costs ~25 ms on a 1000-species model); a new Core or `edit` starts it empty
+    sref_ids: std::sync::OnceLock<HashSet<String>>,
     /// the SBML this model was compiled from (a deferred edit is not in it)
     src: String,
     internal_step: Option<(&'static str, f64, f64)>,
@@ -195,7 +198,7 @@ impl Core {
         })).collect();
         let w = m.work();
         Ok(Core { plan_cache: None, xi: x0.clone(), x: x0.clone(), x0, t: 0.0, tgt, ia: ok.then_some(ia), cconst, sp, rx, plain, nss, ls_nr, ls_cell: Default::default(), w, fresh: true,
-                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
+                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, sref_ids: Default::default(), src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
     }
 
     fn fids(&self) -> &[String] { &self.info.ids[0] }
@@ -668,6 +671,7 @@ impl RoadRunner {
         let mut s = self.sbml.clone();
         f(&mut s)?;
         self.sbml = s;
+        if let Some(c) = &mut self.c { c.sref_ids = Default::default(); }
         if regen { self.regenerate() } else { Ok(()) }
     }
 
@@ -978,7 +982,7 @@ impl RoadRunner {
     /// libroadrunner's setValue: a selection, or a named stoichiometry (speciesReference id).
     pub fn set_value(&mut self, s: &str, v: f64) -> Result<(), String> {
         // only a plain id can name a speciesReference; skip reading the SBML for any other selection
-        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if self.c.is_some() && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && self.names_sref(s)? {
             if let Some(i) = self.stoichiometry_ids()?.iter().position(|x| x == s) {
                 return self.set_stoichiometry(i, v).map(drop);
             }
