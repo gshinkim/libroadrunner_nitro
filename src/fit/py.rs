@@ -1,7 +1,7 @@
 //! Python binding of the fitting core: `roadrunner_nitro.core.FitProblem`. The public, documented layer is
 //! python/roadrunner_nitro/fit.py; this class takes and returns plain values and numpy arrays.
 use super::global::{Global, GlobalOptions};
-use super::optimize::{fisher, fit, FitOptions};
+use super::optimize::{fisher, fit_observed, FitOptions, Method};
 use super::bootstrap::{bootstrap, BootstrapOptions, Kind};
 use super::predict::{PredPoint, Prediction};
 use super::profile::{profile, ProfileOptions};
@@ -211,19 +211,22 @@ impl PyFitProblem {
 
     /// Multistart least squares, or a global method then local polishing. callback(finished, total, best) is
     /// called after each start, and during a global stage after each generation (evaluations, budget, best), from
-    /// a worker thread holding the GIL; a true return value cancels. Returns a dict of per-start results, best first.
+    /// a worker thread holding the GIL; a true return value cancels. on_eval(start, nfev, value) is called after every
+    /// evaluation of a local start (progress inside long starts), likewise. Returns a dict of per-start results, best first.
     #[pyo3(signature = (n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
-                        global_method=None, population=0, max_evals=0, polish=true))]
+                        global_method=None, population=0, max_evals=0, polish=true, on_eval=None, method="auto"))]
     #[allow(clippy::too_many_arguments)]
     fn fit<'py>(&mut self, py: Python<'py>, n_starts: usize, seed: u64, threads: usize, x0: Option<Vec<f64>>, ftol: f64, xtol: f64,
                 gtol: f64, max_nfev: usize, callback: Option<Py<PyAny>>, global_method: Option<String>, population: usize,
-                max_evals: usize, polish: bool) -> PyResult<Bound<'py, PyDict>> {
+                max_evals: usize, polish: bool, on_eval: Option<Py<PyAny>>, method: &str) -> PyResult<Bound<'py, PyDict>> {
         if n_starts == 0 { return Err(verr("n_starts must be >= 1".into())); }
         let global = global_method.as_deref().map(Global::parse).transpose().map_err(verr)?;
         let p = self.get()?;
-        let mut o = FitOptions { n_starts, seed, threads, x0, global, polish,
+        let method = Method::parse(method).map_err(verr)?;
+        let mut o = FitOptions { n_starts, seed, threads, x0, global, polish, method,
                                  global_opts: GlobalOptions { population, max_evals, ..Default::default() }, ..Default::default() };
         (o.trf.ftol, o.trf.xtol, o.trf.gtol, o.trf.max_nfev) = (ftol, xtol, gtol, max_nfev);
+        o.lbfgsb.max_fev = max_nfev; // the cap per local start, whichever local method the problem uses
         let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
         let progress = |done: usize, total: usize, best: f64| -> bool {
             let Some(cb) = &callback else { return false };
@@ -232,7 +235,15 @@ impl PyFitProblem {
                 Err(e) => { cb_err.lock().unwrap().get_or_insert(e); true }
             })
         };
-        let r = py.detach(|| fit(p, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
+        let eval_cb = |start: usize, nfev: usize, value: f64| -> bool {
+            let Some(cb) = &on_eval else { return false };
+            Python::attach(|py| match cb.call1(py, (start, nfev, value)).and_then(|r| r.is_truthy(py)) {
+                Ok(stop) => stop,
+                Err(e) => { cb_err.lock().unwrap().get_or_insert(e); true }
+            })
+        };
+        let r = py.detach(|| fit_observed(p, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync)),
+                                          on_eval.is_some().then_some(&eval_cb as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
             .map_err(verr)?;
         if let Some(e) = cb_err.into_inner().unwrap() { return Err(e); }
         let (ns, n) = (r.starts.len(), r.ids.len());
@@ -271,10 +282,10 @@ impl PyFitProblem {
     /// (f, x)) and profiles: one dict per profiled parameter (id, index, value, nllh, x, lower, upper, end_lower,
     /// end_upper, identifiable). params: free-parameter ids to profile (None: all). callback(finished walks,
     /// total, lowest objective seen) as for fit.
-    #[pyo3(signature = (theta_, level=0.95, params=None, max_points=100, threads=0, callback=None))]
+    #[pyo3(signature = (theta_, level=0.95, params=None, max_points=100, threads=0, callback=None, method="auto"))]
     #[allow(clippy::too_many_arguments)]
     fn profile<'py>(&mut self, py: Python<'py>, theta_: PyReadonlyArray1<f64>, level: f64, params: Option<Vec<String>>,
-                    max_points: usize, threads: usize, callback: Option<Py<PyAny>>) -> PyResult<Bound<'py, PyDict>> {
+                    max_points: usize, threads: usize, callback: Option<Py<PyAny>>, method: &str) -> PyResult<Bound<'py, PyDict>> {
         let p = self.get()?;
         let t = theta(p, theta_)?;
         let ids = p.free_ids();
@@ -284,7 +295,7 @@ impl PyFitProblem {
                 .collect::<PyResult<Vec<usize>>>()?,
         };
         if max_points == 0 { return Err(verr("max_points must be >= 1".into())); }
-        let o = ProfileOptions { level, params: ks, max_points, threads, ..Default::default() };
+        let o = ProfileOptions { level, params: ks, max_points, threads, method: Method::parse(method).map_err(verr)?, ..Default::default() };
         let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
         let progress = |done: usize, total: usize, best: f64| -> bool {
             let Some(cb) = &callback else { return false };
@@ -329,13 +340,14 @@ impl PyFitProblem {
 
     /// Bootstrap from theta (a fit): a dict of ids, kind, level, x_opt, x (replicates x free parameters), value,
     /// converged, lower, upper, median (percentile intervals over the converged replicates), n_failed.
-    #[pyo3(signature = (theta_, kind="parametric", n=1000, seed=0, level=0.95, threads=0, callback=None))]
+    #[pyo3(signature = (theta_, kind="parametric", n=1000, seed=0, level=0.95, threads=0, callback=None, method="auto"))]
     #[allow(clippy::too_many_arguments)]
     fn bootstrap<'py>(&mut self, py: Python<'py>, theta_: PyReadonlyArray1<f64>, kind: &str, n: usize, seed: u64, level: f64,
-                      threads: usize, callback: Option<Py<PyAny>>) -> PyResult<Bound<'py, PyDict>> {
+                      threads: usize, callback: Option<Py<PyAny>>, method: &str) -> PyResult<Bound<'py, PyDict>> {
         let p = self.get()?;
         let t = theta(p, theta_)?;
-        let o = BootstrapOptions { kind: Kind::parse(kind).map_err(verr)?, n, seed, level, threads, ..Default::default() };
+        let o = BootstrapOptions { kind: Kind::parse(kind).map_err(verr)?, n, seed, level, threads, method: Method::parse(method).map_err(verr)?,
+                                   ..Default::default() };
         let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
         let progress = |done: usize, total: usize, best: f64| -> bool {
             let Some(cb) = &callback else { return false };

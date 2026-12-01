@@ -13,9 +13,10 @@
 //! within [min_step, max_step] times the parameter's range. Walks (parameters x directions) are independent and
 //! run in parallel; each is deterministic, so the result does not depend on the number of threads.
 use super::lbfgsb::{lbfgsb, LbfgsbOptions, LbfgsbStatus, Objective};
-use super::optimize::{normal_quantile, Method, Progress};
+use super::global::Cost;
+use super::optimize::{normal_quantile, Local, Method, Progress};
 use super::problem::Problem;
-use super::trf::{trf, Residuals, Status, TrfOptions};
+use super::trf::{Residuals, Status, TrfOptions};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -128,7 +129,7 @@ impl Fixed<'_> {
 }
 
 impl Residuals for Fixed<'_> {
-    fn res(&self, y: &[f64]) -> Option<Vec<f64>> { self.p.evaluate(&self.full(y), false, true).ok().map(|e| e.res) }
+    fn res(&self, y: &[f64]) -> Option<Vec<f64>> { self.p.evaluate_residuals(&self.full(y), None).ok().map(|e| e.res) }
     fn res_jac(&self, y: &[f64]) -> Option<(Vec<f64>, Vec<f64>)> {
         let e = self.p.evaluate(&self.full(y), false, true).ok()?;
         let n = y.len() + 1;
@@ -147,25 +148,39 @@ impl Objective for Fixed<'_> {
     fn cancel(&self, _nit: usize, _f: f64) -> bool { self.stop.load(Ordering::Relaxed) }
 }
 
+impl Cost for Fixed<'_> {
+    fn f(&self, y: &[f64]) -> Option<f64> { self.p.evaluate(&self.full(y), false, false).ok().map(|e| e.nllh) }
+    fn cancel(&self, _nfev: usize, _best: f64) -> bool { self.stop.load(Ordering::Relaxed) }
+}
+
 fn drop_k(x: &[f64], k: usize) -> Vec<f64> { x.iter().enumerate().filter(|&(j, _)| j != k).map(|(_, &v)| v).collect() }
 
 /// Re-fit the others with parameter k at v, from y0 (reduced): (full point, nllh), or None.
 #[allow(clippy::too_many_arguments)]
-fn refit(p: &Problem, k: usize, v: f64, y0: &[f64], lb: &[f64], ub: &[f64], least_squares: bool, o: &ProfileOptions,
+fn refit(p: &Problem, k: usize, v: f64, y0: &[f64], lb: &[f64], ub: &[f64], local: Local, o: &ProfileOptions,
          stop: &AtomicBool) -> Option<(Vec<f64>, f64)> {
     let f = Fixed { p, k, v, stop };
     if y0.is_empty() {
         let x = f.full(y0);
         return p.evaluate(&x, false, false).ok().map(|e| (x, e.nllh));
     }
-    let y = if least_squares {
-        let r = trf(&f, y0, lb, ub, &o.trf);
-        if r.status == Status::Failed { return None; }
-        r.x
-    } else {
-        let r = lbfgsb(&f, y0, lb, ub, &o.lbfgsb);
-        if r.status == LbfgsbStatus::Failed { return None; }
-        r.x
+    let y = match local {
+        Local::Trf | Local::Lm => {
+            let r = super::lm::least_squares(&f, y0, lb, ub, &o.trf, local == Local::Lm);
+            if r.status == Status::Failed { return None; }
+            r.x
+        }
+        Local::Lbfgsb => {
+            let r = lbfgsb(&f, y0, lb, ub, &o.lbfgsb);
+            if r.status == LbfgsbStatus::Failed { return None; }
+            r.x
+        }
+        Local::NelderMead => {
+            let no = super::nm::NmOptions { ftol: o.trf.ftol, xtol: o.trf.xtol, max_nfev: o.trf.max_nfev };
+            let r = super::nm::nelder_mead(&f, y0, lb, ub, &no);
+            if r.status == Status::Failed { return None; }
+            r.x
+        }
     };
     let x = f.full(&y);
     let e = p.evaluate(&x, false, false).ok()?;
@@ -174,7 +189,7 @@ fn refit(p: &Problem, k: usize, v: f64, y0: &[f64], lb: &[f64], ub: &[f64], leas
 
 /// One direction (dir = +1 or -1) from the optimum: the points in walking order, and why it stopped.
 #[allow(clippy::too_many_arguments)]
-fn walk(p: &Problem, k: usize, dir: f64, x_opt: &[f64], f_opt: f64, delta: f64, least_squares: bool, o: &ProfileOptions,
+fn walk(p: &Problem, k: usize, dir: f64, x_opt: &[f64], f_opt: f64, delta: f64, local: Local, o: &ProfileOptions,
         stop: &AtomicBool) -> (Vec<ProfilePoint>, End) {
     let (lb, ub) = p.bounds();
     let range = ub[k] - lb[k];
@@ -202,7 +217,7 @@ fn walk(p: &Problem, k: usize, dir: f64, x_opt: &[f64], f_opt: f64, delta: f64, 
                 }
             }
         }
-        let Some((x, f)) = refit(p, k, v, &y0, &rlb, &rub, least_squares, o, stop) else {
+        let Some((x, f)) = refit(p, k, v, &y0, &rlb, &rub, local, o, stop) else {
             if h <= hmin { return (pts, End::Failed); }
             h = (h / 2.0).max(hmin);
             continue;
@@ -240,12 +255,7 @@ pub fn profile(p: &Problem, theta: &[f64], o: &ProfileOptions, progress: Option<
     let n = p.n_free();
     if theta.len() != n { return Err(format!("expected {n} parameter values, got {}", theta.len())); }
     if !(o.level > 0.0 && o.level < 1.0) { return Err("level must be in (0, 1)".into()); }
-    let least_squares = match o.method {
-        Method::Auto => p.least_squares,
-        Method::LeastSquares if !p.least_squares => return Err("this problem is not a least-squares problem: use method lbfgsb (or auto)".into()),
-        Method::LeastSquares => true,
-        Method::Lbfgsb => false,
-    };
+    let local = o.method.resolve(p)?;
     let (lb, ub) = p.bounds();
     if lb.iter().chain(&ub).any(|v| !v.is_finite()) { return Err("profiles need finite bounds for every estimated parameter".into()); }
     let ks: Vec<usize> = if o.params.is_empty() { (0..n).collect() } else { o.params.clone() };
@@ -260,7 +270,7 @@ pub fn profile(p: &Problem, theta: &[f64], o: &ProfileOptions, progress: Option<
     let total = tasks.len();
     let run = || -> Vec<(Vec<ProfilePoint>, End)> {
         tasks.par_iter().map(|&(k, dir)| {
-            let r = walk(p, k, dir, &x_opt, f_opt, delta, least_squares, o, &stop);
+            let r = walk(p, k, dir, &x_opt, f_opt, delta, local, o, &stop);
             if let Some(cb) = progress {
                 let mut d = done.lock().unwrap();
                 d.0 += 1;

@@ -237,13 +237,70 @@ the libroadrunner developers. roadrunner_nitro's exact Jacobian: 0.06 ms at 100 
 - Every model libroadrunner simulates, roadrunner_nitro now simulates too (BIOMD0000000722 and 859 included,
   on which COPASI stops early).
 
-## 4. Caveats to state in a paper
+## 4. Parameter estimation
 
-- Measurements so far are on one Windows machine. The original author measured on Apple Silicon; numbers should
-  be reported per platform.
+Exact gradients from forward sensitivities integrated with the state (CVODES-style staggered direct method on the
+state's own BDF steps); per start trust-region reflective least squares (the default for least-squares problems),
+Levenberg-Marquardt, L-BFGS-B (the default otherwise) or Nelder-Mead; multistart and PSO / DE / SHADE; PEtab v1
+and v2 import. The data are in `benchmarks/results/` (gate files 2026-11-27 onwards).
+
+- **Correctness against AMICI on the PEtab Benchmark Collection** (35 problems, collection @ 4990095). 33 of 34
+  load (Chen measured separately; Froehlich waits for adjoint sensitivities). Objectives at the nominal parameters
+  match AMICI's reference log-likelihoods where those are valid (for example Smith 888198.438083 against
+  888198.436541, relative 1.7e-9; Isensee's likelihood part to 3e-10); gradients agree with finite differences
+  away from the optimum (2e-9 to 7e-7). The exception is Chen: 130591.75 against AMICI's listed 115700.12, a
+  value AMICI derived from the chi-squared the collection reports ("ignores factor 1/2"), not from a simulation.
+  The standard likelihood with the collection's own simulated values gives 130669.49, and no standard form gives
+  115700. The objective is dominated by two measurements of 0.0 with sigma 0.1 (AKT_PP at t = 1950, together
+  about 126 000), where libroadrunner 2.11 (rtol 1e-10) and roadrunner_nitro agree to all printed digits (46.914738,
+  17.722760) and the collection's simulations.tsv differs from both by up to 3e-3 (46.912848, 17.771754): our
+  value is the likelihood of the problem as published (`benchmarks/chen_reference_check.py`).
+  Reproduce: `python benchmarks/petab_gate.py <collection>/problems --amici-ref benchmark_models.yaml --starts 0`.
+- **PEtab v2: the official test suite passes 32 of 32 cases** (petab_test_suite @ bcd4848), objectives, chi2 and
+  simulations within each case's tolerances. This covers experiments with several periods (condition changes
+  during a run), start times other than 0, pre-equilibration with events, all eleven prior distributions, and
+  compartment resizing at a period, where PEtab and SBML differ: a PEtab period keeps the concentrations of
+  species defined in concentrations and the amounts of amount-only species, an SBML event keeps amounts (as
+  libroadrunner). Reproduce: `python benchmarks/petab_v2_suite.py <suite>/petabtests/cases/v2.0.0/sbml`.
+- **Sensitivities through events**: jumps at events that assign states, parameters (piecewise-constant parameter
+  derivatives) and compartment sizes (product rule for the rescaled concentrations), triggered at fixed times or
+  by the state (the event-time shift dtau from the trigger's derivatives). Checked against closed-form solutions
+  and finite differences (`src/fit/mod.rs` tests). Delayed events are refused for now. Pre-equilibration with
+  events: a parameter an event changed keeps that value and derivative in the main simulation (unless its
+  condition sets it), and the trigger states carry over; steady states of models with events are found by
+  integration, since Newton's method would jump past events the trajectory fires (x' = p - x from 0 with an event
+  at x > 0.5: Newton gives the pre-event steady state).
+- **The local methods compared** (four collection problems, 10 starts, defaults; `benchmarks/local_methods_compare.py`,
+  `benchmarks/results/2026-11-29_local_methods.txt`). Levenberg-Marquardt (bounds by projecting each step, an
+  active set at the bounds) reaches the trust-region method's best on two of three least-squares problems but
+  with fewer starts converging, and is worse on the third, so trf stays the default. Nelder-Mead with the
+  standard coefficients converges early to worse points in 9 to 13 dimensions (Bruno 150.7 against -46.7 even at
+  20000 evaluations per start). With Gao and Han's adaptive coefficients, restarts after convergence and 2000
+  evaluations per parameter it reaches the gradient methods' best on all four (on Crauste slightly below it,
+  291.725267 against 291.726549), from 2 to 5 of the 10 starts, at 5x to over 50x their time.
+- **Least squares: trial points without sensitivities.** Running the sensitivity solve only at accepted steps
+  (one simulation per trial point) made least-squares fits 2.0x to 2.3x faster on four collection problems with
+  the same results to 10 digits (Alkan 138.0 -> 59.6 s; `benchmarks/trf_speed.py`).
+- **Cost of the largest problem.** Chen_MSB2009 (least squares, 155 estimated parameters): one objective 0.34 s
+  and one gradient about 28 s on a 16-thread laptop CPU (Intel i7-1360P); a 20-start multistart did not finish in
+  12 h on the desktop, and one local fit from the nominal parameters needs hours. Measure the time per step with
+  a capped run (`global_compare.py --max-nfev 10`) before planning a long one. One local fit from the nominal
+  parameters, in chunks of 200 accepted steps with the point saved after each (`benchmarks/continue_fit.py`, on the
+  i7-1360P at 12 threads, about 35 s per step): 130591.75 -> 1132.64 after one chunk, 304.84 after two, 278.46
+  within the third (interim, 2026-11-29 21:29; the run continues until it converges). 12 threads were as fast
+  per step as 16: about 8 are busy on average.
+
+## 5. Caveats to state in a paper
+
+- The engine measurements (sections 1 to 3) are on one Windows machine. The original author measured on Apple
+  Silicon; numbers should be reported per platform.
 - Builds use `target-cpu=native`, so timings reflect the build machine's instruction set.
 - Bit-identity between interpreted and compiled tapes holds on all measured model tapes but not for every
   operation on this machine (`jit_matches_interpreter`: `y^3` differs in the last bit at y = 1.3). A simulation
   that crosses the 2000-evaluation threshold can therefore change its last-bit rounding partway through.
 - Exact forward sensitivities miss the effect of parameters on the timing of discontinuities (for example
   `ceil(S * p)`); finite differences capture it.
+- Fitting: long runs were measured on more than one machine (the desktop, a second Windows laptop CPU, GitHub's
+  4-core runners); each result file names its machine. Known gaps: delayed events are refused for gradients; a
+  condition starting at a time other than 0 still evaluates initial assignments at time 0. Steady states of models
+  with events are found by integration (Newton's method would skip events the trajectory fires on the way).

@@ -268,10 +268,15 @@ pub struct Work {
 pub struct SensSetup {
     pub ks: Vec<usize>, pub(crate) tape: Tape, pub(crate) at: Vec<(u32, u32)>,
     pub(crate) sw: Tape, pub(crate) sw_at: Vec<(u32, u32)>,
-    /// events: (event, assignment index among its state assignments, what) of each derivative of an assigned value
+    /// events: (event, assignment index (in the event's assignments), what) of each derivative of an assigned value
     /// on the switch tape after the comparisons' (what: a state index, nx + a direction parameter index, or
     /// u32::MAX for time)
     pub(crate) ev_at: Vec<(u32, u32, u32)>,
+    /// some event assigns a direction parameter: the coefficients c jump there, and are recorded at output times
+    pub(crate) c_moves: bool,
+    /// events resizing compartments: (event, rescale index, what) of each derivative of a rescaled state's volume
+    /// formula on the switch tape after the assignments' (what as in ev_at)
+    pub(crate) rs_at: Vec<(u32, u32, u32)>,
 }
 
 /// Forward sensitivities along `nd` directions, integrated with the state by its BDF steps (the staggered direct
@@ -283,10 +288,14 @@ pub struct SensState {
     pub nd: usize,
     /// nd x nx: s(t0) on entry, the current sensitivities during a run
     pub s: Vec<f64>,
-    /// nd x len(ks): the direction coefficients
+    /// nd x len(ks): the direction coefficients d p_{ks[q]} / d theta_f, set before a run; an event that assigns
+    /// parameter ks[q] changes its column during the run (piecewise constant)
     pub c: Vec<f64>,
     /// after a run: s at every output time, len(times) x nd x nx
     pub out: Vec<f64>,
+    /// after a run in which c can move (an event assigns a direction parameter): c at every output time,
+    /// len(times) x nd x len(ks); empty otherwise
+    pub out_c: Vec<f64>,
     nk: usize,
     ds: Vec<f64>, // nd x (BDF_MAX + 3) x nx: BDF differences per direction
     pt: Vec<f64>, // parameter-tape registers
@@ -331,12 +340,20 @@ impl SensState {
     fn record_current(&mut self, q: usize) {
         let n = self.s.len();
         self.out[q * n..(q + 1) * n].copy_from_slice(&self.s);
+        self.record_c(q);
     }
     fn record_interp(&mut self, b: &Bdf, nx: usize, q: usize, te: f64) {
         let n = self.s.len();
         let mut o = std::mem::take(&mut self.out);
         for f in 0..self.nd { self.interp(b, nx, f, te, &mut o[q * n + f * nx..q * n + (f + 1) * nx]); }
         self.out = o;
+        self.record_c(q);
+    }
+    /// c at output q (piecewise constant: its current value), when it can move
+    fn record_c(&mut self, q: usize) {
+        if !self.setup.c_moves { return; }
+        let n = self.c.len();
+        self.out_c[q * n..(q + 1) * n].copy_from_slice(&self.c);
     }
     fn interp_into_s(&mut self, b: &Bdf, nx: usize, te: f64) {
         let mut s = std::mem::take(&mut self.s);
@@ -1558,6 +1575,13 @@ impl Model {
         Ok(())
     }
 
+    /// Every event's trigger value at the state in w and time t (as the trigger state a later run continues from).
+    pub fn trigger_values(&self, w: &mut Work, t: f64) -> Vec<bool> {
+        let Work { ra, s, hist, .. } = w;
+        self.aux_at(hist, ra, s, t);
+        self.events.iter().map(|ev| ra[ev.trig as usize] != 0.0).collect()
+    }
+
     /// Reset event bookkeeping for a run starting at t0 (trigger state before t0 = initialValue).
     pub fn events_reset(&self, w: &mut Work) {
         w.hist.clear(); // a fresh run: delay() sees the initial state before it
@@ -1616,7 +1640,8 @@ impl Model {
             let ev = &self.events[e];
             // sensitivities: the derivatives of the assigned values and the rates f- before the assignments, at
             // the state before them (yn)
-            let mut jump: Option<Vec<(u32, u32, f64)>> = None;
+            // (assignment derivatives, volume-formula derivatives of rescaled states) of this event, before it
+            let mut jump: Option<(Vec<(u32, u32, f64)>, Vec<(u32, u32, f64)>)> = None;
             if let Some(st) = sens.as_deref_mut() {
                 let np = self.pnames.len();
                 self.rates_at(hist, rr, v, s, t);
@@ -1628,8 +1653,11 @@ impl Model {
                 st.swr[nx + np] = t;
                 setup.sw.run(&mut st.swr);
                 let off = self.comps.len() + setup.sw_at.len();
-                jump = Some(setup.ev_at.iter().enumerate().filter(|(_, &(ee, _, _))| ee as usize == e)
-                    .map(|(m, &(_, a, what))| (a, what, st.swr[setup.sw.outs[off + m] as usize])).collect());
+                let roff = off + setup.ev_at.len();
+                jump = Some((setup.ev_at.iter().enumerate().filter(|(_, &(ee, _, _))| ee as usize == e)
+                    .map(|(m, &(_, a, what))| (a, what, st.swr[setup.sw.outs[off + m] as usize])).collect(),
+                    setup.rs_at.iter().enumerate().filter(|(_, &(ee, _, _))| ee as usize == e)
+                    .map(|(m, &(_, a, what))| (a, what, st.swr[setup.sw.outs[roff + m] as usize])).collect()));
             }
             tmp.clear();
             if ev.uvftt { tmp.extend(vals) } else { tmp.extend(ev.asg.iter().map(|&(_, r)| ra[r as usize])) }
@@ -1641,32 +1669,78 @@ impl Model {
                 if tg < nx { s[tg] = x } else { rr[tg] = x; rf[tg] = x; ra[tg] = x; par = true }
             }
             if par { self.rates.prep(rr); self.full.prep(rf); self.aux.prep(ra); }
+            let mut vnew: Vec<f64> = vec![];
             if !ev.rescale.is_empty() {
                 self.aux_at(hist, ra, s, t);
-                for (&(i, r), &v0) in ev.rescale.iter().zip(&vold) { s[i as usize] *= v0 / ra[r as usize]; }
+                vnew.extend(ev.rescale.iter().map(|&(_, r)| ra[r as usize]));
+                for (&(i, _), (&v0, &v1)) in ev.rescale.iter().zip(vold.iter().zip(&vnew)) { s[i as usize] *= v0 / v1; }
             }
-            // sensitivities jump: assigned states s+ = h_x (s- + f- dtau) + h_p c + (h_t - f+) dtau, the others
-            // s+ = s- + (f- - f+) dtau, with dtau the shift of the event time when a crossing triggered it here
-            // (0 for an event at a fixed time). Only states are assigned here (events_sens_support).
-            if let (Some(d), Some(st)) = (jump, sens.as_deref_mut()) {
+            // sensitivities jump. Every state's total derivative just after the assignments, u: an assigned state
+            // h_x (s- + f- dtau) + h_p c- + h_t dtau, the others s- + f- dtau, with dtau the shift of the event time
+            // when a crossing triggered it here (0 for an event at a fixed time). An assigned direction parameter
+            // ks[q] (constant until the next event) takes c+[q] the same way. All from the values before the event
+            // (SBML: assignments see the old values). A state the event rescales (a resized compartment keeps its
+            // amount: x+ = x_a v0 / V+) takes u v0/V+ + x_a (dv0/V+ - v0 dV+/V+^2), dv0 from the volume formula
+            // before the event, dV+ after it (with c+). Finally s+ = u - f+ dtau.
+            if let (Some((d, rpre)), Some(st)) = (jump, sens.as_deref_mut()) {
                 self.rates_at(hist, rr, v, s, t);
                 self.rhs(v, dy);
-                let targets: Vec<usize> = ev.asg.iter().map(|&(tg, _)| tg as usize).collect();
+                // each target: Ok(state index) or Err(its column q in c; None if not a direction parameter)
+                let targets: Vec<Result<usize, Option<usize>>> = ev.asg.iter().map(|&(tg, _)| {
+                    let tg = tg as usize;
+                    if tg < nx { Ok(tg) } else { Err(st.setup.ks.iter().position(|&k| k == tg - nx)) }
+                }).collect();
+                // volume-formula derivatives after the event (new parameters, rescaled state)
+                let rpost: Vec<(u32, u32, f64)> = if ev.rescale.is_empty() { vec![] } else {
+                    let (np, setup) = (self.pnames.len(), st.setup.clone());
+                    st.swr[..nx].copy_from_slice(s);
+                    st.swr[nx..nx + np].copy_from_slice(&rr[nx..nx + np]);
+                    st.swr[nx + np] = t;
+                    setup.sw.run(&mut st.swr);
+                    let roff = self.comps.len() + setup.sw_at.len() + setup.ev_at.len();
+                    setup.rs_at.iter().enumerate().filter(|(_, &(ee, _, _))| ee as usize == e)
+                        .map(|(m, &(_, a, what))| (a, what, st.swr[setup.sw.outs[roff + m] as usize])).collect()
+                };
                 let use_dt = st.dtau_t == t;
-                let mut nv = vec![0.0; targets.len()];
+                let (mut nv, mut u, mut dv0) = (vec![0.0; targets.len()], vec![0.0; nx], vec![0.0; ev.rescale.len()]);
                 for f in 0..st.nd {
                     let dtau = if use_dt { st.dtau[f] } else { 0.0 };
                     let base = f * nx;
-                    for (a, &tg) in targets.iter().enumerate() { nv[a] = -dy[tg] * dtau; }
-                    for &(a, what, dv) in &d {
-                        nv[a as usize] += match what {
-                            u32::MAX => dv * dtau,
-                            i if (i as usize) < nx => dv * (st.s[base + i as usize] + f0[i as usize] * dtau),
-                            k => dv * st.c[f * st.nk + (k as usize - nx)],
-                        };
+                    // derivative of a formula before the event from its (what, value) entries
+                    let pre = |what: u32, dv: f64, st: &SensState| match what {
+                        u32::MAX => dv * dtau,
+                        i if (i as usize) < nx => dv * (st.s[base + i as usize] + f0[i as usize] * dtau),
+                        k => dv * st.c[f * st.nk + (k as usize - nx)],
+                    };
+                    nv.fill(0.0);
+                    for &(a, what, dv) in &d { nv[a as usize] += pre(what, dv, st); }
+                    dv0.fill(0.0);
+                    for &(a, what, dv) in &rpre { dv0[a as usize] += pre(what, dv, st); }
+                    for j in 0..nx { u[j] = st.s[base + j] + f0[j] * dtau; }
+                    for (a, tg) in targets.iter().enumerate() {
+                        match tg {
+                            Ok(i) => u[*i] = nv[a],
+                            Err(Some(q)) => st.c[f * st.nk + q] = nv[a],
+                            // a parameter outside the directions whose new value depends on them: its derivative
+                            // cannot be carried (the directions must include every assigned parameter)
+                            Err(None) => if nv[a] != 0.0 { st.failed = true; },
+                        }
                     }
-                    if dtau != 0.0 { for j in 0..nx { st.s[base + j] += (f0[j] - dy[j]) * dtau; } }
-                    for (a, &tg) in targets.iter().enumerate() { st.s[base + tg] = nv[a]; }
+                    for (a, &(i, _)) in ev.rescale.iter().enumerate() {
+                        let (i, v0, v1) = (i as usize, vold[a], vnew[a]);
+                        let mut dv1 = 0.0;
+                        for &(_, what, dv) in rpost.iter().filter(|r| r.0 as usize == a) {
+                            dv1 += match what {
+                                u32::MAX => dv * dtau,
+                                // a volume depending on a state would make the jump implicit: not carried
+                                k if (k as usize) < nx => { if dv != 0.0 { st.failed = true; } 0.0 }
+                                k => dv * st.c[f * st.nk + (k as usize - nx)],
+                            };
+                        }
+                        let xa = s[i] * v1 / v0; // the value after the assignments, before the rescaling
+                        u[i] = u[i] * v0 / v1 + xa * (dv0[a] / v1 - v0 * dv1 / (v1 * v1));
+                    }
+                    for j in 0..nx { st.s[base + j] = u[j] - dy[j] * dtau; }
                 }
             }
             fired = true;
@@ -2638,7 +2712,7 @@ impl Model {
         setup.tape.prep(&mut pt);
         let mut swr = setup.sw.regs();
         setup.sw.prep(&mut swr);
-        SensState { setup, nd, s: z(nd * nx), c: z(nd * nk), out: vec![], nk, ds: z(nd * (BDF_MAX + 3) * nx), pt,
+        SensState { setup, nd, s: z(nd * nx), c: z(nd * nk), out: vec![], out_c: vec![], nk, ds: z(nd * (BDF_MAX + 3) * nx), pt,
                     jf: z(nx * nx), piv: vec![0; nx], lo: vec![], up: vec![], yp: z(nd * nx), psi: z(nd * nx), r: z(nd * nx),
                     b: z(nd * nx), wv: z(nd * self.nv), tmp: z(BDF_MAX + 3),
                     swr, gx: z(nx), gp: z(nk), dtau: z(nd), dtau_t: f64::NAN, failed: false }
@@ -2648,6 +2722,18 @@ impl Model {
     /// every output time. Events jump the sensitivities (`events_at`); delayed events, events that assign to
     /// parameters, delays and algebraic rules are not supported (false).
     pub fn simulate_sens(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64]) -> bool {
+        self.simulate_sens_run(w, times, rtol, atol, outs, out, false)
+    }
+
+    /// `simulate_sens` keeping the event state in `w` (trigger values: a run continuing an earlier one, e.g. after
+    /// pre-equilibration), as `simulate_cont`.
+    pub fn simulate_sens_cont(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64]) -> bool {
+        self.simulate_sens_run(w, times, rtol, atol, outs, out, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn simulate_sens_run(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64], cont: bool) -> bool {
+        let run = |w: &mut Work, out: &mut [f64]| if cont { self.simulate_cont(w, times, rtol, atol, outs, out) } else { self.simulate(w, times, rtol, atol, outs, out) };
         if self.events_sens_support().is_err() || self.has_delays() || self.has_algebraic() { return false; }
         let nx = self.nx;
         let Some(st) = w.sens.as_deref_mut() else { return false };
@@ -2655,14 +2741,18 @@ impl Model {
         st.dtau_t = f64::NAN;
         let n = times.len() * st.nd * nx;
         if st.out.len() != n { st.out.resize(n, 0.0); }
+        let nc = if st.setup.c_moves { times.len() * st.nd * st.nk } else { 0 };
+        if st.out_c.len() != nc { st.out_c.resize(nc, 0.0); }
         if nx == 0 {
-            // no state: nothing to integrate for the sensitivities (outputs depend on parameters and time only)
+            // no state: nothing to integrate for the sensitivities (outputs depend on parameters and time only).
+            // Events assigning direction parameters would need the jumps of c: not done without states
+            if st.setup.c_moves { return false; }
             let sv = w.sens.take();
-            let ok = self.simulate(w, times, rtol, atol, outs, out);
+            let ok = run(w, out);
             w.sens = sv;
             return ok;
         }
-        let ok = self.simulate(w, times, rtol, atol, outs, out);
+        let ok = run(w, out);
         ok && !w.sens.as_deref().is_some_and(|st| st.failed)
     }
 
@@ -2862,21 +2952,34 @@ impl Model {
     /// Aux registers of every comparison watched as a switch (in triggers and rate laws, rules they use included).
     pub fn watched_comparisons(&self) -> &[u32] { &self.comps }
 
-    /// Every event's assignments to states: (state index, aux register of the value, aux register it is divided by
-    /// (an amount from a concentration) if any). Assignments to parameters are left out (`events_sens_support`).
-    pub(crate) fn event_state_assignments(&self) -> Vec<Vec<(u32, u32, Option<u32>)>> {
-        self.events.iter().map(|ev| ev.asg.iter().zip(&ev.div).filter(|((tg, _), _)| (*tg as usize) < self.nx)
-            .map(|(&(tg, r), &dv)| (tg, r, dv)).collect()).collect()
+    /// Every event's assignments, in order: (target register: a state index, or nx + k for parameter k; aux
+    /// register of the value; aux register it is divided by (an amount from a concentration) if any).
+    pub(crate) fn event_assignments(&self) -> Vec<Vec<(u32, u32, Option<u32>)>> {
+        self.events.iter().map(|ev| ev.asg.iter().zip(&ev.div).map(|(&(tg, r), &dv)| (tg, r, dv)).collect()).collect()
     }
 
-    /// Whether forward sensitivities can run through this model's events: events that execute at once and assign
-    /// to states. Delayed events and assignments to parameters or compartments are not supported yet.
+    /// Every event's rescaled states (a compartment the event resizes keeps their amounts): (state index, aux
+    /// register of its compartment's volume formula).
+    pub(crate) fn event_rescales(&self) -> Vec<Vec<(u32, u32)>> { self.events.iter().map(|ev| ev.rescale.clone()).collect() }
+
+    /// The parameters some event assigns (indices into pnames), ascending: their values and sensitivities are
+    /// piecewise constant, jumping at those events.
+    pub fn event_param_targets(&self) -> Vec<usize> {
+        let mut k: Vec<usize> = self.events.iter().flat_map(|ev| ev.asg.iter())
+            .filter(|&&(tg, _)| tg as usize >= self.nx).map(|&(tg, _)| tg as usize - self.nx).collect();
+        k.sort_unstable();
+        k.dedup();
+        k
+    }
+
+    /// The current value of parameter k in w (after any event that assigned it).
+    pub fn param_value(&self, w: &Work, k: usize) -> f64 { w.rr[self.nx + k] }
+
+    /// Whether forward sensitivities can run through this model's events: events that execute at once (assigning
+    /// states, parameters or compartments). Delayed events are not supported yet.
     pub fn events_sens_support(&self) -> Result<(), String> {
         if self.events.iter().any(|ev| ev.delay.is_some()) {
             return Err("events with a delay are not supported with sensitivities yet".into());
-        }
-        if self.events.iter().any(|ev| ev.asg.iter().any(|&(tg, _)| tg as usize >= self.nx) || !ev.rescale.is_empty()) {
-            return Err("events that assign to a parameter or a compartment are not supported with sensitivities yet".into());
         }
         Ok(())
     }

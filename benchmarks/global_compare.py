@@ -3,18 +3,24 @@ and differential evolution variants to use, chosen on the collection.
 
 For every problem that loads (or those given with --only), and each seed:
   - multistart: n_starts Latin hypercube starts, each polished by the local method (the stage 1 method);
+  - nominal (only when asked for, once): one local fit started at the nominal (published) parameters, the quick
+    check whether the optimizer keeps or improves on the published optimum;
   - pso, de, shade: the global method with its default population and budget, then its n_polish best distinct
     points polished by the same local method.
+Recorded per problem: one objective and one gradient at the nominal parameters, timed (objective_s, gradient_s).
 Recorded per run: best objective, wall time, objective evaluations of the global stage. A run "reaches the best"
 when its best objective is within --tol of the best any run found on that problem, and "reaches the nominal" when
 it is within --tol of (or below) the objective at the published parameters.
 
 Each problem runs in a child process stopped at --timeout seconds. The log shows its progress as it goes (each
-finished start; a global stage every 30 s), and the output file is rewritten after every problem. A problem stopped
+finished start; a global stage every 30 s; inside the local starts, an "evals" line every 30 s with evaluations
+so far, the cap per start if any, and the best objective seen), and the output file is rewritten after every problem. A problem stopped
 at the limit keeps its finished runs, and the run it was in is recorded as partial (starts done, best so far).
 
 usage: python benchmarks/global_compare.py <collection>/problems [--only NAME ...] [--seeds 3] [--starts 20]
-                                           [--polish 5] [--methods multistart pso de shade] [--out results.json]
+                                           [--polish 5] [--methods multistart pso de shade] [--max-nfev 0]
+                                           [--timeout 3600] [--out results.json]
+A timing run (cost of a step before planning a long run): --methods nominal --max-nfev 10.
 """
 import argparse
 import json
@@ -26,6 +32,7 @@ import time
 from roadrunner_nitro import fit
 
 METHODS = ['multistart', 'pso', 'de', 'shade']
+CHOICES = METHODS + ['nominal']
 
 
 PROGRESS_EVERY = 30.0  # seconds between progress lines of one run (a finished start is always reported)
@@ -38,17 +45,25 @@ def emit(kind, **d):
     print(json.dumps({'event': kind, **d}), flush=True)
 
 
-def run_problem(name, root, seeds, starts, polish, methods=METHODS):
+def run_problem(name, root, seeds, starts, polish, methods=METHODS, max_nfev=0):
     p = fit.Problem.from_petab(os.path.join(root, name, 'v1', 'problem.yaml'))
-    info = {'problem': name, 'n_free': len(p.free_ids), 'least_squares': p.least_squares}
+    info = {'problem': name, 'n_free': len(p.free_ids), 'least_squares': p.least_squares, 'ids': list(p.free_ids)}
     try:
+        # one objective and one gradient at the nominal parameters, timed: the measured cost of a step
+        t = time.perf_counter()
         info['nominal'] = p.objective(p.nominal)
+        info['objective_s'] = time.perf_counter() - t
+        t = time.perf_counter()
+        p.gradient(p.nominal)
+        info['gradient_s'] = time.perf_counter() - t
     except Exception as e:  # noqa: BLE001
         info['nominal'] = None
         info['nominal_error'] = str(e)
     emit('info', **info)
+    print(f"  {name}: objective {info.get('objective_s', float('nan')):.3f} s, gradient "
+          f"{info.get('gradient_s', float('nan')):.3f} s at the nominal parameters", file=sys.stderr, flush=True)
     for m in methods:
-        for s in range(seeds):
+        for s in range(1 if m == 'nominal' else seeds):
             t = time.perf_counter()
             last = [0.0, -1]  # time of the last progress line, finished count then
 
@@ -60,16 +75,33 @@ def run_problem(name, root, seeds, starts, polish, methods=METHODS):
                     emit('progress', method=m, seed=s, done=done, total=total, best=best, s=now - t)
                 return False
 
+            ev = {'n': 0, 'best': float('inf'), 'last': 0.0}  # evaluations of the local starts, all starts together
+
+            def on_eval(start, nfev, value, m=m, s=s, t=t, ev=ev):
+                # inside the local starts: evaluations so far and the best objective seen, every PROGRESS_EVERY s
+                ev['n'] += 1
+                ev['best'] = min(ev['best'], value)
+                now = time.perf_counter()
+                if now - ev['last'] >= PROGRESS_EVERY:
+                    ev['last'] = now
+                    emit('evals', method=m, seed=s, evals=ev['n'], cap_per_start=max_nfev or None,
+                         best=ev['best'] if ev['best'] < float('inf') else None, s=now - t)
+                return False
+
             emit('progress', method=m, seed=s, done=0, total=starts if m == 'multistart' else None, best=None, s=0.0)
             try:
-                if m == 'multistart':
-                    r = p.fit(n_starts=starts, seed=s, callback=progress)
+                if m == 'nominal':
+                    r = p.fit(n_starts=1, seed=s, x0=p.nominal, max_nfev=max_nfev, callback=progress, on_eval=on_eval)
+                elif m == 'multistart':
+                    r = p.fit(n_starts=starts, seed=s, max_nfev=max_nfev, callback=progress, on_eval=on_eval)
                 else:
-                    r = p.fit(n_starts=polish, seed=s, global_method=m, callback=progress)
+                    r = p.fit(n_starts=polish, seed=s, global_method=m, max_nfev=max_nfev, callback=progress,
+                              on_eval=on_eval)
                 g = r.global_stage or {}
                 emit('run', method=m, seed=s, best=r.best_value, s=time.perf_counter() - t,
                      global_best=g.get('best'), global_nfev=g.get('nfev'), global_generations=g.get('generations'),
-                     global_message=g.get('message'), local_nfev=int(sum(r.nfev)), local_njev=int(sum(r.njev)))
+                     global_message=g.get('message'), local_nfev=int(sum(r.nfev)), local_njev=int(sum(r.njev)),
+                     x=[float(v) for v in r.best])  # the best point, on the parameter scales (order: info's ids)
             except Exception as e:  # noqa: BLE001
                 emit('run', method=m, seed=s, error=str(e), s=time.perf_counter() - t)
     emit('done')
@@ -86,7 +118,7 @@ def run_child(cmd, timeout, name):
         for line in proc.stdout:
             line = line.rstrip('\n')
             lines.append(line)
-            if line.startswith('{"event": "progress"') or line.startswith('{"event": "run"'):
+            if line.startswith(('{"event": "progress"', '{"event": "run"', '{"event": "evals"')):
                 print(f'  {name}: {line}', flush=True)
             elif line and not line.startswith('{'):
                 print(f'  {name} (stderr): {line}', flush=True)
@@ -155,14 +187,16 @@ def main():
     ap.add_argument('--seeds', type=int, default=3)
     ap.add_argument('--starts', type=int, default=20)
     ap.add_argument('--polish', type=int, default=5)
-    ap.add_argument('--methods', nargs='*', default=METHODS, choices=METHODS)
+    ap.add_argument('--methods', nargs='*', default=METHODS, choices=CHOICES)
     ap.add_argument('--tol', type=float, default=1e-3)
     ap.add_argument('--timeout', type=float, default=3600)
+    ap.add_argument('--max-nfev', type=int, default=0,
+                    help='evaluations per local start (0: the library default); small values give a timing run')
     ap.add_argument('--out')
     ap.add_argument('--one', help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.one:
-        run_problem(a.one, a.problems, a.seeds, a.starts, a.polish, a.methods)
+        run_problem(a.one, a.problems, a.seeds, a.starts, a.polish, a.methods, a.max_nfev)
         return
     names = sorted(n for n in os.listdir(a.problems) if os.path.isdir(os.path.join(a.problems, n, 'v1')))
     if a.only:
@@ -170,7 +204,7 @@ def main():
     names = [n for n in names if n not in (a.skip or [])]
     results = []
     meta = {'methods': a.methods, 'seeds': a.seeds, 'starts': a.starts, 'polish': a.polish, 'tol': a.tol,
-            'timeout': a.timeout, 'threads': os.environ.get('RAYON_NUM_THREADS', 'all'), 'python': sys.version.split()[0]}
+            'timeout': a.timeout, 'max_nfev': a.max_nfev, 'threads': os.environ.get('RAYON_NUM_THREADS', 'all'), 'python': sys.version.split()[0]}
 
     def save():  # after every problem, so a stopped or crashed run keeps what it has
         if a.out:
@@ -183,7 +217,8 @@ def main():
         except Exception:  # noqa: BLE001  (refused: not part of the comparison)
             continue
         cmd = [sys.executable, os.path.abspath(__file__), a.problems, '--one', n, '--seeds', str(a.seeds),
-               '--starts', str(a.starts), '--polish', str(a.polish), '--methods', *a.methods]
+               '--starts', str(a.starts), '--polish', str(a.polish), '--max-nfev', str(a.max_nfev),
+               '--methods', *a.methods]
         lines, timed_out = run_child(cmd, a.timeout, n)
         r = summarize(collect(n, lines, timed_out, a.timeout), a.tol)
         results.append(r)

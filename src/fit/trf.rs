@@ -343,10 +343,13 @@ pub fn trf(f: &dyn Residuals, x0: &[f64], lb: &[f64], ub: &[f64], o: &TrfOptions
             delta = delta_new;
         }
         let _ = step_norm;
-        if let Some((x_new, _, cost_new)) = accepted {
+        if let Some((x_new, _, _)) = accepted {
+            // residuals and Jacobian from one evaluation (the trial's residuals may come from a simulation without
+            // sensitivities, which can differ in the last digits): cost is that of the residuals kept
             match f.res_jac(&x_new) {
                 Some((f2, j2)) if f2.iter().chain(&j2).all(|v| v.is_finite()) => {
-                    x = x_new; fv = f2; j = j2; cost = cost_new; njev += 1;
+                    cost = 0.5 * dot(&f2, &f2);
+                    x = x_new; fv = f2; j = j2; njev += 1;
                     g = jtmul(&j, n, &fv);
                     let (sc, si) = jac_scale(&j, n, Some(&scale_inv));
                     scale = sc; scale_inv = si;

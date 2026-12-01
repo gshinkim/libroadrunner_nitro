@@ -4,8 +4,8 @@ build-backend = "maturin"
 
 [project]
 name = "roadrunner-nitro"
-version = "1.0.0rc3"
-description = "A fast drop-in replacement for libroadrunner (SBML simulation), written in Rust"
+version = "1.0.0rc4"
+description = "libroadrunner's API, extended with model fitting (parameter estimation, PEtab), written in Rust"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

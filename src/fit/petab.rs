@@ -109,7 +109,7 @@ pub fn load(yaml: &Path) -> Result<ProblemDef, String> {
     for f in many("observable_files")? { observables.extend(observables_of(&Table::read(&f, "observable")?)?); }
     let mut measurements = vec![];
     for f in many("measurement_files")? { measurements.extend(measurements_of(&Table::read(&f, "measurement")?)?); }
-    Ok(ProblemDef { sbml, params, conditions, observables, measurements })
+    Ok(ProblemDef { sbml, params, conditions, observables, measurements, ..Default::default()  })
 }
 
 fn parameters(t: &Table) -> Result<Vec<ParamDef>, String> {

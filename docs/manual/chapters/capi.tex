@@ -104,7 +104,7 @@ Describe it & \code{fitGetNumFreeParameters}, \code{fitGetFreeParameterIds}, \co
 Evaluate & \code{fitObjective}, \code{fitGradient}, \code{fitResiduals}, \code{fitResidualJacobian},
   \code{fitSimulateMeasurements}, \code{fitGetResidualTable} (residuals for plots,
   section~\ref{sec:residuals}) \\
-Optimize & \code{fitCreateOptions}, \code{fitSetOption}, \code{fitSetGlobalMethod}, \code{fitSetStartPoint},
+Optimize & \code{fitCreateOptions}, \code{fitSetOption}, \code{fitSetMethod}, \code{fitSetGlobalMethod}, \code{fitSetStartPoint},
   \code{fitRun} \\
 Results & \code{fitGetNumStarts}, \code{fitGetBest}, \code{fitGetStarts}, \code{fitGetStartPoints},
   \code{fitGetStatusMessage}, \code{fitGetInformationCriteria} (AIC, AICc, BIC; section~\ref{sec:aic}) \\
@@ -152,7 +152,10 @@ fitFreeProblem(p);
 
 The options set by \code{fitSetOption} are \code{n\_starts}, \code{seed}, \code{threads}, \code{ftol},
 \code{xtol}, \code{gtol}, \code{max\_nfev}, and for a global method \code{population}, \code{max\_evals} and
-\code{polish}, with the defaults of section~\ref{sec:optimizers}. The complete program
+\code{polish}, with the defaults of section~\ref{sec:optimizers}. \code{fitSetMethod(o, "lm")} chooses the local
+optimizer, with the names of section~\ref{sec:optimizers} (\code{"auto"} or \code{NULL} for the default); a
+least-squares method on a problem that is not least squares makes \code{fitRun} fail with a message. The C
+profiles and bootstraps always use the automatic choice. The complete program
 \code{capi/examples/fit.c} builds a problem, evaluates the gradient, fits, prints intervals, and exits with an
 error if it does not recover the parameters the data were made from.
 
@@ -216,7 +219,7 @@ fitFreePrediction(h);
 Results come back as row-major matrices, all values on the parameters' scales:
 
 \begin{center}
-\begin{tabularx}{\textwidth}{L{0.32\textwidth}Y}
+\begin{tabularx}{\textwidth}{L{0.37\textwidth}Y}
 \toprule
 Function & One row per \ldots, columns \\
 \midrule

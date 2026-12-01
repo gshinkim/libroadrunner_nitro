@@ -181,6 +181,35 @@ def test_multistart_recovers_and_is_deterministic():
     assert 'best objective' in repr(r)
 
 
+def test_log_scale_zero_message():
+    # a log-scale parameter at 0 (log 0 = -inf): the message names the cause, not a missing nominal value
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 0.0)
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    with pytest.raises(RuntimeError, match="'k1' is 0 or negative.*log10 scale"):
+        q.objective(q.nominal)
+
+
+def test_on_eval_progress():
+    p = problem()
+    seen = {}
+    r = p.fit(n_starts=3, seed=1, threads=1, on_eval=lambda st, n, v: seen.setdefault(st, []).append((n, v)) and False)
+    assert sorted(seen) == [0, 1, 2]
+    for st, calls in seen.items():
+        assert [n for n, _ in calls] == list(range(1, len(calls) + 1))  # counted per start, one by one
+        assert all(np.isfinite(v) for _, v in calls)
+    by_start = dict(zip(r.start, zip(r.nfev, r.njev)))
+    for st, calls in seen.items():
+        # every residual and Jacobian evaluation (least squares counts the first one in both nfev and njev)
+        assert len(calls) == by_start[st][0] + by_start[st][1] - 1
+    assert min(v for c in seen.values() for _, v in c) == pytest.approx(r.best_value, rel=1e-9)
+    # returning True cancels: the start ends after its current iteration
+    stopped = p.fit(n_starts=1, seed=1, on_eval=lambda st, n, v: n >= 2)
+    assert stopped.nit[0] == 1 < max(r.nit)
+
+
 def test_dataframes():
     pd = pytest.importorskip('pandas')
     p = problem(noise=0.05)
@@ -468,6 +497,11 @@ def test_priors():
         assert g[k] == pytest.approx((p.objective(th + e) - p.objective(th - e)) / 2e-6, rel=1e-5, abs=1e-6)
     with pytest.raises(ValueError):
         fit.Problem.from_antimony(MODEL).add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('gauss', 0, 1))
+    # max_nfev caps every local start, L-BFGS-B (this problem) as well as least squares
+    capped = p.fit(n_starts=3, seed=0, max_nfev=4)
+    assert all(1 <= n <= 4 for n in capped.nfev) and max(p.fit(n_starts=3, seed=0).nfev) > 4
+    capped = problem().fit(n_starts=3, seed=0, max_nfev=4)
+    assert all(1 <= n <= 4 for n in capped.nfev)
 
 
 def test_fit_model_problem_carries_the_estimated_error():
@@ -522,6 +556,66 @@ def test_fit_model_matches_curve_fit():
         rg = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], n_starts=3, global_method=m)
         np.testing.assert_allclose([rg.values['k1'], rg.values['k2']], popt, rtol=1e-5)
         assert rg.result.global_stage['method'] == m and len(rg.result.value) <= 3
+
+
+def test_local_methods():
+    # lm and nelder-mead reach the default (trf) optimum; the names; lm refuses a problem that is not least squares
+    p = problem(noise=0.05)
+    ref = p.fit(n_starts=6, seed=1)
+    for m, tol in [('lm', 1e-6), ('levenberg-marquardt', 1e-6), ('trf', 1e-9), ('nelder-mead', 1e-4), ('nm', 1e-4)]:
+        r = p.fit(n_starts=6, seed=1, method=m, max_nfev=3000)
+        assert r.best_value == pytest.approx(ref.best_value, rel=tol), m
+        np.testing.assert_allclose(r.best, ref.best, rtol=100 * tol, atol=100 * tol, err_msg=m)
+    nm = p.fit(n_starts=2, seed=1, method='nelder-mead', max_nfev=3000)
+    assert all(j == 0 for j in nm.njev)  # derivative-free
+    with pytest.raises(ValueError, match='unknown method'):
+        p.fit(method='simplex')
+    # profiles and bootstraps take the method too
+    i0 = p.free_ids[0]
+    pr, pt = (p.profile(ref.best, params=[i0], method=m) for m in ('lm', 'trf'))
+    assert pr.identifiable[i0] and pt.identifiable[i0]
+    np.testing.assert_allclose(pr.intervals[i0], pt.intervals[i0], rtol=1e-5)
+    b = p.bootstrap(ref.best, n=4, seed=1, method='nelder-mead')
+    assert len(b.value) == 4
+    # not least squares (a Laplace prior): lm gives trf's message, nelder-mead works
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    q.add_parameter('k2', 'log10', 1e-3, 1e3, 1.0)
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    assert not q.least_squares
+    with pytest.raises(ValueError, match='not a least-squares problem') as e_lm:
+        q.fit(n_starts=2, method='lm')
+    with pytest.raises(ValueError, match='not a least-squares problem') as e_trf:
+        q.fit(n_starts=2, method='trf')
+    assert str(e_lm.value) == str(e_trf.value)
+    l = q.fit(n_starts=4, seed=2)
+    n = q.fit(n_starts=4, seed=2, method='nelder-mead', max_nfev=3000)
+    assert n.best_value == pytest.approx(l.best_value, rel=1e-5)
+    # fit_model and ModelFitter
+    r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], method='lm')
+    r0 = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    assert r.values['k1'] == pytest.approx(r0.values['k1'], rel=1e-5) and r.values['k2'] == pytest.approx(r0.values['k2'], rel=1e-5)
+
+
+def test_threads_in_fit_model_and_model_fitter():
+    # threads reaches the library: the same result, to the last bit, with one thread as with all
+    a = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
+    b = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], threads=1)
+    assert a.values == b.values and a.intervals == b.intervals
+    # with priors and the error estimated, the intervals come from a profile, which takes threads too
+    pa = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.2)})
+    pb = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], priors={'k1': ('normal', 0.5, 0.2)}, threads=1)
+    assert pa.profile is not None and pa.values == pb.values and pa.intervals == pb.intervals
+    f = fit.ModelFitter()
+    f.add_model(SIMPLE)
+    f.add_parameter('k1', 0.001, 1000)
+    f.add_parameter('k2', 0.001, 1000)
+    f.add_measurements('S1', T10, Y10)
+    assert f.fit(threads=2).values == f.fit().values
+    with pytest.raises((ValueError, TypeError, OverflowError)):
+        fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], threads=-1)
 
 
 def test_fit_model_from_a_simulation_result():

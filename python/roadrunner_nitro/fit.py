@@ -1,14 +1,29 @@
 """Parameter estimation: fit SBML models to data, with exact gradients, local and global optimizers, and
-confidence intervals (profile likelihood, bootstrap, Fisher information). The work happens in Rust (roadrunner_nitro.core.FitProblem), the same core the C
-API (rrc_fit.h) exposes; this module adds a Python-friendly surface.
+confidence intervals (profile likelihood, bootstrap, Fisher information) and prediction bands. The work happens in
+Rust (roadrunner_nitro.core.FitProblem), the same core the C API (rrc_fit.h) exposes; this module adds a
+Python-friendly surface, at three levels:
+
+- `ModelFitter`: step by step, for teaching and first fits (add parameters, load data, fit, plot).
+- `fit_model`: one call for the everyday case, a model and a data table; returns a `ModelFit`.
+- `Problem`: everything else, for PEtab problems and full control (conditions, observables, noise models,
+  priors, pre-equilibration, local and global methods, profiles, bootstrap); `Problem.fit` returns a `FitResult`.
+
+The everyday case:
 
     from roadrunner_nitro import fit
 
-    p = fit.Problem.from_petab('problem.yaml')          # PEtab v1
+    r = fit.fit_model(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
+    print(r)                                            # values, intervals, fit statistics
+    r.plot()
+
+A PEtab problem (versions 1 and 2):
+
+    p = fit.Problem.from_petab('problem.yaml')
     r = p.fit(n_starts=20, seed=1)
     print(r)                                            # best objective, parameters, convergence
     r.to_dataframe()                                    # one row per start (pandas)
-    p.fisher(r.x).to_dataframe()                        # 95% Wald intervals
+    p.fisher(r.best).to_dataframe()                     # 95% Wald intervals (least-squares problems)
+    p.profile(r.best)                                   # profile-likelihood intervals (any problem)
 
 or built by hand:
 
@@ -18,14 +33,16 @@ or built by hand:
     p.add_observable('obs', 'S1', noise_formula='0.1')
     p.add_measurements('high', 'obs', times, values)
 
-Parameter vectors ("theta") hold the free parameters in `free_ids` order, each on its own scale (lin, log or
-log10). Objective values are negative log-likelihoods (PEtab's convention, constants included). A failed
-simulation raises RuntimeError; bad input raises ValueError.
+Parameter vectors ("theta") hold the free parameters in `Problem.free_ids` order, each on its own scale (lin, log
+or log10). Objective values are negative log-likelihoods (PEtab's convention, constants included), plus the
+priors' negative log densities. A failed simulation raises RuntimeError; bad input raises ValueError.
 
 Covered: normal and Laplace noise, lin/log/log10 observable transformations and parameter scales, condition
 overrides of parameters, initial values and compartment sizes (fixed values; sizes are not estimated),
-placeholders, pre-equilibration, steady-state measurements and priors. Models with events, delays or algebraic
-rules are refused with an error.
+placeholders, pre-equilibration, steady-state measurements, priors, and models with events (gradients through
+events that change species, parameters or compartment sizes). Local methods: trust-region least squares,
+Levenberg-Marquardt, L-BFGS-B and Nelder-Mead (`method=`); global methods: particle swarm, differential evolution
+and SHADE (`global_method=`). Refused with an error: delayed events, delays and algebraic rules.
 """
 from dataclasses import dataclass, field
 import os
@@ -34,7 +51,8 @@ import numpy as np
 
 from . import core
 
-__all__ = ['fit_model', 'ModelFit', 'Problem', 'FitResult', 'FisherResult']
+__all__ = ['fit_model', 'ModelFit', 'ModelFitter', 'Problem', 'FitResult', 'FisherResult', 'ProfileResult',
+           'BootstrapResult', 'PredictionBands']
 
 
 def _unscale(scale, x):
@@ -102,6 +120,7 @@ class Problem:
 
     @classmethod
     def from_antimony(cls, text):
+        """An empty problem on a model given as Antimony text."""
         return cls(core.antimony_to_sbml(text))
 
     @classmethod
@@ -161,6 +180,7 @@ class Problem:
 
     @property
     def free_ids(self):
+        """Ids of the estimated (free) parameters, in the order of every parameter vector (theta)."""
         return list(self._p.free_ids)
 
     @property
@@ -188,10 +208,12 @@ class Problem:
 
     @property
     def sbml(self):
+        """The problem's model as SBML text."""
         return self._p.sbml
 
     @property
     def rtol(self):
+        """Relative tolerance of every simulation (default 1e-8); settable."""
         return self._p.rtol
 
     @rtol.setter
@@ -200,6 +222,7 @@ class Problem:
 
     @property
     def atol(self):
+        """Absolute tolerance of every simulation (default 1e-12); settable."""
         return self._p.atol
 
     @atol.setter
@@ -310,9 +333,16 @@ class Problem:
     # ------------------------------------------------------------ fitting and uncertainty
 
     def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
-            global_method=None, population=0, max_evals=0, polish=True):
+            global_method=None, population=0, max_evals=0, polish=True, on_eval=None, method='auto'):
         """Multistart local fitting from Latin hypercube starts within the bounds (trust-region least squares, or
-        L-BFGS-B for problems that are not least squares).
+        L-BFGS-B for problems that are not least squares, unless `method` chooses another local optimizer).
+
+        method: the local optimizer of each start. 'auto' (default): trust-region reflective least squares ('trf'
+        or 'least_squares') for least-squares problems, L-BFGS-B ('lbfgsb') otherwise. 'lm' or
+        'levenberg-marquardt': Levenberg-Marquardt, least-squares problems only; parameters stay within their
+        bounds, each step projected back onto them. 'nelder-mead' ('nm'): the Nelder-Mead simplex, derivative-free,
+        any problem (Gao-Han adaptive coefficients, restarted after convergence until a restart no longer improves;
+        vertices kept within the bounds; default max_nfev 2000 per parameter).
 
         global_method: 'pso' (particle swarm, SPSO-2011), 'de' (differential evolution, DE/rand/1/bin) or 'shade'
         (adaptive differential evolution) searches the whole box first, then its n_starts best distinct points
@@ -321,34 +351,40 @@ class Problem:
         least 10 000).
 
         x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters). callback(finished, total, best) runs after each start, and during a search after each
-        generation (evaluations, budget, best); returning True cancels (running starts stop after their current
-        iteration and keep their best point). The same seed gives the same result, to the last bit, whatever the
-        number of threads.
+        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 2000 x free parameters for Nelder-Mead).
+        callback(finished, total, best) runs after each start, and during a search after each generation
+        (evaluations, budget, best); returning True cancels (running starts stop after their current iteration and
+        keep their best point). on_eval(start, nfev, value) runs after every evaluation of a local start (value:
+        that evaluation's objective, trial points included; inf if it failed), for progress inside long starts;
+        returning True cancels likewise. The same seed gives the same result, to the last bit, whatever the number
+        of threads.
         """
         x0 = None if x0 is None else [float(v) for v in np.asarray(x0, dtype=float).ravel()]
         d = self._p.fit(int(n_starts), int(seed), int(threads), x0, ftol, xtol, gtol, int(max_nfev), callback,
-                        global_method, int(population), int(max_evals), bool(polish))
+                        global_method, int(population), int(max_evals), bool(polish), on_eval, str(method))
         return FitResult(problem=self, **d)
 
-    def profile(self, theta, level=0.95, params=None, max_points=100, threads=0, callback=None):
+    def profile(self, theta, level=0.95, params=None, max_points=100, threads=0, callback=None, method='auto'):
         """Profile likelihood from theta, an optimum (usually fit(...).best): for each parameter (or those in
         params, a list of ids), the objective with that parameter held at values stepped away from the optimum
         and the others re-fitted, until it has risen by the chi-square threshold for `level` (1.92 for 95%).
         Gives intervals valid for nonlinear models and shows which parameters the data determine: a profile that
         stays flat to a bound is not identifiable on that side. Parameters and directions run in parallel; the
-        result does not depend on the number of threads. callback(finished, total, best) as for fit."""
+        result does not depend on the number of threads. callback(finished, total, best) and method (the re-fits'
+        local optimizer) as for fit."""
         d = self._p.profile(self._theta(theta), float(level), None if params is None else [str(i) for i in params],
-                            int(max_points), int(threads), callback)
+                            int(max_points), int(threads), callback, str(method))
         return ProfileResult(scales=self.scales, **d)
 
-    def bootstrap(self, theta, kind='parametric', n=1000, seed=0, level=0.95, threads=0, callback=None):
+    def bootstrap(self, theta, kind='parametric', n=1000, seed=0, level=0.95, threads=0, callback=None, method='auto'):
         """Bootstrap from theta (usually fit(...).best): n replicate data sets, each fitted again from theta, and
         percentile intervals from the spread of the estimates. kind 'parametric' simulates each data set from the
         fit with its noise model; 'nonparametric' resamples the measurements with replacement (with few data
         points it tends to give intervals that are too short). Replicates run in parallel; the same seed gives the
-        same result whatever the number of threads. callback(finished, total, best) as for fit."""
-        d = self._p.bootstrap(self._theta(theta), str(kind), int(n), int(seed), float(level), int(threads), callback)
+        same result whatever the number of threads. callback(finished, total, best) and method (the replicates'
+        local optimizer) as for fit."""
+        d = self._p.bootstrap(self._theta(theta), str(kind), int(n), int(seed), float(level), int(threads), callback,
+                              str(method))
         return BootstrapResult(scales=self.scales, **d)
 
     def fisher(self, theta, level=0.95):
@@ -399,6 +435,7 @@ class FitResult:
 
     @property
     def best_value(self):
+        """Objective (negative log-likelihood) of the best start."""
         return float(self.value[0])
 
     @property
@@ -450,10 +487,12 @@ class FisherResult:
 
     @property
     def lower_linear(self):
+        """Lower interval ends as linear values (lower is on the parameters' scales)."""
         return np.array([float(_unscale(s, v)) for s, v in zip(self.scales, self.lower)])
 
     @property
     def upper_linear(self):
+        """Upper interval ends as linear values (upper is on the parameters' scales)."""
         return np.array([float(_unscale(s, v)) for s, v in zip(self.scales, self.upper)])
 
     def to_dataframe(self):
@@ -502,10 +541,12 @@ class BootstrapResult:
 
     @property
     def lower_linear(self):
+        """Lower percentile interval ends as linear values (lower is on the parameters' scales)."""
         return self._lin(self.lower)
 
     @property
     def upper_linear(self):
+        """Upper percentile interval ends as linear values (upper is on the parameters' scales)."""
         return self._lin(self.upper)
 
     @property
@@ -585,6 +626,7 @@ class ProfileResult:
 
     @property
     def identifiable(self):
+        """{id: True if both sides of the parameter's profile crossed the threshold} (identifiable from the data)."""
         return {i: q['identifiable'] for i, q in self.profiles.items()}
 
     def to_dataframe(self):
@@ -681,7 +723,7 @@ def _symbol(column):
 
 
 def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, global_method=None, priors=None,
-              x='time'):
+              x='time', method='auto', threads=0):
     """Fit a model's parameters to data: the short form of Problem for the common case.
 
         r = fit.fit_model(model, {'time': t, 'S1': s1}, ['k1', 'k2'])
@@ -690,34 +732,37 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
 
         r = fit.fit_model('v := Vmax*S/(Km + S); Vmax = 1; Km = 1; S = 1', {'S': s, 'v': v}, ['Vmax', 'Km'], x='S')
 
-    model:  Antimony text, SBML text, a model file, or a RoadRunner instance.
-    data:   a dict, pandas DataFrame or roadrunner simulation result with a column for the independent variable
-            (x) and one column per measured quantity, named by its model symbol (a species, '[S1]' for its
-            concentration, a parameter, an assignment-rule variable). Missing values (NaN) are skipped.
-    x:      the independent variable. 'time' (the default): the data are a time course, simulated from time 0 and
-            the model's initial state. Otherwise a model parameter, species or compartment that is not estimated:
-            each value in the data is an experiment with that symbol set to it, and the measured quantities are
-            read at the steady state for a model with state variables (reactions or rate rules; a dose-response
-            curve) or directly from the formulas for a model without (y := f(x)).
-    params: the parameters to estimate: a list of ids, searched from 1/1000 to 1000 times their value in the
-            model (a log scale), or a dict {id: (lower, upper)} or {id: (lower, upper, initial)}. The model's
-            values are also used as the first starting point.
-    sigma:  the measurement error (standard deviation): one number, a dict per column, or None (the default) to
-            estimate one common error from the scatter of the data around the fit, as lmfit and scipy's
-            curve_fit do: sqrt(SSR / (n - k)) for n data points and k parameters. The confidence intervals use
-            it, and so does the returned problem (result.problem): its objective, fisher, profile and bootstrap
-            all use the estimated error. Like lmfit and curve_fit, intervals then treat the estimated error as
-            known; with few data points they are somewhat too narrow, since the error was estimated from the
-            same data.
-    n_starts, seed: starting points of the multistart fit and the random seed choosing them; with a global method,
-            the number of its best points refined by the local fit.
-    level:  confidence level of the intervals.
-    global_method: None (multistart), or 'pso' (particle swarm), 'de' (differential evolution) or 'shade'
-            (adaptive differential evolution) to search the whole range first, then refine its best points.
-    priors: {id: (type, a, b)} for some of the parameters, with Problem.add_parameter's prior types, e.g.
-            {'k1': ('normal', 0.5, 0.1)}. With priors and sigma=None, the error is estimated together with the
-            parameters (a noise parameter, its maximum-likelihood value) rather than from SSR / (n - k)
-            afterwards, since the balance between data and priors depends on it; such a fit uses L-BFGS-B.
+    - `model`: Antimony text, SBML text, a model file, or a RoadRunner instance.
+    - `data`: a dict, pandas DataFrame or roadrunner simulation result with a column for the independent variable
+      (x) and one column per measured quantity, named by its model symbol (a species, '[S1]' for its
+      concentration, a parameter, an assignment-rule variable). Missing values (NaN) are skipped.
+    - `x`: the independent variable. 'time' (the default): the data are a time course, simulated from time 0 and
+      the model's initial state. Otherwise a model parameter, species or compartment that is not estimated:
+      each value in the data is an experiment with that symbol set to it, and the measured quantities are
+      read at the steady state for a model with state variables (reactions or rate rules; a dose-response
+      curve) or directly from the formulas for a model without (y := f(x)).
+    - `params`: the parameters to estimate: a list of ids, searched from 1/1000 to 1000 times their value in the
+      model (a log scale), or a dict {id: (lower, upper)} or {id: (lower, upper, initial)}. The model's
+      values are also used as the first starting point.
+    - `sigma`: the measurement error (standard deviation): one number, a dict per column, or None (the default) to
+      estimate one common error from the scatter of the data around the fit, as lmfit and scipy's
+      curve_fit do: sqrt(SSR / (n - k)) for n data points and k parameters. The confidence intervals use
+      it, and so does the returned problem (result.problem): its objective, fisher, profile and bootstrap
+      all use the estimated error. Like lmfit and curve_fit, intervals then treat the estimated error as
+      known; with few data points they are somewhat too narrow, since the error was estimated from the
+      same data.
+    - `n_starts`, `seed`: starting points of the multistart fit and the random seed choosing them; with a global method,
+      the number of its best points refined by the local fit.
+    - `level`: confidence level of the intervals.
+    - `global_method`: None (multistart), or 'pso' (particle swarm), 'de' (differential evolution) or 'shade'
+      (adaptive differential evolution) to search the whole range first, then refine its best points.
+    - `priors`: {id: (type, a, b)} for some of the parameters, with Problem.add_parameter's prior types, e.g.
+      {'k1': ('normal', 0.5, 0.1)}. With priors and sigma=None, the error is estimated together with the
+      parameters (a noise parameter, its maximum-likelihood value) rather than from SSR / (n - k)
+      afterwards, since the balance between data and priors depends on it; such a fit uses L-BFGS-B.
+    - `method`: the local optimizer, as for Problem.fit: 'auto' (default), 'trf', 'lm' (Levenberg-Marquardt) or
+      'nelder-mead'. 'lm' and 'trf' need a least-squares fit, so not priors with sigma=None.
+    - `threads`: the cores the fit (and a profile for the intervals) may use; 0, the default, uses all.
 
     The intervals are Fisher intervals for least-squares fits, and profile likelihood intervals otherwise (the
     error estimated with priors, or priors other than normal or uniform); result.fisher or result.profile holds
@@ -807,13 +852,14 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
             f = q.fisher(theta, level)
             return f, None, {i: (float(lo), float(hi)) for i, lo, hi in zip(f.ids, f.lower_linear, f.upper_linear)}, \
                 dict(zip(f.ids, f.identifiable))
-        pr = q.profile(theta, level=level, params=ids)
+        pr = q.profile(theta, level=level, params=ids, threads=threads)
         return None, pr, pr.intervals_linear, pr.identifiable
 
     if joint:
         p = build(None)
         start = np.clip(p.to_scale([r[3] for r in rows] + [0.1 * span]), *p.bounds)
-        result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method)
+        result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method, method=method,
+                       threads=threads)
         best = result.best
         values = p.to_linear(best)
         sig = values.pop(sig_id)
@@ -829,7 +875,8 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
     # estimate it from the residuals.
     p = build(1.0)
     start = np.clip(p.to_scale([r[3] for r in rows]), *p.bounds)
-    result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method)
+    result = p.fit(n_starts=n_starts, seed=seed, x0=start, global_method=global_method, method=method,
+                   threads=threads)
     best = result.best
     n, k = result.n_data, len(best)
     if estimate:  # (no priors here: a least-squares problem with sigma = 1)
@@ -1083,12 +1130,14 @@ class ModelFit:
         ax.legend()
         return ax
 
-    def prediction_bands(self, method='linear', level=None, points=201, end=None, n_bootstrap=1000, seed=0):
+    def prediction_bands(self, method='linear', level=None, points=201, end=None, n_bootstrap=1000, seed=0,
+                         threads=0):
         """Confidence bands of the fitted curves (every measured quantity) at `points` values of x from 0 (time) or
         the smallest x in the data to `end` (default: the largest). method 'linear' (default): from the Fisher
         covariance of the fit, fast; 'bootstrap': from a parametric bootstrap of n_bootstrap replicates (kept in
         result.bootstrap_result and reused), the percentile band of the replicates' curves; slower, valid for
-        nonlinear models. level: default the fit's. Computed by the library. Returns PredictionBands."""
+        nonlinear models. level: default the fit's. threads: the cores the bootstrap may use (0, the default:
+        all). Computed by the library. Returns PredictionBands."""
         level = self.level if level is None else level
         best = self.result.best
         names = list(self.data)
@@ -1115,7 +1164,7 @@ class ModelFit:
         if method == 'bootstrap':
             b = self.bootstrap_result
             if b is None or len(b.x) != n_bootstrap:
-                b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level)
+                b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level, threads=threads)
                 self.bootstrap_result = b
             return _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
         raise ValueError(f"method: {method!r} (use 'linear' or 'bootstrap')")
@@ -1344,8 +1393,9 @@ class ModelFitter:
 
     # -------- the fit
 
-    def fit(self, n_starts=10, seed=0, global_method=None, level=0.95):
-        """Fit the parameters to the measurements: the same as fit_model, returning the same ModelFit."""
+    def fit(self, n_starts=10, seed=0, global_method=None, level=0.95, method='auto', threads=0):
+        """Fit the parameters to the measurements: the same as fit_model (method: its local optimizer; threads: the
+        cores it may use, 0 for all), returning the same ModelFit."""
         self._need_model('fit')
         if not self._params:
             raise ValueError('fit: no parameter to estimate (add_parameter)')
@@ -1372,7 +1422,8 @@ class ModelFitter:
         data = {xname: np.array(xs)}
         data.update({c: np.array(v) for c, v in table.items()})
         return fit_model(self._sbml, data, dict(self._params), sigma=self._sigma, n_starts=n_starts, seed=seed,
-                         level=level, global_method=global_method, priors=dict(self._priors) or None, x=self._x)
+                         level=level, global_method=global_method, priors=dict(self._priors) or None, x=self._x,
+                         method=method, threads=threads)
 
     def __repr__(self):
         n = sum(len(x) for _, x, _ in self._meas)

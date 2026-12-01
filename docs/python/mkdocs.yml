@@ -1,0 +1,65 @@
+# The Python documentation of roadrunner_nitro's fitting module: recipes and the API reference, one MkDocs site.
+# Build from the repository root:  mkdocs build -f docs/python/mkdocs.yml   -> target/doc-python-site/index.html
+# Needs mkdocs-material and mkdocstrings[python]; the API pages are read from the source (python/), not imported,
+# so the Rust library need not be built.
+site_name: roadrunner_nitro - model fitting in Python
+site_url: https://hsauro.github.io/libroadrunner_nitro/python/
+site_description: Fitting SBML models to data with roadrunner_nitro.fit
+repo_url: https://github.com/hsauro/libroadrunner_nitro
+edit_uri: blob/develop/docs/python/src/
+docs_dir: src
+site_dir: ../../target/doc-python-site
+use_directory_urls: false     # plain .html links: work opened from disk and on GitHub Pages
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-7, name: Dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-4, name: Light mode }
+
+nav:
+  - Home: index.md
+  - Recipes: recipes.md
+  - API reference:
+      - fit_model and ModelFit: api/fit_model.md
+      - ModelFitter: api/modelfitter.md
+      - Problem: api/problem.md
+      - Results: api/results.md
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [../../python]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            show_signature_annotations: false
+            separate_signature: true
+            members_order: source
+            filters: ["!^_"]
+            heading_level: 2

@@ -322,6 +322,9 @@ pub struct ProblemDef {
     pub conditions: Vec<(String, Vec<(String, Value)>)>,
     pub observables: Vec<ObservableDef>,
     pub measurements: Vec<Measurement>,
+    /// (condition id, the time its simulation starts at) for conditions not starting at 0 (PEtab v2 experiments).
+    /// Measurements of such a condition are at or after it. Initial assignments are still evaluated at time 0.
+    pub start_times: Vec<(String, f64)>,
 }
 
 /// Where an input of a condition comes from: a constant, or a parameter-table row (its value times `f`).
@@ -337,6 +340,9 @@ struct TCond {
     fixed_init: Vec<bool>,
     /// model parameters whose value is given here (a compartment size): kept even if an initial assignment sets them
     fixed_par: Vec<usize>,
+    /// per model parameter: this condition sets it (after pre-equilibration it keeps this value, not the one an
+    /// event gave it there)
+    set_par: Vec<bool>,
     /// the compiled model: 0 the problem's, i > 0 compartment_models[i - 1] (compartment sizes set)
     model: usize,
 }
@@ -349,7 +355,8 @@ struct Cond {
     sim: usize,
     pre: Option<usize>,
     model: usize,
-    /// 0, then the distinct finite measurement times, then inf if a measurement is at steady state
+    /// the start time (0 unless ProblemDef.start_times sets it), then the distinct finite measurement times, then
+    /// inf if a measurement is at steady state
     times: Vec<f64>,
     /// number of finite times
     nfin: usize,
@@ -386,7 +393,7 @@ struct CondScratch {
     dpre: Vec<f64>,   // d [p_eff | x0] / d theta, (np + nx) x nf
     pvals: Vec<f64>,  // vals and dpre of the pre-equilibration condition (empty without one)
     pdpre: Vec<f64>,
-    x: Vec<f64>,      // states at the output times, nt x nx
+    x: Vec<f64>,      // at the output times: states, then the event-assigned parameters, nt x (nx + na)
     oregs: Vec<f64>,  // observable-tape registers
     dleaf: Vec<(usize, usize, f64)>,
     dextra: Vec<(usize, usize, f64)>,
@@ -445,6 +452,10 @@ pub struct Problem {
     /// per measurement: (condition, place among the condition's measurements)
     loc: Vec<(usize, usize)>,
     state_outs: Vec<u32>,
+    /// parameters some event assigns (piecewise constant in a run): (model parameter, its column in dir_ks)
+    asg: Vec<(usize, usize)>,
+    /// outputs of a condition's simulation: the states, then the event-assigned parameters (registers nx + k)
+    sim_outs: Vec<u32>,
     pool: Mutex<Vec<Scratch>>,
 }
 
@@ -815,13 +826,14 @@ impl Problem {
                 }
             }
             let mut fixed_init = vec![false; nx];
+            let mut set_par = vec![false; np];
             let mut fixed_par: Vec<usize> = comp.iter().filter_map(|(c, _)| match key_of(c) { Some(Key::Par(k)) => Some(k), _ => None }).collect();
             fixed_par.sort();
             for (target, v) in entries {
                 let what = format!("condition '{cid}', column '{target}'");
                 match key_of(target) {
                     Some(Key::Par(_)) if state_comps.contains(target.as_str()) => {} // in the compiled model
-                    Some(Key::Par(k)) => if let Some(s) = slot_of(v, 1.0, &what)? { leaf[k] = s; },
+                    Some(Key::Par(k)) => if let Some(s) = slot_of(v, 1.0, &what)? { leaf[k] = s; set_par[k] = true; },
                     Some(Key::Spec(i)) => if let Some(s) = slot_of(v, fac(mc, i), &what)? { leaf[np + i] = s; fixed_init[i] = true; },
                     None => return Err(format!("{what}: not a parameter, species or compartment of the model")),
                 }
@@ -835,7 +847,7 @@ impl Problem {
                 }
             }
             leaf.extend(sw);
-            tconds.push(TCond { id: cid.clone(), leaf, fixed_init, fixed_par, model: mi });
+            tconds.push(TCond { id: cid.clone(), leaf, fixed_init, fixed_par, set_par, model: mi });
         }
         // simulations: one per (pre-equilibration condition, simulation condition) pair measured
         let mut conds: Vec<Cond> = vec![];
@@ -888,8 +900,14 @@ impl Problem {
             conds[c].meas.push((0, o, q));
         }
         for c in &mut conds {
+            let sim_id = &tconds[c.sim].id;
+            let t0 = def.start_times.iter().find(|(id, _)| id == sim_id).map_or(0.0, |e| e.1);
+            if !t0.is_finite() { return Err(format!("condition '{sim_id}': start time {t0}")); }
+            if let Some(&(_, _, q)) = c.meas.iter().find(|&&(_, _, q)| def.measurements[q].time < t0) {
+                return Err(format!("measurement {}: time {} is before its condition's start time {t0}", q + 1, def.measurements[q].time));
+            }
             let mut ts: Vec<f64> = c.meas.iter().map(|&(_, _, q)| def.measurements[q].time).collect();
-            ts.push(0.0);
+            ts.push(t0);
             ts.sort_by(f64::total_cmp);
             ts.dedup();
             for e in &mut c.meas { e.0 = ts.partition_point(|&t| t < def.measurements[e.2].time); }
@@ -907,7 +925,12 @@ impl Problem {
                 }
             }
         }
+        // and every parameter an event assigns: its derivative can become nonzero at the event (p := x)
+        for k in m.event_param_targets() { dep[k] = true; }
         let dir_ks: Vec<usize> = (0..np).filter(|&k| dep[k]).collect();
+        let asg: Vec<(usize, usize)> = m.event_param_targets().into_iter()
+            .map(|k| (k, dir_ks.iter().position(|&d| d == k).unwrap())).collect();
+        let sim_outs: Vec<u32> = (0..nx as u32).chain(asg.iter().map(|&(k, _)| (nx + k) as u32)).collect();
         // least squares: normal noise, noise depending on no state and no free parameter, and priors that are normal
         // (residuals) or uniform (constant)
         let priors: Vec<(usize, Prior)> = free.iter().enumerate().filter_map(|(f, &j)| def.params[j].prior.map(|p| (f, p))).collect();
@@ -948,7 +971,7 @@ impl Problem {
             params: def.params, free, observables: def.observables, measurements: def.measurements, least_squares, priors,
             rtol: 1e-8, atol: 1e-12, extras, pre, pre_d, cexprs: cexprs.into_inner(), obs, obs_d, ph_base, obs_time: ph_base + nph, ph, tconds, conds, base_keys, dir_ks,
             sens: (0..=compartment_models.len()).map(|_| OnceLock::new()).collect(), compartment_models,
-            fpos, loc, state_outs: (0..nx as u32).collect(), pool: Mutex::new(vec![]), model,
+            fpos, loc, state_outs: (0..nx as u32).collect(), asg, sim_outs, pool: Mutex::new(vec![]), model,
         })
     }
 
@@ -976,10 +999,11 @@ impl Problem {
         let m = &self.model;
         let (nx, np, nf) = (m.nx, m.pnames.len(), self.free.len());
         let nl = np + nx;
+        let nw = nx + self.asg.len();
         let conds = self.conds.iter().map(|c| {
             let nt = c.times.len();
             CondScratch {
-                w: self.model_of(c.model).work(), regs: self.pre.regs(), vals: vec![0.0; nl], dpre: vec![0.0; nl * nf], x: vec![0.0; nt * nx],
+                w: self.model_of(c.model).work(), regs: self.pre.regs(), vals: vec![0.0; nl], dpre: vec![0.0; nl * nf], x: vec![0.0; nt * nw],
                 pvals: if c.pre.is_some() { vec![0.0; nl] } else { vec![] }, pdpre: if c.pre.is_some() { vec![0.0; nl * nf] } else { vec![] },
                 oregs: self.obs.regs(), dleaf: Vec::with_capacity(nl), dextra: Vec::with_capacity(self.extras.len()),
                 st: None,
@@ -1066,31 +1090,46 @@ impl Problem {
         // are integrated with the problem's own integrator until neither changes over a decade of time and the
         // rates are zero to the tolerances (AMICI's integrate-if-Newton-fails). Objective and gradient then take
         // the same path, the sensitivities staying those of the integrated state.
-        let steady = |w: &mut Work, st: &mut Option<Box<SensState>>, s0: &mut [f64], xss: &mut Vec<f64>| -> bool {
+        // `cont`: the integration fallback continues the event state in w (trigger values) instead of starting
+        // afresh; `integrated` tells whether the steady state came from it (else from Newton, no events run)
+        // `t0`: the time the integration starts from (0 for pre-equilibration, the last measurement time after a
+        // run, so time-triggered events that already fired do not fire again)
+        let steady = |w: &mut Work, st: &mut Option<Box<SensState>>, s0: &mut [f64], xss: &mut Vec<f64>, cont: bool,
+                      integrated: &mut bool, t0: f64| -> bool {
+            *integrated = false;
             s0[..nx].copy_from_slice(&w.s);
             if grad { if let Some(sv) = st.as_deref() { s0[nx..].copy_from_slice(&sv.s); } }
-            if m.steady_state(w) {
+            // with events, no Newton: it jumps to a steady state of the equations as they are, skipping any event
+            // the trajectory would fire on the way (and the engine's own integration towards it runs no events).
+            // The integration below follows the trajectory, events included
+            let newton = !m.has_events() && m.steady_state(w);
+            if newton {
                 if !grad { return true; }
                 w.sens = st.take();
                 let ok = m.steady_state_sens(w);
                 *st = w.sens.take();
                 if ok { return true; }
             }
-            const TSS: [f64; 10] = [0.0, 1.0, 10.0, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8];
-            let nt = TSS.len();
+            const DT: [f64; 10] = [0.0, 1.0, 10.0, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8];
+            let tss: [f64; 10] = DT.map(|d| t0 + d);
+            let nt = tss.len();
             w.s.copy_from_slice(&s0[..nx]);
             xss.resize(nt * nx, 0.0);
             let ok = if grad {
                 let sv = st.as_deref_mut().unwrap();
                 sv.s.copy_from_slice(&s0[nx..]);
                 w.sens = st.take();
-                let ok = m.simulate_sens(w, &TSS, self.rtol, self.atol, &self.state_outs, xss);
+                let ok = if cont { m.simulate_sens_cont(w, &tss, self.rtol, self.atol, &self.state_outs, xss) }
+                         else { m.simulate_sens(w, &tss, self.rtol, self.atol, &self.state_outs, xss) };
                 *st = w.sens.take();
                 ok
+            } else if cont {
+                m.simulate_cont(w, &tss, self.rtol, self.atol, &self.state_outs, xss)
             } else {
-                m.simulate(w, &TSS, self.rtol, self.atol, &self.state_outs, xss)
+                m.simulate(w, &tss, self.rtol, self.atol, &self.state_outs, xss)
             };
             if !ok { return false; }
+            *integrated = true;
             let n = nf * nx;
             let (rtol, atol) = (self.rtol, self.atol);
             let same = |a: &[f64], b: &[f64], asc: &[f64]| {
@@ -1110,7 +1149,7 @@ impl Problem {
                     });
                     if !settled { continue; }
                 }
-                if !m.rates_converged(w, b, TSS[k], rtol, atol) { continue; }
+                if !m.rates_converged(w, b, tss[k], rtol, atol) { continue; }
                 w.s.copy_from_slice(b);
                 if grad {
                     let sv = st.as_deref_mut().unwrap();
@@ -1123,46 +1162,83 @@ impl Problem {
         };
         // pre-equilibration: the steady state of the pre-equilibration condition, from which the simulation starts
         // (states the simulation condition sets excepted)
+        let mut carried: Option<Vec<bool>> = None;
         if let Some(p) = c.pre {
             self.pre_values(&self.tconds[p], regs, pvals, pdpre, dleaf, pv, dpv, grad);
             m.load(w, &self.base_keys, pvals);
             if let Some(sv) = st.as_deref_mut() { if grad { seed(sv, pdpre); } }
-            if !steady(w, st, ss0, xss) { return Err(format!("no steady state in pre-equilibration for condition '{}'", c.id)); }
+            let mut integrated = false;
+            if !steady(w, st, ss0, xss, false, &mut integrated, 0.0) { return Err(format!("no steady state in pre-equilibration for condition '{}'", c.id)); }
+            // the main simulation continues the triggers' state (PEtab: events that fired during pre-equilibration
+            // do not fire again because the run restarts): as integrated, or at the steady state if Newton found it
+            if m.has_events() {
+                carried = Some(if integrated { m.event_state(w).0 } else { m.trigger_values(w, c.times[0]) });
+            }
             for i in 0..nx {
                 if tc.fixed_init[i] { continue; }
                 vals[np + i] = w.s[i];
                 if let Some(sv) = st.as_deref() { if grad { for f in 0..nf { dpre[(np + i) * nf + f] = sv.s[f * nx + i]; } } }
             }
+            // a parameter an event changed during pre-equilibration keeps that value, and its derivative (c), in
+            // the main simulation, unless the simulation condition sets it (as the states; AMICI likewise)
+            for &(k, q) in &self.asg {
+                if tc.set_par[k] { continue; }
+                vals[k] = m.param_value(w, k);
+                if let Some(sv) = st.as_deref() { if grad { for f in 0..nf { dpre[k * nf + f] = sv.c[f * nk + q]; } } }
+            }
         }
         // the model, with the sensitivities of every free parameter integrated alongside it if `grad`
         m.load(w, &self.base_keys, vals);
+        let cont = carried.is_some();
+        if let Some(prev) = carried { m.set_event_state(w, prev, vec![])?; }
         let fin = &c.times[..c.nfin];
+        // rows of x: the states, then the event-assigned parameters (their values at each output time)
+        let (na, nw) = (self.asg.len(), nx + self.asg.len());
         let ok = if grad {
             let sv = st.as_deref_mut().unwrap();
             seed(sv, dpre);
             w.sens = st.take();
-            let ok = m.simulate_sens(w, fin, self.rtol, self.atol, &self.state_outs, &mut x[..c.nfin * nx]);
+            let ok = if cont { m.simulate_sens_cont(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw]) }
+                     else { m.simulate_sens(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw]) };
             *st = w.sens.take();
             ok
+        } else if cont {
+            m.simulate_cont(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw])
         } else {
-            m.simulate(w, fin, self.rtol, self.atol, &self.state_outs, &mut x[..c.nfin * nx])
+            m.simulate(w, fin, self.rtol, self.atol, &self.sim_outs, &mut x[..c.nfin * nw])
         };
         if !ok { return Err(format!("simulation failed in condition '{}'", c.id)); }
         // steady-state measurements: the steady state reached from the last finite time
         if c.nfin < c.times.len() {
             let last = c.nfin - 1;
-            w.s.copy_from_slice(&x[last * nx..c.nfin * nx]);
+            w.s.copy_from_slice(&x[last * nw..last * nw + nx]);
             if let Some(sv) = st.as_deref_mut() {
                 if grad { let n = nf * nx; sv.s.copy_from_slice(&sv.out[last * n..c.nfin * n]); }
             }
-            if !steady(w, st, ss0, xss) { return Err(format!("no steady state in condition '{}'", c.id)); }
-            x[c.nfin * nx..].copy_from_slice(&w.s);
+            // continuing the run's event state (an event that fired before does not fire again at a restart); only
+            // with events, so a model with delays still starts the fallback's delay history afresh
+            let mut integrated = false;
+            // the run's sensitivities at the measurement times, set aside: an integration towards the steady state
+            // records its own in the same buffers
+            let kept = if grad { st.as_deref_mut().map(|sv| (std::mem::take(&mut sv.out), std::mem::take(&mut sv.out_c))) } else { None };
+            if !steady(w, st, ss0, xss, m.has_events(), &mut integrated, c.times[last]) { return Err(format!("no steady state in condition '{}'", c.id)); }
+            if let (Some(sv), Some((o, oc))) = (st.as_deref_mut(), kept) { sv.out = o; sv.out_c = oc; }
+            for ti in c.nfin..c.times.len() {
+                x[ti * nw..ti * nw + nx].copy_from_slice(&w.s);
+                for (a, &(k, _)) in self.asg.iter().enumerate() { x[ti * nw + nx + a] = m.param_value(w, k); }
+            }
             if let Some(sv) = st.as_deref_mut() {
                 if grad {
                     let n = nf * nx;
                     sv.out.resize(c.times.len() * n, 0.0);
                     let (o, s) = (&mut sv.out, &sv.s);
-                    o[c.nfin * n..].copy_from_slice(s);
+                    for ti in c.nfin..c.times.len() { o[ti * n..(ti + 1) * n].copy_from_slice(s); }
+                    if !sv.out_c.is_empty() {
+                        let n = sv.c.len();
+                        sv.out_c.resize(c.times.len() * n, 0.0);
+                        let (o, cc) = (&mut sv.out_c, &sv.c);
+                        for ti in c.nfin..c.times.len() { o[ti * n..(ti + 1) * n].copy_from_slice(cc); }
+                    }
                 }
             }
         }
@@ -1176,7 +1252,12 @@ impl Problem {
         self.obs.prep(oregs);
         let stride = 2 + 2 * nf;
         for (k, &(ti, o, q)) in c.meas.iter().enumerate() {
-            oregs[..nx].copy_from_slice(&x[ti * nx..(ti + 1) * nx]);
+            oregs[..nx].copy_from_slice(&x[ti * nw..ti * nw + nx]);
+            if na > 0 {
+                // event-assigned parameters at this output time (their values may differ from the start's)
+                for (a, &(kk, _)) in self.asg.iter().enumerate() { oregs[nx + kk] = x[ti * nw + nx + a]; }
+                self.obs.prep(oregs);
+            }
             oregs[self.obs_time] = c.times[ti];
             for &(l, sl) in &self.ph[q] {
                 oregs[self.ph_base + l as usize] = match sl { Slot::Const(v) => v, Slot::Par(j, f) => f * pv[j], Slot::Expr(..) => f64::NAN };
@@ -1197,7 +1278,14 @@ impl Problem {
                     if let Some(sv) = st.as_deref() { for f in 0..nf { acc[f] += d * sv.out[(ti * nf + f) * nx + l]; } }
                 } else if l < nx + np {
                     let kk = l - nx;
-                    for f in 0..nf { acc[f] += d * dpre[kk * nf + f]; }
+                    match (self.asg.iter().find(|e| e.0 == kk), st.as_deref()) {
+                        // an event-assigned parameter: its derivative at this output time (c recorded there)
+                        (Some(&(_, qc)), Some(sv)) if !sv.out_c.is_empty() => {
+                            let nk = sv.c.len() / nf;
+                            for f in 0..nf { acc[f] += d * sv.out_c[(ti * nf + f) * nk + qc]; }
+                        }
+                        _ => for f in 0..nf { acc[f] += d * dpre[kk * nf + f]; },
+                    }
                 } else if l < self.ph_base {
                     for &(e, f, de) in dextra.iter() { if e == l - nx - np { acc[f] += d * de; } }
                 } else if let Some(&(_, Slot::Par(j, fac))) = self.ph[q].iter().find(|e| e.0 as usize == l - self.ph_base) {
@@ -1212,8 +1300,15 @@ impl Problem {
     fn run(&self, theta: &[f64], grad: bool, s: &mut Scratch) -> Result<(), String> {
         if theta.len() != self.free.len() { return Err(format!("expected {} parameter values, got {}", self.free.len(), theta.len())); }
         if let Some(f) = theta.iter().position(|v| !v.is_finite()) {
-            let id = &self.params[self.free[f]].id;
-            return Err(format!("parameter '{id}' is {} (an estimated parameter that is not in the model needs a nominal value)", theta[f]));
+            let (id, scale) = (&self.params[self.free[f]].id, self.params[self.free[f]].scale);
+            return Err(if theta[f].is_nan() {
+                format!("parameter '{id}' has no value: an estimated parameter that is not in the model needs a nominal value")
+            } else if theta[f] == f64::NEG_INFINITY && scale != Scale::Lin {
+                format!("parameter '{id}' is 0 or negative, which has no logarithm: on its {} scale it needs a positive \
+                         nominal value or start", scale.name())
+            } else {
+                format!("parameter '{id}' is {}", theta[f])
+            });
         }
         let Scratch { pv, dpv, conds } = s;
         for (j, p) in self.params.iter().enumerate() { pv[j] = p.nominal; dpv[j] = 0.0; }
@@ -1238,6 +1333,16 @@ impl Problem {
     /// weight 1). The objective is the weighted sum of the measurements' terms; residuals and Jacobian rows are
     /// scaled by the square root of the weight, so 0.5 |res|^2 keeps matching the weighted objective.
     pub fn evaluate_data(&self, theta: &[f64], grad: bool, res: bool, data: Option<&Data>) -> Result<Eval, String> {
+        self.eval_inner(theta, grad, res, res, data)
+    }
+
+    /// The objective and the residuals at theta without their Jacobian: one simulation, no sensitivities (an
+    /// optimizer's trial point). `jac` is empty. Least-squares problems only.
+    pub fn evaluate_residuals(&self, theta: &[f64], data: Option<&Data>) -> Result<Eval, String> {
+        self.eval_inner(theta, false, true, false, data)
+    }
+
+    fn eval_inner(&self, theta: &[f64], grad: bool, res: bool, jac: bool, data: Option<&Data>) -> Result<Eval, String> {
         if res && !self.least_squares { return Err("residuals need normal noise that depends on no free parameter".into()); }
         if let Some(d) = data {
             let nm = self.measurements.len();
@@ -1246,15 +1351,17 @@ impl Problem {
         let nf = self.free.len();
         let stride = 2 + 2 * nf;
         self.with_scratch(|s| {
-            self.run(theta, grad || res, s)?;
+            self.run(theta, grad || jac, s)?;
             let nm = self.measurements.len();
             let mut e = Eval { nllh: 0.0, ..Default::default() };
             if grad { e.grad = vec![0.0; nf]; }
-            if res { e.res = Vec::with_capacity(nm); e.jac = Vec::with_capacity(nm * nf); }
+            if res { e.res = Vec::with_capacity(nm); }
+            if jac { e.jac = Vec::with_capacity(nm * nf); }
             for (q, ms) in self.measurements.iter().enumerate() {
                 let (value, w) = data.map_or((ms.value, 1.0), |d| (d.values[q], d.weights[q]));
                 if w == 0.0 {
-                    if res { e.res.push(0.0); e.jac.extend(std::iter::repeat_n(0.0, nf)); }
+                    if res { e.res.push(0.0); }
+                    if jac { e.jac.extend(std::iter::repeat_n(0.0, nf)); }
                     continue;
                 }
                 let (ci, k) = self.loc[q];
@@ -1290,7 +1397,7 @@ impl Problem {
                 if res {
                     let sw = w.sqrt();
                     e.res.push(sw * r / sig);
-                    e.jac.extend((0..nf).map(|f| sw * dh * dy[f] / sig));
+                    if jac { e.jac.extend((0..nf).map(|f| sw * dh * dy[f] / sig)); }
                 }
             }
             for &(f, pr) in &self.priors {
@@ -1301,7 +1408,7 @@ impl Problem {
                 if res && pr.is_normal() {
                     let (x, dx) = pr.arg(self.params[self.free[f]].scale, theta[f]);
                     e.res.push((x - pr.a) / pr.b);
-                    e.jac.extend((0..nf).map(|g| if g == f { dx / pr.b } else { 0.0 }));
+                    if jac { e.jac.extend((0..nf).map(|g| if g == f { dx / pr.b } else { 0.0 })); }
                 }
             }
             e.nllh += e.prior;

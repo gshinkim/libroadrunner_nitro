@@ -28,14 +28,14 @@ jobs:
           - { name: linux-x86_64, os: ubuntu-latest, target: x86_64, manylinux: '2_28' }
           - { name: linux-aarch64, os: ubuntu-latest, target: aarch64, manylinux: '2_28' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # .cargo/config.toml builds for the local CPU (target-cpu=native): fine on a developer's machine, but a
       # wheel built that way can stop with "illegal instruction" on an older CPU. Wheels use the baseline.
       - name: Portable build (no target-cpu=native)
         shell: bash
         run: |
           printf '# portable wheels: no target-cpu=native\n' > .cargo/config.toml
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: PyO3/maturin-action@v1
@@ -43,7 +43,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.name }}
           path: dist/*.whl
@@ -51,12 +51,12 @@ jobs:
   sdist:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
           args: --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -77,11 +77,11 @@ jobs:
           - { name: linux-x86_64, os: ubuntu-latest, python: '3.10' }
           - { name: linux-x86_64, os: ubuntu-latest, python: '3.13' }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wheel-${{ matrix.name }}
           path: dist
@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest numpy antimony
+          python -m pip install pytest numpy antimony matplotlib pandas  # matplotlib, pandas: plots, tables, the recipes
           python -m pip install --no-index --find-links dist roadrunner-nitro  # this wheel, never one from PyPI
           python -m pip install libroadrunner==2.11.0 || echo "no libroadrunner 2.11.0 wheel here: its comparison tests skip"
       - name: Test (the installed wheel, not the source tree)
@@ -98,6 +98,24 @@ jobs:
           python -c "import roadrunner_nitro as rn; print(rn.__version__, rn.__file__)"
           python -m pytest tests -q -p no:cacheprovider
 
+  # A run started by hand checks what a release would get (every wheel and the sdist merged into one folder, the
+  # release description) without publishing anything: run it before pushing a v* tag.
+  release-dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [wheels, sdist, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: What a release would attach and say
+        run: |
+          ls -l dist
+          test "$(ls dist/*.whl | wc -l)" -eq 5 && test "$(ls dist/*.tar.gz | wc -l)" -eq 1
+          python3 .github/release_notes.py "${{ github.repository }}" "v0.0.0-dry-run" dist
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [wheels, sdist, test]
@@ -105,14 +123,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       - name: Release description (what it is, a pip install command per platform)
         run: python3 .github/release_notes.py "${{ github.repository }}" "${{ github.ref_name }}" dist > notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           body_path: notes.md

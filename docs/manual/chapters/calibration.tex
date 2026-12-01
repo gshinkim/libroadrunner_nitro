@@ -7,13 +7,54 @@ with measurements, and of saying how precisely those values can be estimated fro
 ideas and the terminology the rest of the manual uses. 
 
 \section{Forward and inverse problems}
+\label{sec:fwdinv}
 
-When a kinetic model is fully specified with known reactions, rate laws, and parameter values, using it to simulate system behavior is known as the \emph{forward problem}.
+When a kinetic model is fully specified with known reactions, rate laws, and parameter values, using it to simulate and predict system behavior is known as the \emph{forward problem}.
 
-The \emph{inverse problem} is the opposite problem to the forward problem.  For example, we may know the reactions and rate laws and we have measured some of the
-model's output. The reverse problem asks what would be the parameter values of the model that would predict the measured value. The process of estimating the parameters is called model calibration, and it is much harder
-than simulation because the measurements are noisy (every value carries some error) and incomplete (only some
-species are measured, at a few times, under a few conditions). Inverse problems are usually \emph{ill-posed} \citep{hadamard1902}, in up to three ways:
+The \emph{inverse problem} is the opposite problem to the forward problem (figure~\ref{fig:forwardinverse}).  For example, we may know the reactions and rate laws and we have measured some of the
+model's output. The reverse problem asks what would be the parameter values of the model that would predict the measured value. The process of estimating the parameters is called \textbf{model calibration}, and it is much harder
+than simulation because measurements are noisy, often incomplete, or the model is grossly incorrect. Unlike a simulation, an inverse problem can experience a variety of issues such as:
+
+\begin{figure}[ht]
+\centering
+\definecolor{curveone}{rgb}{0.12,0.47,0.71}
+\definecolor{curvetwo}{rgb}{1.0,0.50,0.05}
+\begin{tikzpicture}[
+    pbox/.style={draw, rounded corners, fill=codebg, align=center, minimum width=3.0cm, minimum height=1.6cm},
+    flow/.style={-{Latex[length=2.2mm]}, thick},
+    lab/.style={font=\footnotesize, align=center}]
+  % axes of a small plot: time 0 to 30 over 3.6 cm, concentration 0 to 50 over 2 cm
+  \newcommand{\axes}[1]{%
+    \draw[-{Latex[length=1.6mm]}] (#1) -- ++(3.9,0) node[below left, font=\scriptsize] {time};
+    \draw[-{Latex[length=1.6mm]}] (#1) -- ++(0,2.3) node[above, font=\scriptsize] {concentration};}
+  % forward: known parameters -> the model's time courses
+  \node[pbox] (known) at (0,0) {Parameters\\[2pt] $k_1 = 0.5$\\ $k_2 = 0.3$\\ $k_3 = 0.1$};
+  \axes{4.9,-1.0}
+  \begin{scope}[shift={(4.9,-1.0)}]
+    \draw[very thick, curveone] plot[domain=0:30, samples=80, smooth]
+      ({\x*0.12}, {0.04*16.667*(1-exp(-0.3*\x))}) node[right, font=\scriptsize] {S1};
+    \draw[very thick, curvetwo] plot[domain=0:30, samples=80, smooth]
+      ({\x*0.12}, {0.04*50*(1-(0.3*exp(-0.1*\x)-0.1*exp(-0.3*\x))/0.2)}) node[right, font=\scriptsize] {S2};
+  \end{scope}
+  \draw[flow] (known.east) -- node[lab, above] {\textbf{forward problem}} node[lab, below] {simulation} (4.7,0);
+  % inverse: measured data (left) -> unknown parameters (right)
+  \node[pbox] (unknown) at (7.5,-3.6) {Parameters\\[2pt] $k_1 = {?}$\\ $k_2 = {?}$\\ $k_3 = {?}$};
+  \axes{-1.6,-4.6}
+  \begin{scope}[shift={(-1.6,-4.6)}]
+    \foreach \t/\c in {0/0.04, 3/9.85, 6/14.1, 9/15.58, 12/16.05, 15/16.59, 18/16.98, 21/16.92, 24/16.44,
+                       27/16.28, 30/16.48}
+      \fill[curveone] ({\t*0.12}, {\c*0.04}) circle (1.6pt);
+    \foreach \t/\c in {0/0.01, 3/3.91, 6/12.91, 12/27.87, 15/33.38, 18/37.62, 21/40.99, 24/43.53, 27/44.93,
+                       30/46.68}
+      \fill[curvetwo] ({\t*0.12}, {\c*0.04}) circle (1.6pt);
+  \end{scope}
+  \draw[flow] (2.8,-3.6) -- node[lab, above] {\textbf{inverse problem}} node[lab, below] {calibration} (unknown.west);
+\end{tikzpicture}
+\caption{The forward and the inverse problem for the running example (section~\ref{sec:running}). Forward: from
+known parameters, simulation gives the time courses of \code{S1} and \code{S2}. Inverse: from noisy
+measurements of \code{S1} and \code{S2}, calibration infers the parameters.}
+\label{fig:forwardinverse}
+\end{figure}
 
 \begin{itemize}
   \item \textbf{No solution may exist.} With noisy data no parameter values reproduce the measurements exactly.
@@ -24,6 +65,12 @@ species are measured, at a few times, under a few conditions). Inverse problems 
         $S = k_p/k_d$. Doubling both rates leaves $S$ unchanged, so from steady-state measurements of $S$ the
         ratio $k_p/k_d$ can be estimated, but not $k_p$ and $k_d$ separately: a combination of the parameters,
         not each one.
+
+        The same is true of the model itself. Two models with different reactions or rate laws can fit the same
+        data equally well: a species degraded by a first-order reaction and one degraded by a saturating,
+        Michaelis--Menten reaction can give almost the same time course (figure~\ref{fig:compare}). Choosing
+        between them needs other data, or a comparison that weighs the fit against the number of parameters
+        (section~\ref{sec:aic}).
   \item \textbf{The solution may not depend continuously on the data.} Repeat the experiment and the
         measurements come out slightly different, because the experimental noise is different each time. That small change in
         the data can move a parameter a long way. This is the practical face of non-uniqueness, and it is
@@ -31,7 +78,8 @@ species are measured, at a few times, under a few conditions). Inverse problems 
 \end{itemize}
 
 Calibration is therefore not only finding the best parameters. It is also finding out which parameters can be
-estimated from the data, and how precisely.
+estimated from the data, and how precisely, and, since a different model might fit as well, checking whether the
+chosen model is supported by the data at all (validation, section~\ref{sec:workflow}).
 
 \section{The calibration workflow}
 \label{sec:workflow}
@@ -69,15 +117,16 @@ this manual:
 \centering
 \begin{tikzpicture}[
     wfbox/.style={draw, rounded corners, align=center, minimum width=2.9cm, minimum height=1.05cm, fill=codebg},
-    flow/.style={-{Stealth[length=2.2mm]}, thick},
+    flow/.style={-{Latex[length=2.2mm]}, thick},
     node distance=0.9cm and 0.75cm]
   \node[wfbox] (model) {Model\\[-1pt]\footnotesize ch.~\ref{ch:simulation}};
   \node[wfbox, right=of model] (obs) {Observation model\\[-1pt]\footnotesize \S\ref{sec:problem}};
   \node[wfbox, right=of obs] (data) {Data\\[-1pt]\footnotesize \S\ref{sec:data}};
   \node[wfbox, below=of data] (objective) {Objective\\[-1pt]\footnotesize \S\ref{sec:objective}};
   \node[wfbox, below=of objective] (optimizer) {Optimizer\\[-1pt]\footnotesize \S\ref{sec:optimizers}};
-  \node[wfbox, left=of optimizer] (uncertainty) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}, \S\ref{sec:bands}};
-  \node[wfbox, left=of uncertainty] (validation) {Validation\\[-1pt]\footnotesize \S\ref{sec:residuals},
+  % the bottom row in the top row's columns, so the arrow from Validation to Model is vertical
+  \node[wfbox] (uncertainty) at (obs |- optimizer) {Uncertainty analysis\\[-1pt]\footnotesize \S\ref{sec:intervals}, \S\ref{sec:bands}};
+  \node[wfbox] (validation) at (model |- optimizer) {Validation\\[-1pt]\footnotesize \S\ref{sec:residuals},
     \S\ref{sec:aic}};
   \draw[flow] (model) -- (obs);
   \draw[flow] (obs) -- (data);
@@ -93,14 +142,13 @@ often sends the work back to the start.}
 \label{fig:workflow}
 \end{figure}
 
-The loop matters. A fit is rarely final on the first pass: the residuals show a pattern the model cannot produce,
-or a parameter turns out not to be identifiable, and the model, the observation model or the experiments are
-changed and the loop run again.
+The closed loop implies the process of calibration is iterative. A fit is rarely final on the first pass.Tthe residuals may show a pattern indicing the model needs changing.
+A parameter may not to be identifiable. In all these cases the model, observation model or the experiments are changed and the loop run again.
 
 \section{Terminology}
 \label{sec:terms}
 
-The rest of the manual uses these terms, which are also those of PEtab, the standard file format for
+The rest of the manual uses these terms, which are also those of PEtab \citep{schmiester2021}, the standard file format for
 calibration problems (section~\ref{sec:problem}).
 
 \begin{description}[style=nextline]
@@ -128,25 +176,32 @@ naming any of them (section~\ref{sec:timecourse}).
 
 \section{What can go wrong}
 
-Calibration fails in a few typical ways. Each is taken up later.
+Calibration goes wrong in a few typical ways. Each is taken up later in the manual, where the tools for
+detecting it are described.
 
 \begin{description}[style=nextline]
-  \item[Non-identifiability] A parameter cannot be estimated from the data: many values fit equally well. A narrow
-        confidence interval from the curvature at the optimum can hide it; the profile likelihood shows it, as a
-        profile that stays flat to a bound (section~\ref{sec:intervals}).
-  \item[Local minima] The objective has several valleys, and an optimizer started in the wrong one stops there.
-        Many starts that agree on the best value, or a global search, guard against it
-        (section~\ref{sec:optimizers}).
-  \item[Overfitting] A model with more parameters always fits at least as well, even when the extra
-        parameters only fit the noise. Information criteria weigh the fit against the number of parameters
-        (section~\ref{sec:aic}).
-  \item[A wrong noise model] Intervals and comparisons depend on the size and kind of the measurement error.
-        An error assumed constant when it grows with the signal, or estimated from too few points, gives
-        intervals that are too narrow or too wide. The residuals show it (sections~\ref{sec:residuals}
+  \item[Parameters that cannot be estimated] Many values of a parameter fit the data equally well, so the value
+        the fit reports means little. This happens when the data carry little information about that
+        parameter, as in the steady-state example of section~\ref{sec:fwdinv}, where only a ratio of two rates
+        can be estimated. Such a parameter is called \emph{non-identifiable}; section~\ref{sec:intervals} shows
+        how to detect it.
+  \item[A fit that is not the best] ecause a step-by-step optimizer only moves downhill locally, it can stop at 
+      a \emph{local minimum}---a parameter set with lower error than its neighbors, but not the lowest error overall. 
+      Starting from many initial points and verifying that they converge to the same solution helps ensure you 
+      reach the best overall fit (Section~\ref{sec:optimizers}).
+  \item[Fitting the noise] A model with more parameters always fits the data at least as well. The danger with more parameters
+        is that model starts to follow the random scatter in the measurements rather than anything
+        real (\emph{overfitting}). Comparing models needs a measure that weighs the fit against the number of
+        parameters (section~\ref{sec:aic}).
+  \item[A misjudged measurement error] How uncertain the fitted values are depends on how
+        noisy the data are assumed to be. If the error is taken as constant when it actually grows with the
+        signal, or is estimated from too few points, the reported uncertainties are too small or too large.
+        Looking at the differences between the data and the fit shows it (sections~\ref{sec:residuals}
         and~\ref{sec:sigma}).
-  \item[Integrator failures] Somewhere in the parameter range the model cannot be simulated: a rate overflows,
-        or the equations become too stiff. The optimizers reject such points and continue; when they reject
-        every start, the bounds or the model need attention (appendix~\ref{ch:troubleshooting}).
+  \item[Failed simulations] For some parameter values the model cannot be simulated at all: a rate becomes
+        too large, or the equations too hard to solve. The fitting algorithm skips such values and carries on;
+        when every attempt fails, the parameter ranges or the model need attention
+        (appendix~\ref{ch:troubleshooting}).
 \end{description}
 
 \section{The running example}
@@ -158,7 +213,7 @@ parameters are known, with data simulated from it and noise of known size added.
 A species \code{S1} is made from a source \code{X0}, held fixed at 10, and converted to \code{S2}, which is
 degraded:
 \[
-  X_0 \xrightarrow{\;k_1 X_0\;} S_1 \xrightarrow{\;k_2 S_1\;} S_2 \xrightarrow{\;k_3 S_2\;}
+  X_0 \rxnarrow{k_1 X_0} S_1 \rxnarrow{k_2 S_1} S_2 \rxnarrow{k_3 S_2}
 \]
 In Antimony:
 

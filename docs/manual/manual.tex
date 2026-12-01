@@ -13,7 +13,12 @@
 \graphicspath{{figures/}}  % made by figures/make_figures.py
 \usepackage{tikz}         % the workflow diagram of the calibration chapter
 \usetikzlibrary{arrows.meta, positioning}
-\usepackage[round]{natbib}  % author-year citations, (Hadamard, 1902); the list is at the end of the document
+% a reaction arrow with its rate above it, with the same filled arrow head as the figures: X_0 \rxnarrow{k_1 X_0} S_1
+\newcommand{\rxnarrow}[1]{\mathrel{\tikz[baseline=-0.55ex]{%
+  \node[inner sep=1pt, font=\scriptsize, anchor=south] (rxnlabel) at (0, 0.35ex) {$#1$};%
+  \draw[-{Latex[length=1.6mm]}, line width=0.45pt]
+    ([xshift=-4pt]rxnlabel.west |- 0,0) -- ([xshift=6pt]rxnlabel.east |- 0,0);}}}
+\usepackage[round]{natbib}  % author-year citations, (Storn and Price, 1997); the list is at the end of the document
 \usepackage{xcolor}
 \usepackage{textcomp}     % straight quotes in code (upquote below), so code copied from the PDF runs
 \usepackage{listings}
@@ -69,6 +74,7 @@
 \tableofcontents
 
 \include{chapters/calibration}
+\include{chapters/basics}
 \include{chapters/introduction}
 \include{chapters/installation}
 \include{chapters/simulation}
@@ -83,10 +89,81 @@
 \cleardoublepage\phantomsection
 \addcontentsline{toc}{chapter}{Bibliography}
 \begin{thebibliography}{9}
-\bibitem[Hadamard(1902)]{hadamard1902}
-J.~Hadamard.
-\newblock Sur les probl\`emes aux d\'eriv\'ees partielles et leur signification physique.
-\newblock \emph{Princeton University Bulletin}, 13:49--52, 1902.
+\bibitem[Akaike(1974)]{akaike1974}
+H.~Akaike.
+\newblock A new look at the statistical model identification.
+\newblock \emph{IEEE Transactions on Automatic Control}, 19(6):716--723, 1974.
+
+\bibitem[Boehm et~al.(2014)Boehm, Adlung, Schilling, Roth, Klingm\"uller, and Lehmann]{boehm2014}
+M.~E. Boehm, L.~Adlung, M.~Schilling, S.~Roth, U.~Klingm\"uller, and W.~D. Lehmann.
+\newblock Identification of isoform-specific dynamics in phosphorylation-dependent {STAT5} dimerization by
+  quantitative mass spectrometry and mathematical modeling.
+\newblock \emph{Journal of Proteome Research}, 13(12):5685--5694, 2014.
+
+\bibitem[Branch et~al.(1999)Branch, Coleman, and Li]{branch1999}
+M.~A. Branch, T.~F. Coleman, and Y.~Li.
+\newblock A subspace, interior, and conjugate gradient method for large-scale bound-constrained minimization
+  problems.
+\newblock \emph{SIAM Journal on Scientific Computing}, 21(1):1--23, 1999.
+
+\bibitem[Burnham and Anderson(2002)]{burnham2002}
+K.~P. Burnham and D.~R. Anderson.
+\newblock \emph{Model Selection and Multimodel Inference: A Practical Information-Theoretic Approach}.
+\newblock Springer, New York, 2nd edition, 2002.
+
+\bibitem[Byrd et~al.(1995)Byrd, Lu, Nocedal, and Zhu]{byrd1995}
+R.~H. Byrd, P.~Lu, J.~Nocedal, and C.~Zhu.
+\newblock A limited memory algorithm for bound constrained optimization.
+\newblock \emph{SIAM Journal on Scientific Computing}, 16(5):1190--1208, 1995.
+
+\bibitem[Clerc(2012)]{clerc2012}
+M.~Clerc.
+\newblock Standard particle swarm optimisation.
+\newblock Technical report, HAL open archive, hal-00764996, 2012.
+
+\bibitem[Gao and Han(2012)]{gao2012}
+F.~Gao and L.~Han.
+\newblock Implementing the {Nelder-Mead} simplex algorithm with adaptive parameters.
+\newblock \emph{Computational Optimization and Applications}, 51(1):259--277, 2012.
+
+\bibitem[Levenberg(1944)]{levenberg1944}
+K.~Levenberg.
+\newblock A method for the solution of certain non-linear problems in least squares.
+\newblock \emph{Quarterly of Applied Mathematics}, 2(2):164--168, 1944.
+
+\bibitem[Marquardt(1963)]{marquardt1963}
+D.~W. Marquardt.
+\newblock An algorithm for least-squares estimation of nonlinear parameters.
+\newblock \emph{Journal of the Society for Industrial and Applied Mathematics}, 11(2):431--441, 1963.
+
+\bibitem[Nelder and Mead(1965)]{nelder1965}
+J.~A. Nelder and R.~Mead.
+\newblock A simplex method for function minimization.
+\newblock \emph{The Computer Journal}, 7(4):308--313, 1965.
+
+\bibitem[Schmiester et~al.(2021)]{schmiester2021}
+L.~Schmiester, Y.~Sch\"alte, F.~T. Bergmann, T.~Camba, E.~Dudkin, J.~Egert, F.~Fr\"ohlich, L.~Fuhrmann, A.~L.
+  Hauber, S.~Kemmer, P.~Lakrisenko, C.~Loos, S.~Merkt, W.~M\"uller, D.~Pathirana, E.~Raim\'undez, L.~Refisch,
+  M.~Rosenblatt, P.~L. Stapor, P.~St\"adter, D.~Wang, F.-G. Wieland, J.~R. Banga, J.~Timmer, A.~F. Villaverde,
+  S.~Sahle, C.~Kreutz, J.~Hasenauer, and D.~Weindl.
+\newblock {PEtab}: interoperable specification of parameter estimation problems in systems biology.
+\newblock \emph{PLoS Computational Biology}, 17(1):e1008646, 2021.
+
+\bibitem[Storn and Price(1997)]{storn1997}
+R.~Storn and K.~Price.
+\newblock Differential evolution: a simple and efficient heuristic for global optimization over continuous
+  spaces.
+\newblock \emph{Journal of Global Optimization}, 11(4):341--359, 1997.
+
+\bibitem[Tanabe and Fukunaga(2013)]{tanabe2013}
+R.~Tanabe and A.~Fukunaga.
+\newblock Success-history based parameter adaptation for differential evolution.
+\newblock In \emph{IEEE Congress on Evolutionary Computation (CEC 2013)}, pages 71--78, 2013.
+
+\bibitem[Zambrano-Bigiarini et~al.(2013)Zambrano-Bigiarini, Clerc, and Rojas]{zambrano2013}
+M.~Zambrano-Bigiarini, M.~Clerc, and R.~Rojas.
+\newblock Standard particle swarm optimisation 2011 at {CEC}-2013: a baseline for future {PSO} improvements.
+\newblock In \emph{IEEE Congress on Evolutionary Computation (CEC 2013)}, pages 2337--2344, 2013.
 \end{thebibliography}
 
 \end{document}

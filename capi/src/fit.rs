@@ -4,7 +4,7 @@ use crate::api::{inst, run, st};
 use crate::types::*;
 use libc::{c_char, c_int, c_void};
 use roadrunner_nitro::fit::trf::Status;
-use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Prior, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value, PredPoint, Prediction};
+use roadrunner_nitro::fit::{bootstrap, fisher, fit, petab, profile, Bootstrap, BootstrapOptions, End, Kind, Method, Prior, FitOptions, FitResult, Global, ProfileOptions, Profiles, Measurement, Noise, ObservableDef, ParamDef, Problem, ProblemDef, Scale, Value, PredPoint, Prediction};
 use std::ptr::null_mut;
 
 type R<T> = Result<T, String>;
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn fitSetOption(o: FitOptionsHandle, name: *const c_char, 
             "ftol" => o.trf.ftol = tol()?,
             "xtol" => o.trf.xtol = tol()?,
             "gtol" => o.trf.gtol = tol()?,
-            "max_nfev" => o.trf.max_nfev = count("max_nfev")?,
+            "max_nfev" => { let v = count("max_nfev")?; o.trf.max_nfev = v; o.lbfgsb.max_fev = v; }
             "population" => o.global_opts.population = count("population")?,
             "max_evals" => o.global_opts.max_evals = count("max_evals")?,
             "polish" => o.polish = value != 0.0,
@@ -336,6 +336,15 @@ pub unsafe extern "C" fn fitSetGlobalMethod(o: FitOptionsHandle, method: *const 
             let m = st(method)?;
             if m.is_empty() || m.eq_ignore_ascii_case("none") { None } else { Some(Global::parse(&m)?) }
         };
+        Ok(true)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fitSetMethod(o: FitOptionsHandle, method: *const c_char) -> bool {
+    run(false, || {
+        let o = opts(o)?;
+        o.method = if method.is_null() { Method::Auto } else { Method::parse(&st(method)?)? };
         Ok(true)
     })
 }
@@ -847,6 +856,24 @@ mod tests {
             for k in 0..4 { assert!((xg[k] - truth[k]).abs() < 1e-4 * truth[k].abs().max(1.0), "{xg:?}"); }
             fitFreeResult(rg);
             fitFreeOptions(og);
+
+            // Levenberg-Marquardt and Nelder-Mead as the local method: the same optimum
+            for (m, tol) in [("lm", 1e-4), ("levenberg-marquardt", 1e-4), ("nelder-mead", 1e-2)] {
+                let om = fitCreateOptions();
+                assert!(fitSetMethod(om, c(m).as_ptr()), "{}", err());
+                assert!(fitSetOption(om, c("n_starts").as_ptr(), 4.0) && fitSetOption(om, c("max_nfev").as_ptr(), 4000.0));
+                let rm = fitRun(p, om, None, std::ptr::null_mut());
+                assert!(!rm.is_null(), "{m}: {}", err());
+                let mut mbest = 0.0;
+                let xm = vec_of(fitGetBest(rm, &mut mbest));
+                for k in 0..4 { assert!((xm[k] - truth[k]).abs() < tol * truth[k].abs().max(1.0), "{m}: {xm:?}"); }
+                fitFreeResult(rm);
+                fitFreeOptions(om);
+            }
+            let ob = fitCreateOptions();
+            assert!(!fitSetMethod(ob, c("bogus").as_ptr()) && err().contains("unknown method"));
+            assert!(fitSetMethod(ob, std::ptr::null()));
+            fitFreeOptions(ob);
 
             // profiles from the best fit: every parameter identifiable, intervals around it
             let ph = fitProfile(p, x.as_ptr(), 4, 0.95, 0, None, null_mut());
