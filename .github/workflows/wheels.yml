@@ -112,6 +112,7 @@ jobs:
         run: |
           python -c "import roadrunner_nitro as rn; print(rn.__version__, rn.__file__)"
           python -m pytest tests -q -p no:cacheprovider
+          python -m pytest tests/libroadrunner -q -p no:cacheprovider  # the ported libroadrunner suite (collected only by name)
 
   # A run started by hand checks what a release would get (every wheel and the sdist merged into one folder, the
   # release description) without publishing anything: run it before pushing a v* tag.
