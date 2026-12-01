@@ -504,7 +504,10 @@ fn lu_pattern(a: &[f64], n: usize, lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(
 
 /// Static-pattern LU of I/(h gamma) - J (no pivoting): symbolic fill computed once per model.
 #[derive(Default)]
-struct SparseLu { lcol: Vec<Vec<u32>>, urow: Vec<Vec<u32>>, lpat: Vec<(u32, u32)>, upat: Vec<(u32, u32)>, pos: Vec<u32>, perm: Vec<u32> }
+/// Values live packed in the first nnz slots of the matrix buffer (row-major in elimination order); every index
+/// below is a packed one, precomputed, so the factor streams through short index lists.
+struct SparseLu { jc: Vec<u32>, dc: Vec<u32>, diag: Vec<u32>, lc: Vec<Vec<u32>>, uc: Vec<Vec<u32>>, upd: Vec<u32>,
+                  lout: Vec<(u32, u32, u32)>, uout: Vec<(u32, u32, u32)>, nnz: usize }
 
 /// Minimum-degree elimination order of the symmetrized pattern (fill-reducing).
 fn min_degree(n: usize, nz: &[bool]) -> Vec<u32> {
@@ -525,56 +528,77 @@ fn min_degree(n: usize, nz: &[bool]) -> Vec<u32> {
 }
 
 impl SparseLu {
-    /// Symbolic LU of P A P^T, P the minimum-degree order; indices below are permuted ones.
+    /// Symbolic LU of P A P^T, P the minimum-degree order; `entries`: the dense positions of the Jacobian entries.
     fn new(n: usize, entries: impl Iterator<Item = usize>) -> SparseLu {
+        let entries: Vec<usize> = entries.collect();
         let mut orig = vec![false; n * n];
-        for d in entries { orig[d] = true; }
+        for &d in &entries { orig[d] = true; }
         let perm = min_degree(n, &orig);
         let mut nz = vec![false; n * n];
         for i in 0..n { for j in 0..n { nz[i * n + j] = i == j || orig[perm[i] as usize * n + perm[j] as usize]; } }
-        let mut sp = SparseLu { perm, ..Default::default() };
+        let (mut lcol, mut urow) = (vec![], vec![]);
         for k in 0..n {
             let rows: Vec<u32> = (k + 1..n).filter(|&i| nz[i * n + k]).map(|i| i as u32).collect();
             let cols: Vec<u32> = (k + 1..n).filter(|&j| nz[k * n + j]).map(|j| j as u32).collect();
             for &i in &rows { for &j in &cols { nz[i as usize * n + j as usize] = true; } }
-            sp.lcol.push(rows);
-            sp.urow.push(cols);
+            lcol.push(rows);
+            urow.push(cols);
         }
-        for i in 0..n { for k in 0..i { if nz[i * n + k] { sp.lpat.push((i as u32, k as u32)); } } }
+        // packed index of permuted (i, j); original position -> packed through the inverse permutation
+        let mut cix = vec![u32::MAX; n * n];
+        let mut nnz = 0u32;
+        for q in 0..n * n { if nz[q] { cix[q] = nnz; nnz += 1; } }
+        let mut inv = vec![0usize; n];
+        for (i, &p) in perm.iter().enumerate() { inv[p as usize] = i; }
+        let c = |i: usize, j: usize| cix[i * n + j];
+        let co = |d: usize| c(inv[d / n], inv[d % n]);
+        let mut sp = SparseLu { nnz: nnz as usize, ..Default::default() };
+        sp.jc = entries.iter().map(|&d| co(d)).collect();
+        sp.dc = (0..n).map(|i| co(i * n + i)).collect();
+        sp.diag = (0..n).map(|k| c(k, k)).collect();
+        for k in 0..n {
+            sp.lc.push(lcol[k].iter().map(|&i| c(i as usize, k)).collect());
+            sp.uc.push(urow[k].iter().map(|&j| c(k, j as usize)).collect());
+            for &i in &lcol[k] { sp.upd.extend(urow[k].iter().map(|&j| c(i as usize, j as usize))); }
+        }
+        let pm = &perm;
+        for i in 0..n { for k in 0..i { if nz[i * n + k] { sp.lout.push((pm[i], pm[k], c(i, k))); } } }
         for i in (0..n).rev() {
-            sp.upat.extend(sp.urow[i].iter().map(|&j| (i as u32, j)));
-            sp.upat.push((i as u32, i as u32));
+            sp.uout.extend(urow[i].iter().map(|&j| (pm[i], pm[j as usize], c(i, j as usize))));
+            sp.uout.push((pm[i], pm[i], c(i, i)));
         }
-        let pm = &sp.perm;
-        sp.pos = (0..n * n).filter(|&q| nz[q]).map(|q| pm[q / n] * n as u32 + pm[q % n]).collect();
         sp
     }
 
-    /// Factor in place and emit solve lists as `lu_pattern` does. False if a pivot fails the
-    /// threshold test |a_kk| > 0.1 max|a_ik| (caller falls back to partial pivoting).
+    /// a[..nnz] = fac I - J (packed), J from its entries (d, e, c): J[d] = sum c * jev[e], in `jfull` order.
+    fn load(&self, a: &mut [f64], jfull: &[(u32, u32, f64)], jev: &[f64], fac: f64) {
+        a[..self.nnz].fill(0.0);
+        for (&(_, e, c), &q) in jfull.iter().zip(&self.jc) { a[q as usize] -= c * jev[e as usize]; }
+        for &q in &self.dc { a[q as usize] += fac; }
+    }
+
+    /// Factor the packed matrix (from `load`) in place and emit solve lists as `lu_pattern` does. False if a
+    /// pivot fails the threshold test |a_kk| > 0.1 max|a_ik| (caller falls back to partial pivoting).
     /// Solve lists use original indices, so `sparse_solve` needs no permutation.
-    fn factor(&self, a: &mut [f64], n: usize, lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) -> bool {
-        let pm = &self.perm;
-        let at = |i: usize, j: usize| pm[i] as usize * n + pm[j] as usize;
-        for k in 0..n {
-            let p = a[at(k, k)];
-            let cmax = self.lcol[k].iter().fold(0.0f64, |m, &i| m.max(a[at(i as usize, k)].abs()));
+    fn factor(&self, a: &mut [f64], lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) -> bool {
+        let a = &mut a[..self.nnz];
+        let mut u = 0;
+        for (k, (lk, uk)) in self.lc.iter().zip(&self.uc).enumerate() {
+            let p = a[self.diag[k] as usize];
+            let cmax = lk.iter().fold(0.0f64, |m, &q| m.max(a[q as usize].abs()));
             if !(p.abs() > 0.1 * cmax) { return false; }
             let inv = 1.0 / p;
-            for &i in &self.lcol[k] {
-                let i = i as usize;
-                let l = a[at(i, k)] * inv;
-                a[at(i, k)] = l;
-                for &j in &self.urow[k] { a[at(i, j as usize)] -= l * a[at(k, j as usize)]; }
+            for &qi in lk {
+                let l = a[qi as usize] * inv;
+                a[qi as usize] = l;
+                for (&qu, &qt) in uk.iter().zip(&self.upd[u..u + uk.len()]) { a[qt as usize] -= l * a[qu as usize]; }
+                u += uk.len();
             }
         }
         lo.clear();
         up.clear();
-        lo.extend(self.lpat.iter().map(|&(i, k)| (pm[i as usize], pm[k as usize], a[at(i as usize, k as usize)])));
-        up.extend(self.upat.iter().map(|&(i, j)| {
-            let x = a[at(i as usize, j as usize)];
-            (pm[i as usize], pm[j as usize], if i == j { 1.0 / x } else { x })
-        }));
+        lo.extend(self.lout.iter().map(|&(i, k, q)| (i, k, a[q as usize])));
+        up.extend(self.uout.iter().map(|&(i, j, q)| (i, j, if i == j { 1.0 / a[q as usize] } else { a[q as usize] })));
         true
     }
 }
@@ -1224,17 +1248,14 @@ impl Model {
             let hh = if clipped { t1 - t } else { *h };
             if hh <= 1e-14 * t.abs().max(1.0) && !clipped { return None; }
             let fac = 1.0 / (hh * GAM);
-            let fill = |jf: &mut [f64], all: bool| {
-                if all { jf.fill(0.0) } else { for &q in &self.sp.pos { jf[q as usize] = 0.0; } }
-                for &(d, e, c) in &self.jfull { jf[d as usize] -= c * ev[e as usize]; }
-                for i in 0..nx { jf[i * nx + i] += fac; }
-            };
             // sparse LU on the precomputed fill pattern; dense partial pivoting if a pivot is weak
-            fill(jf, false);
-            if self.sp.factor(jf, nx, lo, up) {
+            self.sp.load(jf, &self.jfull, ev, fac);
+            if self.sp.factor(jf, lo, up) {
                 for (i, p) in pivf.iter_mut().enumerate() { *p = i; }
             } else {
-                fill(jf, true);
+                jf.fill(0.0);
+                for &(d, e, c) in &self.jfull { jf[d as usize] -= c * ev[e as usize]; }
+                for i in 0..nx { jf[i * nx + i] += fac; }
                 if !lu(jf, nx, pivf, 0.0) { *h = hh * ctl.shrink(hh, 0.25)?; rejected = true; w_stats[2] += 1; continue; }
                 lu_pattern(jf, nx, lo, up);
             }
@@ -1295,17 +1316,14 @@ impl Model {
     fn factor(&self, jev: &[f64], fac: f64, jf: &mut [f64], pivf: &mut [usize],
               lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) -> bool {
         let nx = self.nx;
-        let fill = |jf: &mut [f64], all: bool| {
-            if all { jf.fill(0.0) } else { for &q in &self.sp.pos { jf[q as usize] = 0.0; } }
-            for &(d, e, c) in &self.jfull { jf[d as usize] -= c * jev[e as usize]; }
-            for i in 0..nx { jf[i * nx + i] += fac; }
-        };
-        fill(jf, false);
-        if self.sp.factor(jf, nx, lo, up) {
+        self.sp.load(jf, &self.jfull, jev, fac);
+        if self.sp.factor(jf, lo, up) {
             for (i, p) in pivf.iter_mut().enumerate() { *p = i; }
             return true;
         }
-        fill(jf, true);
+        jf.fill(0.0);
+        for &(d, e, c) in &self.jfull { jf[d as usize] -= c * jev[e as usize]; }
+        for i in 0..nx { jf[i * nx + i] += fac; }
         if !lu(jf, nx, pivf, 0.0) { return false; }
         lu_pattern(jf, nx, lo, up);
         true
