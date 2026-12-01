@@ -54,6 +54,10 @@ impl Status {
         }
     }
     pub fn converged(self) -> bool { matches!(self, Status::Gtol | Status::Ftol | Status::Xtol | Status::FtolXtol) }
+    /// The status as the faces report it (Python's `status`, C's status column).
+    pub fn code(self) -> i32 {
+        match self { Status::Failed => 0, Status::MaxEval => 1, Status::Gtol => 2, Status::Ftol => 3, Status::Xtol => 4, Status::FtolXtol => 5, Status::Cancelled => 6, Status::LineSearch => 7 }
+    }
 }
 
 #[derive(Clone, Debug)]

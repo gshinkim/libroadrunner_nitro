@@ -82,6 +82,12 @@ impl Method {
 }
 
 impl FitOptions {
+    /// ftol set by the caller: every local method's (unset, L-BFGS-B keeps its own 1e-12).
+    pub fn set_ftol(&mut self, v: f64) { (self.trf.ftol, self.lbfgsb.ftol) = (v, v); }
+    /// gtol set by the caller: every local method's.
+    pub fn set_gtol(&mut self, v: f64) { (self.trf.gtol, self.lbfgsb.gtol) = (v, v); }
+    /// The evaluations allowed per local start, whichever local method the problem uses.
+    pub fn set_max_nfev(&mut self, v: usize) { (self.trf.max_nfev, self.lbfgsb.max_fev) = (v, v); }
     /// Nelder-Mead's settings: the shared ftol, xtol and max_nfev (0: 2000 evaluations per parameter).
     pub fn nm(&self) -> super::nm::NmOptions { nm_options(&self.trf) }
 }

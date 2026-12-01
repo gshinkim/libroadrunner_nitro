@@ -408,6 +408,32 @@ struct CondScratch {
     xss: Vec<f64>,
 }
 
+/// A problem definition and its compiled Problem, compiled on first use and again after a change, with the
+/// integrator tolerances it is compiled with (the problem handle of the Python and C faces).
+pub struct LazyProblem { pub def: ProblemDef, p: Option<Problem>, tol: (f64, f64) }
+
+impl LazyProblem {
+    pub fn new(def: ProblemDef) -> LazyProblem { LazyProblem { def, p: None, tol: (1e-8, 1e-12) } }
+    pub fn get(&mut self) -> Result<&Problem, String> {
+        if self.p.is_none() {
+            let mut p = Problem::new(self.def.clone())?;
+            (p.rtol, p.atol) = self.tol;
+            self.p = Some(p);
+        }
+        Ok(self.p.as_ref().unwrap())
+    }
+    /// The definition, to change: the compiled problem is dropped.
+    pub fn changed(&mut self) -> &mut ProblemDef { self.p = None; &mut self.def }
+    /// (rtol, atol)
+    pub fn tol(&self) -> (f64, f64) { self.tol }
+    pub fn set_tol(&mut self, rtol: f64, atol: f64) -> Result<(), String> {
+        if !(rtol > 0.0 && atol > 0.0) { return Err("tolerances must be > 0".into()); }
+        self.tol = (rtol, atol);
+        if let Some(p) = self.p.as_mut() { (p.rtol, p.atol) = self.tol; }
+        Ok(())
+    }
+}
+
 /// Everything one evaluation writes; evaluations take one from the problem's pool and give it back.
 struct Scratch { pv: Vec<f64>, dpv: Vec<f64>, conds: Vec<CondScratch> }
 
