@@ -5,7 +5,7 @@
 use crate::types::*;
 use crate::{has_error, last_error_ptr, set_error};
 use libc::{c_char, c_int, c_uint};
-use roadrunner_nitro::rr::{Matrix, RoadRunner, Solver, Value, INTEGRATORS, STEADY_STATE_SOLVERS};
+use roadrunner_nitro::rr::{Matrix, RoadRunner, Solver, Symbols, Value, INTEGRATORS, STEADY_STATE_SOLVERS};
 use roadrunner_nitro::sbml::edit;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -1320,30 +1320,11 @@ macro_rules! rr_lists {
 
 /// Upstream's group list ({label, {items}} per group; nested coefficient groups {label, {{name, {items}}, ...}}).
 fn symbols(rr: &RoadRunner, steady: bool) -> Vec<L> {
-    let (fs, bs) = (rr.floating_ids(), rr.boundary_ids());
-    let nested = |label: &str, v| L::L(vec![L::S(label.into()), L::L(groups(v))]);
-    let mut v = vec![];
-    if !steady { v.push(group("Time", vec!["time".into()])); }
-    v.push(group("Floating Species", conc(fs.clone())));
-    v.push(group("Boundary Species", conc(bs.clone())));
-    v.push(group("Floating Species (amount)", fs));
-    v.push(group("Boundary Species (amount)", bs));
-    v.push(group("Global Parameters", rr.global_parameter_ids()));
-    if steady {
-        v.push(group("Volumes", rr.compartment_ids()));
-        v.push(group("Fluxes", rr.reaction_ids()));
-        v.push(nested("Flux Control Coefficients", rr.cc_ids(true, true)));
-        v.push(nested("Concentration Control Coefficients", rr.cc_ids(false, true)));
-        v.push(nested("Unscaled Concentration Control Coefficients", rr.cc_ids(false, false)));
-    } else {
-        v.push(group("Fluxes", rr.reaction_ids()));
-        v.push(group("Rates of Change", rr.rates_of_change_ids()));
-        v.push(group("Volumes", rr.compartment_ids()));
-    }
-    v.push(nested("Elasticity Coefficients", rr.ec_ids(true)));
-    v.push(nested("Unscaled Elasticity Coefficients", rr.ec_ids(false)));
-    v.push(group("Eigenvalues", rr.eigenvalue_ids()));
-    v
+    let v = if steady { rr.available_steady_state_symbols() } else { rr.available_time_course_symbols() };
+    v.into_iter().map(|(label, g)| match g {
+        Symbols::Ids(ids) => group(label, ids),
+        Symbols::Groups(v) => L::L(vec![L::S(label.into()), L::L(groups(v))]),
+    }).collect()
 }
 
 rr_lists! {

@@ -28,6 +28,10 @@ use crate::sens::RateDerivs;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// One group of `available_*_symbols`: selections, or (name, selections) per reaction / species.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Symbols { Ids(Vec<String>), Groups(Vec<(String, Vec<String>)>) }
+
 /// Row-major matrix with optional row and column labels.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Matrix { pub nr: usize, pub nc: usize, pub data: Vec<f64>, pub rows: Vec<String>, pub cols: Vec<String> }
@@ -777,18 +781,34 @@ impl RoadRunner {
     fn ids(&self, k: usize) -> Vec<String> { self.c.as_ref().map_or(vec![], |c| c.info.ids[k].clone()) }
 
     /// Time-course symbol groups as the C API lists them (elasticities: `ec_ids`).
-    pub fn available_time_course_symbols(&self) -> Vec<(&'static str, Vec<String>)> {
-        let fs = self.floating_ids();
-        let bs = self.boundary_ids();
-        vec![("Time", vec!["time".into()]), ("Floating Species", fs.iter().map(|s| format!("[{s}]")).collect()),
-             ("Boundary Species", bs.iter().map(|s| format!("[{s}]")).collect()), ("Floating Species (amount)", fs),
-             ("Boundary Species (amount)", bs), ("Global Parameters", self.global_parameter_ids()), ("Fluxes", self.reaction_ids()),
-             ("Rates of Change", self.rates_of_change_ids()), ("Volumes", self.compartment_ids()), ("Eigenvalues", self.eigenvalue_ids())]
-    }
-    /// Steady-state symbol groups as the C API lists them (control coefficients: `cc_ids`, `ec_ids`).
-    pub fn available_steady_state_symbols(&self) -> Vec<(&'static str, Vec<String>)> {
-        let mut v = self.available_time_course_symbols();
-        v.retain(|g| !matches!(g.0, "Time" | "Rates of Change"));
+    pub fn available_time_course_symbols(&self) -> Vec<(&'static str, Symbols)> { self.symbols(false) }
+    /// Steady-state symbol groups as the C API lists them.
+    pub fn available_steady_state_symbols(&self) -> Vec<(&'static str, Symbols)> { self.symbols(true) }
+    /// libroadrunner's C API groups (getAvailableTimeCourseSymbols / getAvailableSteadyStateSymbols).
+    fn symbols(&self, steady: bool) -> Vec<(&'static str, Symbols)> {
+        use Symbols::{Groups, Ids};
+        let (fs, bs) = (self.floating_ids(), self.boundary_ids());
+        let mut v = vec![];
+        if !steady { v.push(("Time", Ids(vec!["time".into()]))); }
+        v.push(("Floating Species", Ids(Self::fmt(&fs, "[{}]"))));
+        v.push(("Boundary Species", Ids(Self::fmt(&bs, "[{}]"))));
+        v.push(("Floating Species (amount)", Ids(fs)));
+        v.push(("Boundary Species (amount)", Ids(bs)));
+        v.push(("Global Parameters", Ids(self.global_parameter_ids())));
+        if steady {
+            v.push(("Volumes", Ids(self.compartment_ids())));
+            v.push(("Fluxes", Ids(self.reaction_ids())));
+            v.push(("Flux Control Coefficients", Groups(self.cc_ids(true, true))));
+            v.push(("Concentration Control Coefficients", Groups(self.cc_ids(false, true))));
+            v.push(("Unscaled Concentration Control Coefficients", Groups(self.cc_ids(false, false))));
+        } else {
+            v.push(("Fluxes", Ids(self.reaction_ids())));
+            v.push(("Rates of Change", Ids(self.rates_of_change_ids())));
+            v.push(("Volumes", Ids(self.compartment_ids())));
+        }
+        v.push(("Elasticity Coefficients", Groups(self.ec_ids(true))));
+        v.push(("Unscaled Elasticity Coefficients", Groups(self.ec_ids(false))));
+        v.push(("Eigenvalues", Ids(self.eigenvalue_ids())));
         v
     }
     /// Per floating species (`flux`: per reaction): its control coefficient selections over global

@@ -23,3 +23,18 @@ fn set_value_sets_a_named_stoichiometry() {
     assert_eq!(r.get_value("sr1").unwrap(), 3.0);
     assert_eq!(r.stoichiometry(0).unwrap(), 3.0);
 }
+
+#[test]
+fn available_symbols_are_the_c_api_groups() {
+    use super::Symbols;
+    let r = load("J1: S1 -> S2; k*S1; S1 = 1; S2 = 0; k = 1", |s| s);
+    let labels = |v: &[(&'static str, Symbols)]| v.iter().map(|g| g.0).collect::<Vec<_>>();
+    let tc = r.available_time_course_symbols();
+    assert_eq!(labels(&tc), ["Time", "Floating Species", "Boundary Species", "Floating Species (amount)", "Boundary Species (amount)",
+        "Global Parameters", "Fluxes", "Rates of Change", "Volumes", "Elasticity Coefficients", "Unscaled Elasticity Coefficients", "Eigenvalues"]);
+    assert_eq!(labels(&r.available_steady_state_symbols()), ["Floating Species", "Boundary Species", "Floating Species (amount)",
+        "Boundary Species (amount)", "Global Parameters", "Volumes", "Fluxes", "Flux Control Coefficients", "Concentration Control Coefficients",
+        "Unscaled Concentration Control Coefficients", "Elasticity Coefficients", "Unscaled Elasticity Coefficients", "Eigenvalues"]);
+    assert_eq!(tc[1].1, Symbols::Ids(vec!["[S1]".into(), "[S2]".into()]));
+    assert_eq!(tc[9].1, Symbols::Groups(r.ec_ids(true)));
+}
