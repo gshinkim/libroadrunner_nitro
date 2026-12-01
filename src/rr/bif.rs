@@ -27,6 +27,7 @@ pub struct BifOptions {
     /// Switch onto the other branch at each branch point and follow it both ways.
     pub switch: bool,
     pub max_points: Option<usize>,
+    /// Arclength steps; by default the first is max(0.01, range / 1000) and the largest max(0.1, range / 100).
     pub initial_step: Option<f64>,
     pub min_step: Option<f64>,
     pub max_step: Option<f64>,
@@ -297,7 +298,11 @@ impl RoadRunner {
             cache: RefCell::new(Cache { w: m.work(), lam: vec![f64::NAN], tc: tc0, row: c.x.clone() }),
         };
 
+        // steps scale with the range unless given (bifurcata's defaults, 0.01 and 0.1, suit a range of about 10)
+        let width = hi - lo;
         let mut opts = ContinuationOptions { parameter_min: lo, parameter_max: hi, ..Default::default() };
+        opts.max_step = opts.max_step.max(width / 100.0);
+        opts.initial_step = opts.initial_step.max(width / 1000.0);
         if let Some(v) = o.max_points { opts.max_points = v; }
         if let Some(v) = o.initial_step { opts.initial_step = v; }
         if let Some(v) = o.min_step { opts.min_step = v; }

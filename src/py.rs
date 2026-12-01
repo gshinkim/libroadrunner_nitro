@@ -894,6 +894,64 @@ impl PyRR {
     /// Ids of events whose trigger tests equality (`time == 20`), for the load-time warning.
     fn _equality_trigger_events(&self) -> Vec<String> { self.r.equality_trigger_events() }
     fn getNumEvents(&self) -> usize { self.r.num_events() }
+
+    /// Parameters a bifurcation analysis can vary (roadrunner_nitro.bifurcation wraps these two).
+    fn _bifurcation_parameter_ids(&self) -> PyResult<Vec<String>> { self.r.bifurcation_parameter_ids().map_err(verr) }
+    /// The continuation as a dict of plain values and arrays (crate::rr::bif::BifDiagram).
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (parameter, lo, hi, direction=0, switch=false, max_points=None, initial_step=None, min_step=None,
+                        max_step=None, detect=None, normal_forms=None))]
+    fn _bifurcation<'py>(&mut self, py: Python<'py>, parameter: &str, lo: f64, hi: f64, direction: i32, switch: bool,
+                         max_points: Option<usize>, initial_step: Option<f64>, min_step: Option<f64>, max_step: Option<f64>,
+                         detect: Option<bool>, normal_forms: Option<bool>) -> PyResult<Bound<'py, PyDict>> {
+        let o = crate::rr::BifOptions { direction, switch, max_points, initial_step, min_step, max_step, detect, normal_forms };
+        let r = self.r.bifurcation(parameter, lo, hi, &o).map_err(verr)?;
+        let (n, ni) = (r.state_ids.len(), r.independent_ids.len());
+        let d = PyDict::new(py);
+        let branches = pyo3::types::PyList::empty(py);
+        for b in &r.branches {
+            let e = PyDict::new(py);
+            let np = b.parameter.len();
+            e.set_item("id", b.id)?;
+            e.set_item("parent", b.parent)?;
+            e.set_item("origin", b.origin)?;
+            e.set_item("parameter", arr(py, b.parameter.clone(), &[np])?)?;
+            e.set_item("states", arr(py, b.states.clone(), &[np, n])?)?;
+            e.set_item("unstable", b.unstable.clone())?;
+            let ev: Vec<numpy::Complex64> = b.eigenvalues.iter().map(|&(re, im)| numpy::Complex64::new(re, im)).collect();
+            e.set_item("eigenvalues", numpy::PyArray1::from_vec(py, ev).reshape([np, ni])?)?;
+            e.set_item("termination", &b.termination)?;
+            e.set_item("termination_detail", &b.termination_detail)?;
+            branches.append(e)?;
+        }
+        let points = pyo3::types::PyList::empty(py);
+        for x in &r.bifurcations {
+            let e = PyDict::new(py);
+            e.set_item("id", x.id)?;
+            e.set_item("branch", x.branch)?;
+            e.set_item("kind", &x.kind)?;
+            e.set_item("abbreviation", &x.abbreviation)?;
+            e.set_item("parameter", x.parameter)?;
+            e.set_item("states", x.states.clone())?;
+            let c = PyDict::new(py);
+            for (k, v) in &x.coefficients { c.set_item(k, v)?; }
+            e.set_item("coefficients", c)?;
+            e.set_item("classification", &x.classification)?;
+            e.set_item("detail", &x.detail)?;
+            points.append(e)?;
+        }
+        d.set_item("parameter", &r.parameter)?;
+        d.set_item("state_ids", r.state_ids.clone())?;
+        d.set_item("independent_ids", r.independent_ids.clone())?;
+        d.set_item("branches", branches)?;
+        d.set_item("bifurcations", points)?;
+        d.set_item("exit_code", r.exit_code)?;
+        d.set_item("message", &r.message)?;
+        d.set_item("declined", r.declined.clone())?;
+        d.set_item("switch_failures", r.switch_failures.clone())?;
+        d.set_item("json", r.json())?;
+        Ok(d)
+    }
     fn getStateVectorIds(&self) -> Vec<String> { self.r.state_vector_ids() }
     #[pyo3(signature = (time=None, y=None))]
     fn getEventRoots(&mut self, time: Option<f64>, y: Option<Vec<f64>>) -> PyResult<Vec<f64>> {
