@@ -805,6 +805,13 @@ def test_prediction_bands_fit_model():
     np.testing.assert_allclose(bb.value[1:, 0], bl.value[1:, 0], atol=0.1 * np.max(w_lin))
     v, lo, hi = bl['S1']
     assert v is not None and lo.shape == (201,)
+    # the cached bootstrap is reused for the same arguments only: another seed makes a new one
+    b1 = r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=1)
+    cached = r.bootstrap_result
+    assert r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=1).upper.tolist() == b1.upper.tolist()
+    assert r.bootstrap_result is cached
+    b2 = r.prediction_bands(method='bootstrap', n_bootstrap=20, seed=2)
+    assert r.bootstrap_result is not cached and not np.array_equal(b1.upper, b2.upper)
     with pytest.raises(ValueError, match='method'):
         r.prediction_bands(method='bogus')
     # against another variable (a formula model): bands over x

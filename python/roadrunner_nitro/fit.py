@@ -1165,8 +1165,10 @@ class ModelFit:
             return _bands(self.problem, pred, best, xs, names, 'linear', level, self.fisher.cov, None, self.x)
         if method == 'bootstrap':
             b = self.bootstrap_result
-            if b is None or len(b.x) != n_bootstrap:
+            # reused for the same n_bootstrap and seed (a result set by hand carries no seed: reused by size)
+            if b is None or len(b.x) != n_bootstrap or getattr(b, '_seed', seed) != seed:
                 b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level, threads=threads)
+                b._seed = seed
                 self.bootstrap_result = b
             return _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
         raise ValueError(f"method: {method!r} (use 'linear' or 'bootstrap')")
