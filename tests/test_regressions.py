@@ -125,3 +125,26 @@ def test_dir_without_model():
     r.load(sbml_of(AB))
     assert 'k1' in dir(r) and 'S1_amt' in dir(r)
 
+
+def test_named_array_names_follow_slices():
+    """A slice or transpose kept its parent's names, so res[:, 1:]['[S1]'] returned the [S2] column."""
+    res = quiet().simulate(0, 10, 11)
+    a = np.asarray(res)
+    b = res[:, 1:]
+    assert b.colnames == ['[S1]', '[S2]']
+    np.testing.assert_array_equal(b['[S1]'], a[:, 1])
+    assert res[:, [2, 0]].colnames == ['[S2]', 'time'] and res[:, [False, True, True]].colnames == ['[S1]', '[S2]']
+    np.testing.assert_array_equal(res[:, [2, 0]]['time'], a[:, 0])
+    assert res[2:5].colnames == res.colnames and res[2:5].rownames == []
+    assert res[1].colnames == res.colnames and res[1]['[S2]'] == a[1, 2]
+    t = res.T
+    assert t.rownames == res.colnames and t.colnames == []
+    np.testing.assert_array_equal(t['[S1]'], a[:, 1])
+    assert res.transpose().rownames == res.colnames and np.transpose(res).rownames == res.colnames
+    n = rn.NamedArray(np.arange(6.0).reshape(2, 3), ['r0', 'r1'], ['a', 'b', 'c'])
+    assert (n.T.rownames, n.T.colnames) == (['a', 'b', 'c'], ['r0', 'r1'])
+    assert (n[::-1, 1:].rownames, n[::-1, 1:].colnames) == (['r1', 'r0'], ['b', 'c'])
+    assert n[:, 1].colnames == ['r0', 'r1'] and n[:, 1]['r1'] == 4.0
+    assert n.copy().colnames == ['a', 'b', 'c'] and (n * 2).rownames == ['r0', 'r1']  # same shape: names kept
+    assert n[n > 2].colnames == [] and n.reshape(3, 2).colnames == []
+
