@@ -1,6 +1,15 @@
+import os
 import sys
 
 import pytest
+
+from sts_cases import SEMANTIC
+
+
+def pytest_sessionstart(session):
+    """In CI the SBML Test Suite must be there: without it its cases skip and the run stays green."""
+    if os.environ.get('CI') and not os.path.isdir(SEMANTIC):
+        raise pytest.UsageError('CI is set but the SBML Test Suite is not at %s: see tests/models/README.md' % SEMANTIC)
 
 
 def pytest_ignore_collect(collection_path, config):

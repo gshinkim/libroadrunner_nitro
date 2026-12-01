@@ -92,6 +92,15 @@ jobs:
           python -m pip install pytest numpy antimony matplotlib pandas  # matplotlib, pandas: plots, tables, the recipes
           python -m pip install --no-index --find-links dist roadrunner-nitro  # this wheel, never one from PyPI
           python -m pip install libroadrunner==2.11.0 || echo "no libroadrunner 2.11.0 wheel here: its comparison tests skip"
+      # The SBML Test Suite's semantic cases at the commit tests/models/README.md names, with LF line endings (the
+      # conversion test checks their checksums). Without them those tests would skip; with CI set they fail instead.
+      - name: SBML Test Suite (pinned)
+        shell: bash
+        run: |
+          git init -q tests/models/sbml-test-suite && cd tests/models/sbml-test-suite
+          git config core.autocrlf false && git sparse-checkout set cases/semantic
+          git fetch -q --depth 1 https://github.com/sbmlteam/sbml-test-suite.git bbcbc80c4daec79fea301299f981746408a1742b
+          git checkout -q FETCH_HEAD
       - name: Test (the installed wheel, not the source tree)
         shell: bash
         run: |
