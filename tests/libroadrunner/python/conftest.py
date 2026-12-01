@@ -48,6 +48,11 @@ collect_ignore = [
     'test_settings.py',  # tests SWIG's C++ <-> Python conversion of Setting values (roadrunner.tests.SettingTestsSwigAPI)
     'test_auto_plugin.py',  # libroadrunner's C++ plugins (rrplugins); rrplugins also imports tellurium, which patches roadrunner
 ]
+# Without an installed libroadrunner (e.g. no 2.11.0 wheel for this Python) there is no TestModelFactory: the files
+# that import it are left out instead of failing to import.
+if _factory is None:
+    collect_ignore += [f for f in sorted(os.listdir(HERE)) if f.startswith('test_') and f.endswith('.py')
+                       and 'TestModelFactory' in open(os.path.join(HERE, f), encoding='utf-8', errors='replace').read()]
 # Tests where libroadrunner's expected behaviour is a limitation roadrunner_nitro does not have.
 _NITRO_BETTER = {
     # libroadrunner raises when a conserved-moiety model is solved without moiety analysis; the engine

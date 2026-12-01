@@ -696,20 +696,21 @@ class RoadRunner(object):
         self._changed()
 
     def saveStateS(self, opt='b'):
-        """saveState to a string."""
+        """saveState to bytes, as libroadrunner returns it (loadStateS reads it back)."""
         fd, path = tempfile.mkstemp()
         os.close(fd)
         try:
             self._rr.saveState(path)
-            with open(path, encoding='utf-8', newline='') as f:
+            with open(path, 'rb') as f:
                 return f.read()
         finally:
             os.remove(path)
 
     def loadStateS(self, state):
+        """loadState from saveStateS's bytes (or the same as text)."""
         fd, path = tempfile.mkstemp()
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
-            f.write(state)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(state.encode('utf-8') if isinstance(state, str) else bytes(state))
         try:
             self.loadState(path)
         finally:
