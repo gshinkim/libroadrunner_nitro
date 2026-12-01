@@ -783,7 +783,16 @@ impl PyRR {
     fn getConservedMoietyIds(&mut self) -> Vec<String> { self.rr().conserved_moiety_ids() }
     fn getEigenValueIds(&mut self) -> Vec<String> { self.rr().eigenvalue_ids() }
     fn getRatesOfChangeIds(&mut self) -> Vec<String> { self.rr().rates_of_change_ids() }
-    fn getAvailableTimeCourseSymbols(&mut self) -> Vec<(&'static str, Vec<String>)> { self.rr().available_time_course_symbols() }
+    /// The groups libroadrunner's C API lists (and this C API): coefficient groups as [(reaction, ids), ...].
+    fn getAvailableTimeCourseSymbols<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<(&'static str, Bound<'py, PyAny>)>> {
+        let r = self.rr();
+        let mut v = r.available_time_course_symbols().into_iter()
+            .map(|(k, ids)| Ok((k, ids.into_pyobject(py)?.into_any()))).collect::<PyResult<Vec<_>>>()?;
+        let eig = v.len() - 1; // before Eigenvalues
+        v.insert(eig, ("Unscaled Elasticity Coefficients", r.ec_ids(false).into_pyobject(py)?.into_any()));
+        v.insert(eig, ("Elasticity Coefficients", r.ec_ids(true).into_pyobject(py)?.into_any()));
+        Ok(v)
+    }
     fn getFloatingSpeciesConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_concentrations().map_err(rerr) }
     fn getFloatingSpeciesAmounts(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_amounts().map_err(rerr) }
     fn getFloatingSpeciesInitConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_init_concentrations().map_err(rerr) }

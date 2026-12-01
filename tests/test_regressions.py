@@ -207,3 +207,13 @@ def test_set_model_value_named_like_a_method():
     assert r['plot'] == 7 and r['keys'] == 9
     assert callable(r.plot) and callable(r.keys)
 
+
+def test_available_time_course_symbols_as_c_api():
+    """The Python list lacked the elasticity groups the C face (and libroadrunner's C API) lists."""
+    r = quiet()
+    g = r.getAvailableTimeCourseSymbols()
+    assert [x[0] for x in g] == ['Time', 'Floating Species', 'Boundary Species', 'Floating Species (amount)',
+                                 'Boundary Species (amount)', 'Global Parameters', 'Fluxes', 'Rates of Change', 'Volumes',
+                                 'Elasticity Coefficients', 'Unscaled Elasticity Coefficients', 'Eigenvalues']
+    assert g[9][1][0] == ('J1', ['ec(J1, S1)', 'ec(J1, S2)', 'ec(J1, k1)'])
+    assert g[10][1][0][1][0] == 'uec(J1, S1)'
