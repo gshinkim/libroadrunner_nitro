@@ -330,13 +330,17 @@ Only where libroadrunner's behaves wrongly:
 
 ## Tests
 
-- **C library**: build it (above), then `pip install pytest` and run `python -m pytest capi/tests`. These run
-  on their own (21 tests, including a C program checked for memory leaks).
-- **Python package**: the tests in `tests/` compare results with stored libroadrunner results
-  (`tests/reference/*.npz`). They also need `antimony` and files from
-  [Tellurium Nitro](https://github.com/gshinkimchi/tellurium-nitro), so run them from Tellurium Nitro's `rrs/`
-  folder, which holds this same code. `tests/test_sbml_conversion.py` reads the SBML Test Suite from the folder
-  named in the `SBML_SEMANTIC_DIR` environment variable.
+- **Rust**: `cargo test --workspace --release` (the engine and the vendored crates).
+- **C library**: build it (above), install the Python package (`maturin develop --release`) and `pytest`, then
+  run `python -m pytest capi/tests` (28 tests) and `python capi/tests/check_exports.py` (every function the
+  headers declare is exported). `capi/tests/smoke.c` is a C program to build and check for leaks by hand (its
+  header says how).
+- **Python package**: from this repository, `python -m pytest tests`. The tests compare results with stored
+  libroadrunner results (`tests/reference/*.npz`) and need `antimony`; the comparisons with a running
+  libroadrunner need `libroadrunner==2.11.0` and skip without it. The SBML Test Suite cases skip unless the suite
+  is in `tests/models/sbml-test-suite` (or `SBML_SEMANTIC_DIR`): `tests/models/README.md` says how to fetch it.
+  `python -m pytest tests/libroadrunner` runs libroadrunner's own tests, ported (collected only when named).
+  CI runs all of these.
 
 ## Credits
 
