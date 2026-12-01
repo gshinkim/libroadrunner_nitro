@@ -626,6 +626,12 @@ impl RoadRunner {
         Ok(if changed && !self.sbml.contains("/comp/") { sbml_io::write(&doc) } else { self.sbml.clone() })
     }
 
+    /// The loaded SBML with comp models flattened (the model the engine runs), for structure queries.
+    pub fn flattened_sbml(&self) -> Result<String, String> {
+        self.core()?;
+        if self.sbml.contains("/comp/") { sbml_io::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
+    }
+
     /// The SBML with the current values as initial values (initial assignments removed).
     pub fn get_current_sbml(&mut self) -> Result<String, String> {
         self.current_sbml(false)

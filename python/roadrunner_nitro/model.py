@@ -1,15 +1,9 @@
 """r.model: libroadrunner's ExecutableModel API."""
 # Moved from Tellurium Nitro (tellurium_nitro/roadrunner/extended_roadrunner.py, Apache 2.0).
-import re
-
 import numpy as np
 
+from . import core
 from .config import SelectionRecord
-
-
-def _sbml_ids(sbml, tag, attr):
-    """Ids from the SBML text: <tag ... attr="x"> (rule variables, initial assignment symbols, event ids)."""
-    return re.findall(r'<(?:\w+:)?%s\b[^>]*?\b%s\s*=\s*"([^"]*)"' % (tag, attr), sbml)
 
 
 class ExecutableModel(object):
@@ -111,10 +105,10 @@ class ExecutableModel(object):
         return self._r._rr.getRandom()
 
     def getAssignmentRuleIds(self):
-        return _sbml_ids(self._r._rr.getSBML(), 'assignmentRule', 'variable')
+        return core.sbml_edit('get_assignment_rule_ids', self._r._rr.getFlattenedSBML())
 
     def getInitialAssignmentIds(self):
-        return _sbml_ids(self._r._rr.getSBML(), 'initialAssignment', 'symbol')
+        return core.sbml_edit('get_initial_assignment_ids', self._r._rr.getFlattenedSBML())
 
     def getRateRuleIds(self):
         return list(self._r._rr.getRateRuleIds())
@@ -163,8 +157,7 @@ class ExecutableModel(object):
         return float(np.asarray(n)[rows.index(self._r._rr.getFloatingSpeciesIds()[i]), [cols.index(r) for r in ids]] @ v)
 
     def _compartment_index(self, sid):
-        m = re.search(r'<(?:\w+:)?species\b[^>]*?\bid\s*=\s*"%s"[^>]*' % re.escape(sid), self._r._rr.getSBML())
-        c = re.search(r'\bcompartment\s*=\s*"([^"]*)"', m.group(0)).group(1)
+        c = core.sbml_edit('get_species_compartment', self._r._rr.getFlattenedSBML(), sid)
         return self._r._rr.getCompartmentIds().index(c)
 
     def getCompartmentIndexForFloatingSpecies(self, i):

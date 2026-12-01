@@ -192,12 +192,10 @@ class RoadRunner(object):
         return core.sbml_edit('validate_current_sbml', self.getSBML())
 
     def getModelName(self):
-        m = re.search(r'<(?:\w+:)?model\b[^>]*?\bname\s*=\s*"([^"]*)"', self._rr.getSBML())
-        return m.group(1) if m else self.getModelId()
+        return core.sbml_edit('get_model_name', self._rr.getSBML())
 
     def getModelId(self):
-        m = re.search(r'<(?:\w+:)?model\b[^>]*?\bid\s*=\s*"([^"]*)"', self._rr.getSBML())
-        return m.group(1) if m else ''
+        return core.sbml_edit('get_model_id', self._rr.getSBML())
 
     def getInfo(self):
         rr = self._rr
@@ -269,10 +267,7 @@ class RoadRunner(object):
         self.steadyStateSelections = conc
 
     def getHasOnlySubstanceUnits(self, sid):
-        m = re.search(r'<(?:\w+:)?species\b[^>]*?\bid\s*=\s*"%s"[^>]*' % re.escape(sid), self._rr.getSBML())
-        if m is None:
-            raise ValueError("no species '%s'" % sid)
-        return re.search(r'\bhasOnlySubstanceUnits\s*=\s*"(true|1)"', m.group(0)) is not None
+        return core.sbml_edit('get_has_only_substance_units', self._rr.getFlattenedSBML(), sid)
 
     def getSelectedValues(self):
         return np.array(self._rr.getValues(self.timeCourseSelections))

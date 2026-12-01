@@ -546,13 +546,29 @@ fn simulate_fixed<'py>(py: Python<'py>, model: &PyModel, method: &str, times: Py
     arr(py, out, &[times.len(), outs.len()])
 }
 
-/// Model editing (crate::sbml::edit) for tests: ``sbml_edit("add_parameter", sbml, "k", 1.0)`` ->
-/// new SBML (get_kinetic_law: the formula; validate_current_sbml: ""). ValueError as libroadrunner raises.
+/// Model editing and queries (crate::sbml::edit): ``sbml_edit("add_parameter", sbml, "k", 1.0)`` ->
+/// new SBML (get_kinetic_law: the formula; validate_current_sbml: ""; the get_* queries: their value).
+/// ValueError as libroadrunner raises.
 #[pyfunction]
 #[pyo3(signature = (op, sbml, *args))]
-fn sbml_edit(op: &str, sbml: &str, args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<String> {
+fn sbml_edit<'py>(py: Python<'py>, op: &str, sbml: &str, args: &Bound<'py, pyo3::types::PyTuple>) -> PyResult<Bound<'py, PyAny>> {
     use crate::sbml::edit::*;
     let s = |i: usize| args.get_item(i)?.extract::<String>();
+    // queries (get_model_name/_id, get_species_compartment: str; get_*_ids: list; get_has_only_substance_units: bool)
+    let text = |r: Result<String, String>| Ok(r.map_err(PyValueError::new_err)?.into_pyobject(py)?.into_any());
+    let list = |r: Result<Vec<String>, String>| Ok(r.map_err(PyValueError::new_err)?.into_pyobject(py)?.into_any());
+    match op {
+        "get_model_name" => return text(get_model_name(sbml)),
+        "get_model_id" => return text(get_model_id(sbml)),
+        "get_species_compartment" => return text(get_species_compartment(sbml, &s(0)?)),
+        "get_assignment_rule_ids" => return list(get_assignment_rule_ids(sbml)),
+        "get_initial_assignment_ids" => return list(get_initial_assignment_ids(sbml)),
+        "get_has_only_substance_units" => {
+            let b = get_has_only_substance_units(sbml, &s(0)?).map_err(PyValueError::new_err)?;
+            return Ok(pyo3::types::PyBool::new(py, b).to_owned().into_any());
+        }
+        _ => {}
+    }
     let f = |i: usize| args.get_item(i)?.extract::<f64>();
     let b = |i: usize| args.get_item(i)?.extract::<bool>();
     let v = |i: usize| args.get_item(i)?.extract::<Vec<String>>();
@@ -597,7 +613,7 @@ fn sbml_edit(op: &str, sbml: &str, args: &Bound<'_, pyo3::types::PyTuple>) -> Py
         "get_param_promoted_sbml" => get_param_promoted_sbml(sbml),
         _ => return Err(PyValueError::new_err(format!("unknown edit '{op}'"))),
     };
-    r.map_err(PyValueError::new_err)
+    Ok(r.map_err(PyValueError::new_err)?.into_pyobject(py)?.into_any())
 }
 
 /// The raw engine binding, `roadrunner_nitro.core`. The public `roadrunner_nitro` package (python/)
@@ -692,6 +708,8 @@ impl PyRR {
     fn getSBML(&mut self, level: u32, version: u32) -> PyResult<String> {
         self.rr().sbml_converted(level, version).map_err(rerr)
     }
+    /// The loaded SBML with comp models flattened, for structure queries (core.sbml_edit's get_* ops).
+    fn getFlattenedSBML(&mut self) -> PyResult<String> { self.rr().flattened_sbml().map_err(rerr) }
     #[pyo3(signature = (level=0, version=0))]
     fn getCurrentSBML(&mut self, level: u32, version: u32) -> PyResult<String> {
         self.rr().current_sbml_converted(level, version).map_err(rerr)

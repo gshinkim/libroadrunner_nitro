@@ -4,6 +4,7 @@ the exact answer where there is one; tests/test_biomodels_regression.py checks t
 
 All run at rtol 1e-8, atol 1e-12, the settings of the BioModels comparison.
 """
+import os
 import warnings
 
 import antimony
@@ -231,3 +232,21 @@ def test_available_time_course_symbols_as_c_api():
                                  'Elasticity Coefficients', 'Unscaled Elasticity Coefficients', 'Eigenvalues']
     assert g[9][1][0] == ('J1', ['ec(J1, S1)', 'ec(J1, S2)', 'ec(J1, k1)'])
     assert g[10][1][0][1][0] == 'uec(J1, S1)'
+
+
+def test_sbml_queries_read_the_document():
+    """getModelName, getHasOnlySubstanceUnits & co were regexes over the text: single-quoted attributes were
+    missed, and on comp models they listed the submodels' unflattened ids (libroadrunner: the flat model's)."""
+    sbml = sbml_of('S1 = 1; k = 2; x := 2*k; J1: S1 -> ; k*S1')
+    sbml = sbml.replace('<model ', "<model name='quoted' ", 1)
+    r = rn.RoadRunner(sbml)
+    assert r.getModelName() == 'quoted'
+    assert r.getAssignmentRuleIds() == ('x',)
+    assert r.getHasOnlySubstanceUnits('S1') is False
+    with pytest.raises(ValueError, match="no species 'nope'"):
+        r.getHasOnlySubstanceUnits('nope')
+    case = os.path.join(os.path.dirname(__file__), 'models', 'sbml-test-suite', 'cases', 'semantic')
+    f = os.path.join(case, '01181', '01181-sbml-l3v2.xml')
+    if os.path.exists(f):  # recorded with libroadrunner 2.11.0
+        assert rn.RoadRunner(f).getAssignmentRuleIds() == ('sub1__p80',)
+        assert rn.RoadRunner(os.path.join(case, '01127', '01127-sbml-l3v2.xml')).getInitialAssignmentIds() == ('param1',)
