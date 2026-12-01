@@ -315,9 +315,10 @@ pub unsafe extern "C" fn fitSetOption(o: FitOptionsHandle, name: *const c_char, 
             "n_starts" => { let v = count("n_starts")?; if v == 0 { return Err("n_starts must be >= 1".into()); } o.n_starts = v }
             "seed" => o.seed = count("seed")? as u64,
             "threads" => o.threads = count("threads")?,
-            "ftol" => o.trf.ftol = tol()?,
+            // set explicitly, ftol and gtol reach L-BFGS-B too (unset, it keeps its own 1e-12 and 1e-8)
+            "ftol" => { let v = tol()?; o.trf.ftol = v; o.lbfgsb.ftol = v; }
             "xtol" => o.trf.xtol = tol()?,
-            "gtol" => o.trf.gtol = tol()?,
+            "gtol" => { let v = tol()?; o.trf.gtol = v; o.lbfgsb.gtol = v; }
             "max_nfev" => { let v = count("max_nfev")?; o.trf.max_nfev = v; o.lbfgsb.max_fev = v; }
             "population" => o.global_opts.population = count("population")?,
             "max_evals" => o.global_opts.max_evals = count("max_evals")?,
@@ -915,6 +916,34 @@ mod tests {
             let (_, _, s) = mat_of(fitGetStarts(r));
             assert_eq!(s.chunks(10).filter(|row| row[2] == 6.0).count(), 7);
             assert!(fitFreeResult(r) && fitFreeOptions(o) && fitFreeProblem(p));
+        }
+    }
+
+    #[test]
+    fn lbfgsb_takes_ftol_and_gtol() {
+        // ftol and gtol set through fitSetOption reach L-BFGS-B; unset, it keeps its own defaults
+        unsafe {
+            let p = build();
+            let total_nfev = |ftol: Option<f64>| -> f64 {
+                let o = fitCreateOptions();
+                assert!(fitSetMethod(o, c("lbfgsb").as_ptr()) && fitSetOption(o, c("n_starts").as_ptr(), 3.0));
+                if let Some(v) = ftol {
+                    assert!(fitSetOption(o, c("ftol").as_ptr(), v) && fitSetOption(o, c("gtol").as_ptr(), v));
+                }
+                let r = fitRun(p, o, None, null_mut());
+                assert!(!r.is_null(), "{}", err());
+                let (_, nc, s) = mat_of(fitGetStarts(r));
+                fitFreeResult(r);
+                fitFreeOptions(o);
+                s.chunks(nc).map(|row| row[3]).sum()
+            };
+            let o = fitCreateOptions();
+            let d = &*(o as *const FitOptions);
+            assert_eq!((d.lbfgsb.ftol, d.lbfgsb.gtol), (1e-12, 1e-8));
+            fitFreeOptions(o);
+            let (tight, loose) = (total_nfev(None), total_nfev(Some(1e-1)));
+            assert!(loose < tight, "loose {loose} tight {tight}");
+            assert!(fitFreeProblem(p));
         }
     }
 

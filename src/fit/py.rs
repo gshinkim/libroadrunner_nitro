@@ -213,11 +213,11 @@ impl PyFitProblem {
     /// called after each start, and during a global stage after each generation (evaluations, budget, best), from
     /// a worker thread holding the GIL; a true return value cancels. on_eval(start, nfev, value) is called after every
     /// evaluation of a local start (progress inside long starts), likewise. Returns a dict of per-start results, best first.
-    #[pyo3(signature = (n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
+    #[pyo3(signature = (n_starts=10, seed=0, threads=0, x0=None, ftol=None, xtol=1e-8, gtol=None, max_nfev=0, callback=None,
                         global_method=None, population=0, max_evals=0, polish=true, on_eval=None, method="auto"))]
     #[allow(clippy::too_many_arguments)]
-    fn fit<'py>(&mut self, py: Python<'py>, n_starts: usize, seed: u64, threads: usize, x0: Option<Vec<f64>>, ftol: f64, xtol: f64,
-                gtol: f64, max_nfev: usize, callback: Option<Py<PyAny>>, global_method: Option<String>, population: usize,
+    fn fit<'py>(&mut self, py: Python<'py>, n_starts: usize, seed: u64, threads: usize, x0: Option<Vec<f64>>, ftol: Option<f64>, xtol: f64,
+                gtol: Option<f64>, max_nfev: usize, callback: Option<Py<PyAny>>, global_method: Option<String>, population: usize,
                 max_evals: usize, polish: bool, on_eval: Option<Py<PyAny>>, method: &str) -> PyResult<Bound<'py, PyDict>> {
         if n_starts == 0 { return Err(verr("n_starts must be >= 1".into())); }
         let global = global_method.as_deref().map(Global::parse).transpose().map_err(verr)?;
@@ -225,8 +225,11 @@ impl PyFitProblem {
         let method = Method::parse(method).map_err(verr)?;
         let mut o = FitOptions { n_starts, seed, threads, x0, global, polish, method,
                                  global_opts: GlobalOptions { population, max_evals, ..Default::default() }, ..Default::default() };
-        (o.trf.ftol, o.trf.xtol, o.trf.gtol, o.trf.max_nfev) = (ftol, xtol, gtol, max_nfev);
+        (o.trf.xtol, o.trf.max_nfev) = (xtol, max_nfev);
         o.lbfgsb.max_fev = max_nfev; // the cap per local start, whichever local method the problem uses
+        // ftol and gtol given (None: trf's 1e-8 and L-BFGS-B's own 1e-12 and 1e-8) apply to every local method
+        if let Some(v) = ftol { (o.trf.ftol, o.lbfgsb.ftol) = (v, v); }
+        if let Some(v) = gtol { (o.trf.gtol, o.lbfgsb.gtol) = (v, v); }
         let cb_err: Mutex<Option<PyErr>> = Mutex::new(None);
         let progress = |done: usize, total: usize, best: f64| -> bool {
             let Some(cb) = &callback else { return false };

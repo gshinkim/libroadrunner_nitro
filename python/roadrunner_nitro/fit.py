@@ -332,7 +332,7 @@ class Problem:
 
     # ------------------------------------------------------------ fitting and uncertainty
 
-    def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=1e-8, xtol=1e-8, gtol=1e-8, max_nfev=0, callback=None,
+    def fit(self, n_starts=10, seed=0, threads=0, x0=None, ftol=None, xtol=1e-8, gtol=None, max_nfev=0, callback=None,
             global_method=None, population=0, max_evals=0, polish=True, on_eval=None, method='auto'):
         """Multistart local fitting from Latin hypercube starts within the bounds (trust-region least squares, or
         L-BFGS-B for problems that are not least squares, unless `method` chooses another local optimizer).
@@ -350,8 +350,10 @@ class Problem:
         (0: the method's default); max_evals: objective evaluations of the search (0: 1000 per parameter, at
         least 10 000).
 
-        x0: a first start (theta); threads: 0 for all cores; max_nfev: evaluations per local start (0: 100 x free
-        parameters for least squares (trf, lm), 50 000 for L-BFGS-B, 2000 x free parameters for Nelder-Mead).
+        ftol, xtol, gtol: stopping tolerances of the local method (None: 1e-8 for least squares and Nelder-Mead;
+        L-BFGS-B's own ftol 1e-12 and gtol 1e-8). x0: a first start (theta); threads: 0 for all cores; max_nfev:
+        evaluations per local start (0: 100 x free parameters for least squares (trf, lm), 50 000 for L-BFGS-B,
+        2000 x free parameters for Nelder-Mead).
         callback(finished, total, best) runs after each start, and during a search after each generation
         (evaluations, budget, best); returning True cancels (running starts stop after their current iteration and
         keep their best point). on_eval(start, nfev, value) runs after every evaluation of a local start (value:

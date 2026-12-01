@@ -599,6 +599,25 @@ def test_local_methods():
     assert r.values['k1'] == pytest.approx(r0.values['k1'], rel=1e-5) and r.values['k2'] == pytest.approx(r0.values['k2'], rel=1e-5)
 
 
+def test_ftol_gtol_reach_lbfgsb():
+    # a problem that is not least squares fits with L-BFGS-B: ftol and gtol set by the caller stop it earlier,
+    # unset it keeps its own defaults (the same fit, to the last bit, as before they reached it)
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    q.add_parameter('k2', 'log10', 1e-3, 1e3, 1.0)
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    tight = q.fit(n_starts=3, seed=2)
+    loose = q.fit(n_starts=3, seed=2, ftol=1e-1, gtol=1e-1)
+    assert sum(loose.nfev) < sum(tight.nfev)
+    again = q.fit(n_starts=3, seed=2)
+    assert np.array_equal(again.value, tight.value) and np.array_equal(again.best, tight.best)
+    # least squares still takes them too
+    p = problem(noise=0.05)
+    assert sum(p.fit(n_starts=3, seed=1, ftol=1e-1, gtol=1e-1).nfev) < sum(p.fit(n_starts=3, seed=1).nfev)
+
+
 def test_threads_in_fit_model_and_model_fitter():
     # threads reaches the library: the same result, to the last bit, with one thread as with all
     a = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
