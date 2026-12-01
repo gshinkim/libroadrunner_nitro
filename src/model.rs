@@ -1894,6 +1894,7 @@ impl Model {
     #[allow(clippy::too_many_arguments)]
     fn simulate_until(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64],
                       step_out: Option<(&mut f64, &mut f64)>) -> bool {
+        if times.is_empty() || out.len() < times.len() * outs.len() { return false; }
         crate::rand::seed(w.rng.next_u64()); // distrib draws
         w.rows.0.clear();
         w.rows.1.clear();
@@ -2204,6 +2205,7 @@ impl Model {
     /// their delayed execution times. Outputs as in `simulate`.
     /// The firing limit applies to each reporting interval (or maximum-time-step subdivision).
     pub fn gillespie(&self, w: &mut Work, times: &[f64], seed: u64, outs: &[u32], out: &mut [f64]) -> bool {
+        if times.is_empty() || out.len() < times.len() * outs.len() { return false; }
         let ctl = w.ctl;
         let hmax = if ctl.hmax > ctl.hmin { ctl.hmax } else { 0.0 };
         let (no, mut q, mut n, mut over) = (outs.len(), 0, 0, false);
@@ -2502,6 +2504,17 @@ mod tests {
                    s(&["R1", "R2", "R3", "R4", "R5", "R6"]),
                    s(&["k1*S1", "k2*S2", "k3*E*S1", "k4*ES", "k5", "k6*S2/(1+S2)"]), st,
                    s(&["k1", "k2", "k3", "k4", "k5", "k6"]), vec![1., 0.5, 2., 1.5, 1., 2.], Rules::default()).unwrap()
+    }
+
+    #[test]
+    fn run_entry_points_reject_bad_buffers() {
+        let m = moiety();
+        let mut w = m.work();
+        m.load(&mut w, &[], &[]);
+        assert!(!m.simulate(&mut w, &[], 1e-6, 1e-9, &[0], &mut []));
+        assert!(!m.simulate(&mut w, &[0.0, 1.0], 1e-6, 1e-9, &[0, 1], &mut [0.0; 3]));
+        assert!(!m.gillespie(&mut w, &[], 1, &[0], &mut []));
+        assert!(!m.gillespie(&mut w, &[0.0, 1.0], 1, &[0, 1], &mut [0.0; 3]));
     }
 
     #[test]
