@@ -38,3 +38,11 @@ fn available_symbols_are_the_c_api_groups() {
     assert_eq!(tc[1].1, Symbols::Ids(vec!["[S1]".into(), "[S2]".into()]));
     assert_eq!(tc[9].1, Symbols::Groups(r.ec_ids(true)));
 }
+
+#[test]
+fn gillespie_mean_sd_needs_two_runs() {
+    let mut r = load("J1: S1 -> S2; k*S1; S1 = 100; S2 = 0; k = 1", |s| s);
+    assert!(r.gillespie_mean_sd(1, 0.0, 1.0, 3).is_err());
+    let (m, sd) = r.gillespie_mean_sd(3, 0.0, 1.0, 3).unwrap();
+    assert_eq!((m.nr, m.nc, sd.data.len()), (3, 3, 9));
+}

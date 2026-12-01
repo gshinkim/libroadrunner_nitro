@@ -1423,18 +1423,13 @@ fn gillespie_stats(r: &mut Inst, n: c_int) -> R<(Matrix, Vec<f64>)> {
     let rr = &mut r.rr;
     rr.reset()?;
     let (nr, nc) = (rr.points, rr.selections().len());
-    let per = nr * nc;
-    let (mut mean, mut sd) = (vec![0.0; per], vec![0.0; per]);
-    if n > 0 {
-        let n = n as usize;
-        let y = rr.gillespie_runs(n, rr.start, rr.end, nr, None)?;
-        for run in y.chunks(per.max(1)) { for (m, v) in mean.iter_mut().zip(run) { *m += v / n as f64; } } // per = 0: no selections
-        if n > 1 {
-            for run in y.chunks(per.max(1)) { for k in 0..per { sd[k] += (run[k] - mean[k]).powi(2) / (n - 1) as f64; } }
-            sd.iter_mut().for_each(|v| *v = v.sqrt());
-        }
+    let cols = rr.selections().to_vec();
+    let zeros = vec![0.0; nr * nc];
+    match n {
+        ..=0 => Ok((Matrix { nr, nc, data: zeros.clone(), rows: vec![], cols }, zeros)),
+        1 => Ok((Matrix { nr, nc, data: rr.gillespie_runs(1, rr.start, rr.end, nr, None)?, rows: vec![], cols }, zeros)),
+        _ => { let (mean, sd) = rr.gillespie_mean_sd(n as usize, rr.start, rr.end, nr)?; Ok((mean, sd.data)) }
     }
-    Ok((Matrix { nr, nc, data: mean, rows: vec![], cols: rr.selections().to_vec() }, sd))
 }
 
 #[no_mangle]
