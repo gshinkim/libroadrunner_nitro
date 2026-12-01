@@ -165,6 +165,22 @@ def test_named_array_pickle_any_dtype_and_ndim():
 
 
 
+def test_roadrunner_from_another_thread():
+    """RoadRunner was unsendable: used from any thread but its creator it panicked (PanicException)."""
+    from concurrent.futures import ThreadPoolExecutor
+    def run_(x):
+        x.reset()
+        return np.asarray(x.simulate(0, 10, 11))
+    r = quiet()
+    want = run_(r)
+    with ThreadPoolExecutor(2) as ex:
+        np.testing.assert_array_equal(ex.submit(run_, r).result(), want)
+        r2 = ex.submit(quiet).result()  # made on a worker, used and dropped here
+    np.testing.assert_array_equal(run_(r2), want)
+    with ThreadPoolExecutor(4) as ex:  # one RoadRunner per thread, the GIL released while they run
+        for y in ex.map(run_, [quiet() for _ in range(4)]):
+            np.testing.assert_array_equal(y, want)
+
 
 def test_set_model_value_named_like_a_method():
     """r.plot = 7 for a parameter named plot stored a float on the instance (model unchanged, r.plot() broken);
