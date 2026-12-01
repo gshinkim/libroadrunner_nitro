@@ -105,3 +105,18 @@ def test_time_modulo_switch_at_tight_atol():
             12, 13, ['[T]'])
     np.testing.assert_allclose(y[1:9, 1], 0.2, rtol=1e-6)
     np.testing.assert_allclose(y[10:, 1], 0, atol=1e-12)
+
+
+def test_failed_edit_keeps_the_loaded_model():
+    """An edit whose model does not compile left no model loaded; libroadrunner 2.11 keeps its model, values and
+    time (and the edited document)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        r = rn.RoadRunner(sbml_of('S1 = 10; S2 = 0; k = 0.1; J1: S1 -> S2; k*S1'))
+    r.simulate(0, 2, 5)
+    s1 = r['S1']
+    with pytest.raises(Exception):
+        r.addReaction('J9', ['S1'], ['S2'], 'nosuch*S1', True)
+    assert r.isModelLoaded()
+    assert (r.getCurrentTime(), r['S1']) == (2.0, s1)
+    np.testing.assert_allclose(r.simulate(2, 3, 3)[-1, 1], 10 * np.exp(-0.3), rtol=1e-6)

@@ -271,7 +271,8 @@ impl RoadRunner {
             doc.model.as_mut().unwrap().initial_assignments.retain(|a| &a.symbol != id);
         }
         let text = sbml_io::write(&doc);
-        let mut core = self.recompile_stoich(&text)?;
+        let src = self.core()?.src.clone();
+        let mut core = self.build(&src, Some(&text), Carry::Stoich)?;
         let old = self.core_mut()?;
         let (prev, pending) = old.m.event_state(&old.w);
         core.m.set_event_state(&mut core.w, prev, pending)?;
@@ -287,27 +288,10 @@ impl RoadRunner {
         Ok(1)
     }
 
-    fn recompile_stoich(&self, text: &str) -> Result<Core, String> {
-        let old = self.core()?;
-        let sizes: Vec<_> = old.cconst.iter().filter_map(|id| {
-            let i = *old.kpos.get(id)?;
-            (old.x[i] != old.x0[i]).then(|| (id.clone(), old.x[i]))
-        }).collect();
-        let (model, info, compiled) = compile(text, self.base.as_deref(), &sizes)?;
-        let mut core = Core::new(model, info, old.nss, &compiled)?;
-        for (j, key) in core.keys.iter().enumerate() {
-            if let Some(&i) = old.kpos.get(key) {
-                (core.x0[j], core.xi[j], core.x[j]) = (old.x0[i], old.xi[i], old.x[i]);
-            }
-        }
-        core.t = old.t;
-        core.fresh = old.fresh;
-        Ok(core)
-    }
-
     pub(super) fn reset_stoichiometry(&mut self) -> Result<(), String> {
         if self.core()?.stoich_edit.is_some() {
-            self.c = Some(self.recompile_stoich(&self.sbml)?);
+            let src = self.core()?.src.clone();
+            self.c = Some(self.build(&src, None, Carry::Stoich)?);
         }
         Ok(())
     }
@@ -492,7 +476,9 @@ impl RoadRunner {
         crate::rand::seed(seed);
         if self.c.is_some() {
             if self.sbml.contains("/distrib/") {
-                self.rebuild(None)?;
+                let src = self.core()?.src.clone();
+                let c = self.build(&src, None, Carry::Fresh)?;
+                self.install(c)?;
             } else {
                 let c = self.core_mut()?;
                 c.xi.clone_from(&c.x0);

@@ -105,6 +105,8 @@ struct Core {
     rd: Option<RateDerivs>,
     csum: Vec<f64>,
     stoich_edit: Option<extra::StoichEdit>,
+    /// the SBML this model was compiled from (a deferred edit is not in it)
+    src: String,
     internal_step: Option<(&'static str, f64, f64)>,
 }
 
@@ -187,7 +189,7 @@ impl Core {
         })).collect();
         let w = m.work();
         Ok(Core { plan_cache: None, xi: x0.clone(), x: x0.clone(), x0, t: 0.0, tgt, ia: ok.then_some(ia), cconst, sp, rx, plain, nss, ls_nr, ls_cell: Default::default(), w, fresh: true,
-                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
+                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
     }
 
     fn fids(&self) -> &[String] { &self.info.ids[0] }
@@ -437,6 +439,17 @@ fn read_doc(t: &str) -> Result<sbml_io::Document, String> {
     sbml_io::read(t).map(|r| r.document).map_err(|e| format!("SBML errors: {}", e.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("; ")))
 }
 
+/// What a recompile carries from the loaded model into the new one (RoadRunner::build).
+#[derive(Clone, Copy, PartialEq)]
+enum Carry {
+    /// nothing: the model as loaded
+    Fresh,
+    /// regenerate(): current values and time by id; initial values where the SBML did not change them
+    Regen,
+    /// a stoichiometry change of the same model: also the values at load and `fresh`
+    Stoich,
+}
+
 /// A libroadrunner-like simulator instance. Errors are `Err(String)` (the C API's getLastError).
 pub struct RoadRunner {
     sbml: String,
@@ -488,12 +501,16 @@ impl RoadRunner {
         } else {
             (text_or_path.to_string(), base.map(Path::to_path_buf))
         };
-        let (old, olds) = (std::mem::take(&mut self.sbml), self.base.take());
-        let prev = self.c.take();
-        self.sbml = text;
-        self.base = base;
-        if let Err(e) = self.rebuild(None) {
-            (self.sbml, self.base, self.c) = (old, olds, prev);
+        self.load_core(text, base, |_| Ok(()))
+    }
+
+    /// Compile `text` as a new model, `fill` its state; the instance changes only if both succeed.
+    fn load_core(&mut self, text: String, base: Option<PathBuf>, fill: impl FnOnce(&mut Core) -> Result<(), String>) -> Result<(), String> {
+        let olds = std::mem::replace(&mut self.base, base);
+        let c = self.build(&text, None, Carry::Fresh).and_then(|mut c| { fill(&mut c)?; Ok(c) });
+        let oldt = std::mem::replace(&mut self.sbml, text);
+        if let Err(e) = c.and_then(|c| self.install(c)) {
+            (self.sbml, self.base) = (oldt, olds);
             return Err(e);
         }
         self.seed_ctr = (u64::MAX, 0);
@@ -503,42 +520,76 @@ impl RoadRunner {
         Ok(())
     }
 
-    /// Compile self.sbml; carry the state of `old` (by id; ids whose initial value changed take the
-    /// new one), and bake changed compartment volumes into the engine model.
-    fn rebuild(&mut self, mut old: Option<Core>) -> Result<(), String> {
-        let edited = old.as_ref().and_then(|c| c.stoich_edit.as_ref()).filter(|e| e.source == self.sbml);
-        let runtime = edited.map_or(self.sbml.as_str(), |e| e.runtime.as_str());
+    /// Compile `src` (or `runtime`, a stoichiometry edit of it) into a new Core that carries the loaded
+    /// model's state by `carry`, with changed compartment volumes baked in. The loaded model stays
+    /// loaded (a failed build changes nothing); with Carry::Regen a stoichiometry edit of `src` moves over.
+    fn build(&mut self, src: &str, runtime: Option<&str>, carry: Carry) -> Result<Core, String> {
+        let old = if carry == Carry::Fresh { None } else { self.c.as_ref() };
+        let edited = old.and_then(|c| c.stoich_edit.as_ref()).filter(|e| carry == Carry::Regen && e.source == src);
+        let text = runtime.or(edited.map(|e| e.runtime.as_str())).unwrap_or(src);
         let compile1 = |sizes: &[(String, f64)]| -> Result<Core, String> {
-            let (m, info, text) = compile(runtime, self.base.as_deref(), sizes)?;
-            let nss = self.sbml.contains("symbols/time") || info.n_events > 0;
+            let (m, info, text) = compile(text, self.base.as_deref(), sizes)?;
+            let nss = match old {
+                Some(o) if carry == Carry::Stoich => o.nss,
+                _ => src.contains("symbols/time") || info.n_events > 0,
+            };
             Core::new(m, info, nss, &text)
         };
         let mut c = compile1(&[])?;
-        if let Some(o) = &old {
-            // as libroadrunner's LLVMModelGenerator::regenerateModel: every current value (species,
+        if let Some(o) = old {
+            // Regen, as libroadrunner's LLVMModelGenerator::regenerateModel: every current value (species,
             // compartments, parameters) and the time carry over; initial values are the edited SBML's
-            // where the edit changed them, else the user's (libroadrunner keeps init() edits in its document)
+            // where the edit changed them, else the user's (libroadrunner keeps init() edits in its document).
+            // Stoich: the same model, so the values at load, initial values and `fresh` carry too.
             for (j, k) in c.keys.iter().enumerate() {
-                if let Some(&i) = o.kpos.get(k) {
-                    c.x[j] = o.x[i];
-                    if o.x0[i] == c.x0[j] || (o.x0[i].is_nan() && c.x0[j].is_nan()) { c.xi[j] = o.xi[i]; }
+                let Some(&i) = o.kpos.get(k) else { continue };
+                c.x[j] = o.x[i];
+                let same = o.x0[i] == c.x0[j] || (o.x0[i].is_nan() && c.x0[j].is_nan());
+                if carry == Carry::Stoich { c.x0[j] = o.x0[i]; }
+                if carry == Carry::Stoich || same {
+                    c.xi[j] = o.xi[i];
+                    // an init() value set over an initial assignment stays (as libroadrunner)
+                    let dropped = o.info.ia.iter().any(|(n, _)| n == k) && o.ia.as_ref().is_some_and(|ia| !ia.iter().any(|(n, _)| n == k));
+                    if let (true, Some(ia)) = (dropped, c.ia.as_mut()) { ia.retain(|(n, _)| n != k); }
                 }
             }
             c.t = o.t;
+            if carry == Carry::Stoich { c.fresh = o.fresh; }
         }
         let sizes: Vec<(String, f64)> = c.cconst.iter().filter_map(|k| c.kpos.get(k).filter(|&&j| c.x[j] != c.x0[j]).map(|&j| (k.clone(), c.x[j]))).collect();
         if !sizes.is_empty() {
             let mut c2 = compile1(&sizes)?;
             if c2.keys != c.keys { return Err("recompiled model differs".into()); }
-            (c2.x0, c2.xi, c2.x, c2.t, c2.ia) = (c.x0, c.xi, c.x, c.t, c.ia);
+            (c2.x0, c2.xi, c2.x, c2.t, c2.ia, c2.fresh) = (c.x0, c.xi, c.x, c.t, c.ia, c.fresh);
             c = c2;
         }
-        if edited.is_some() { c.carry_stoich_edit(old.as_mut().unwrap()); }
+        if edited.is_some() { c.carry_stoich_edit(self.c.as_mut().unwrap()); }
+        c.src = src.to_string();
+        Ok(c)
+    }
+
+    /// Make `c` the loaded model (moiety totals, random streams); if that fails the previous one stays.
+    fn install(&mut self, mut c: Core) -> Result<(), String> {
         c.touch();
-        self.c = Some(c);
-        if self.cma { self.c.as_mut().unwrap().csum = self.csum_now()?; }
+        let prev = self.c.replace(c);
+        if self.cma {
+            match self.csum_now() {
+                Ok(t) => self.c.as_mut().unwrap().csum = t,
+                Err(e) => { self.c = prev; return Err(e); }
+            }
+        }
         self.reseed_model();
         Ok(())
+    }
+
+    /// Recompile the loaded model (not a deferred edit) for changed compartment volumes, which are
+    /// baked into the engine model; if that fails, the current values go back to `x`.
+    fn rebake(&mut self, x: Vec<f64>) -> Result<(), String> {
+        let src = self.core()?.src.clone();
+        match self.build(&src, None, Carry::Regen) {
+            Ok(c) => self.install(c),
+            Err(e) => { self.core_mut()?.x = x; Err(e) }
+        }
     }
 
     /// Seed the model's random streams (event tie-breaks, and through them SBML distrib draws) from the
@@ -622,8 +673,9 @@ impl RoadRunner {
     }
 
     fn regenerate_inner(&mut self) -> Result<(), String> {
-        let old = self.c.take();
-        if let Err(e) = self.rebuild(old) { return Err(e); }
+        let src = self.sbml.clone();
+        let c = self.build(&src, None, Carry::Regen)?;
+        self.install(c)?;
         if self.plan(&self.sel.clone()).is_err() || self.check(&self.ssel.clone()).is_err() { self.default_selections(); }
         Ok(())
     }
@@ -660,19 +712,21 @@ impl RoadRunner {
             } else { f.insert(k, v); }
         }
         let get = |k: &str| f.get(k).copied().ok_or_else(bad);
-        self.load_sbml(sbml, None)?;
-        self.cma = get("cma")? == "1";
-        let c = self.c.as_mut().unwrap();
-        let (x, xi) = (nums(get("x")?)?, nums(get("xi")?)?);
-        if x.len() != c.keys.len() || xi.len() != c.keys.len() { return Err(bad()); }
-        (c.x, c.xi, c.t, c.fresh) = (x, xi, get("t")?.parse().map_err(|_| bad())?, get("fresh")? == "1");
-        let prev = get("prev")?.split_whitespace().map(|b| b == "1").collect();
-        c.m.set_event_state(&mut c.w, prev, pend)?;
-        if let (Some(t), Some(y), Some(fv)) = (f.get("hist_t"), f.get("hist_y"), f.get("hist_f")) {
-            c.w.hist.restore((nums(t)?, nums(y)?, nums(fv)?));
-        }
-        c.touch();
-        if self.cma { self.c.as_mut().unwrap().csum = self.csum_now()?; }
+        let cma = get("cma")? == "1";
+        // the instance changes only once the whole file is read and matches the model
+        self.load_core(sbml.to_string(), None, |c| {
+            let (x, xi) = (nums(get("x")?)?, nums(get("xi")?)?);
+            if x.len() != c.keys.len() || xi.len() != c.keys.len() { return Err(bad()); }
+            (c.x, c.xi, c.t, c.fresh) = (x, xi, get("t")?.parse().map_err(|_| bad())?, get("fresh")? == "1");
+            let prev = get("prev")?.split_whitespace().map(|b| b == "1").collect();
+            c.m.set_event_state(&mut c.w, prev, pend)?;
+            if let (Some(t), Some(y), Some(fv)) = (f.get("hist_t"), f.get("hist_y"), f.get("hist_f")) {
+                c.w.hist.restore((nums(t)?, nums(y)?, nums(fv)?));
+            }
+            Ok(())
+        })?;
+        if cma { let t = self.csum_now()?; self.core_mut()?.csum = t; }
+        self.cma = cma;
         self.default_selections();
         Ok(())
     }
@@ -956,7 +1010,7 @@ impl RoadRunner {
         } else if c.cconst.contains(k) && c.x[j] != v {
             if c.info.ia.iter().any(|(n, _)| n == k) { return Err(format!("cannot set '{k}': it has an initial assignment")); }
             // species amounts stay, concentrations change (as roadrunner); the volume is baked in: recompile
-            let old = c.x[j];
+            let (old, saved) = (c.x[j], c.x.clone());
             // floating and boundary species held as concentrations (boundary species held as amounts keep them)
             let species: Vec<String> = c.fids().iter().chain(c.info.ids[1].iter()).cloned().collect();
             for s in species {
@@ -965,9 +1019,7 @@ impl RoadRunner {
                 }
             }
             c.x[j] = v;
-            let c = self.c.take();
-            self.rebuild(c)?;
-            return Ok(());
+            return self.rebake(saved);
         } else {
             c.x[j] = v;
         }
@@ -1008,8 +1060,8 @@ impl RoadRunner {
         self.reset_stoichiometry()?;
         let c = self.core_mut()?;
         let vols_changed = c.cconst.iter().any(|k| c.kpos.get(k).is_some_and(|&j| c.x[j] != c.xi[j]));
-        c.x = c.xi.clone();
-        if vols_changed { let c = self.c.take(); self.rebuild(c)?; }
+        let saved = std::mem::replace(&mut c.x, c.xi.clone());
+        if vols_changed { self.rebake(saved)?; }
         self.reset()
     }
     /// Everything as loaded (initial values set since are dropped).
