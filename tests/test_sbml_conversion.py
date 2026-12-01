@@ -42,7 +42,9 @@ def test_sbml_conversion_matches_libsbml(key):
     path = GROUPS[group] / case / reference["file"]
     if group == "semantic" and not SEMANTIC.is_dir():
         pytest.skip("SBML Test Suite not found: set SBML_SEMANTIC_DIR to its cases/semantic folder")
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == reference["sha256"]
+    # the file is the version the reference was made from; line endings normalised to LF, as a Windows
+    # checkout may convert them (the suite's files are LF upstream)
+    assert hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == reference["sha256"]
     r = rn.core.RoadRunner(str(path))
     ids, values = snapshot(r)
     want = simulate(r, ids)
