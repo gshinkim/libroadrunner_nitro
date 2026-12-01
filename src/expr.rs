@@ -731,7 +731,9 @@ mod tests {
                   "k*x*y/(1+x+y^2)", "pow(x, 2.5)*exp(-y)", "x^y", "sqrt(x)*ln(y)+log10(x*y)",
                   "abs(x-y)*sin(x)+cos(y)*tan(x/5)", "piecewise(x^2, x > y, y^3)", "min(x,y)*max(x,y)",
                   "x^-3 * (1+y)^7 + floor(x) - ceil(y) + time", "(x <= 2 && !(y == 4)) || (x != y) + xor(x > 1, y < 1)",
-                  "min(x, k) + max(k, y) - abs(x - 3) * (x - y)^13", "piecewise(1, x > y, 2, x < y, 3) + exp(x)/(1+exp(y))"];
+                  "min(x, k) + max(k, y) - abs(x - 3) * (x - y)^13", "piecewise(1, x > y, 2, x < y, 3) + exp(x)/(1+exp(y))",
+                  "factorial(x*x) + abs(x - y) + asin(y/3) + acos(x/3) + atan(x*y) + log10(y)", "-x + !(x > y) + y^3",
+                  "(x < 1/0) + (y > -1/0) + (x == 1/0) + max(x, -1/0) * min(y, 1/0)"];
         for f in fs {
             let (mut d, r) = build(f);
             let (dx, dy) = (d.diff(r, Op::Var(0)), d.diff(r, Op::Var(1)));
