@@ -933,4 +933,16 @@ mod tests {
         let s = doc("").replace("<sbml ", r#"<sbml xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" comp:required="true" "#);
         assert_eq!(from_sbml(&s).err(), Some(Error::NotImplemented("comp: flatten first".into())));
     }
+
+    #[test]
+    fn wrong_arity_in_initial_values_is_an_error() {
+        // f(x, y) called as f(1), and delay() with one argument, in an initial assignment: errors, not panics
+        let lambda = format!(r#"<listOfFunctionDefinitions><functionDefinition id="f"><math {MATH}><lambda><bvar><ci>x</ci></bvar><bvar><ci>y</ci></bvar>
+<apply><plus/><ci>x</ci><ci>y</ci></apply></lambda></math></functionDefinition></listOfFunctionDefinitions>"#);
+        for call in ["<apply><ci>f</ci><cn>1</cn></apply>", "<apply><csymbol encoding=\"text\" definitionURL=\"http://www.sbml.org/sbml/symbols/delay\">delay</csymbol></apply>"] {
+            let s = doc(&format!(r#"{lambda}<listOfParameters><parameter id="p" constant="true"/></listOfParameters>
+<listOfInitialAssignments><initialAssignment symbol="p"><math {MATH}>{call}</math></initialAssignment></listOfInitialAssignments>"#));
+            assert!(matches!(from_sbml(&s), Err(Error::Invalid(_))), "{call}");
+        }
+    }
 }
