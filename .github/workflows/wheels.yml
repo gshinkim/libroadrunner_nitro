@@ -52,6 +52,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # the sdist ships .cargo/config.toml: without this, every build from it would be for the building machine's
+      # CPU, and a packager's binary could stop with "illegal instruction" elsewhere
+      - name: Portable build (no target-cpu=native)
+        shell: bash
+        run: |
+          printf '# portable wheels: no target-cpu=native\n' > .cargo/config.toml
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
