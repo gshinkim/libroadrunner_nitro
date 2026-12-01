@@ -47,7 +47,8 @@ starts.
   (lin, log or log10). `to_linear` and `to_scale` convert.
 - **The objective** is the negative log-likelihood of the data (PEtab's convention, constants included), plus the
   priors' negative log densities.
-- **Errors:** a failed simulation raises `RuntimeError`; bad input raises `ValueError`.
+- **Errors:** a failed simulation raises `RuntimeError`; bad input raises `ValueError`. `fit`, `profile` and
+  `bootstrap` raise `roadrunner_nitro.roadrunner.RoadRunnerError` for both, which is a `ValueError` and a `RuntimeError`.
 - **Reproducible:** the same seed gives the same result, to the last bit, whatever the number of threads.
 
 ## Also

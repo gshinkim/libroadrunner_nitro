@@ -12,7 +12,15 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::sync::Mutex;
 
-fn verr(e: String) -> PyErr { PyValueError::new_err(e) }
+/// Bad input, and any failure of fit, profile and bootstrap: roadrunner_nitro.RoadRunnerError, the engine's class, a
+/// ValueError and a RuntimeError (so code catching either keeps working).
+fn verr(e: String) -> PyErr {
+    static T: pyo3::sync::PyOnceLock<Py<pyo3::types::PyType>> = pyo3::sync::PyOnceLock::new();
+    Python::attach(|py| match T.import(py, "roadrunner_nitro.roadrunner", "RoadRunnerError") {
+        Ok(t) => PyErr::from_type(t.clone(), e),
+        Err(_) => PyValueError::new_err(e), // the package is not importable: the raw core alone
+    })
+}
 fn rerr(e: String) -> PyErr { PyRuntimeError::new_err(e) }
 
 fn arr<'py>(py: Python<'py>, v: Vec<f64>, shape: &[usize]) -> PyResult<Bound<'py, PyAny>> {
@@ -291,7 +299,7 @@ impl PyFitProblem {
             })
         };
         let r = py.detach(|| profile(p, &t, &o, callback.is_some().then_some(&progress as &(dyn Fn(usize, usize, f64) -> bool + Sync))))
-            .map_err(rerr)?;
+            .map_err(verr)?;
         if let Some(e) = cb_err.into_inner().unwrap() { return Err(e); }
         let n = r.ids.len();
         let d = PyDict::new(py);

@@ -9,6 +9,7 @@ import pytest
 
 import roadrunner_nitro as rn
 from roadrunner_nitro import fit
+from roadrunner_nitro.roadrunner import RoadRunnerError
 
 MODEL = """
 model m
@@ -541,6 +542,51 @@ def test_fit_model_error_not_estimable():
     r = fit.fit_model(SIMPLE, {'time': T10[[2, 5]], 'S1': Y10[[2, 5]]}, ['k1', 'k2'])
     assert np.isnan(r.sigma)
     assert all(np.isnan(lo) and np.isnan(hi) for lo, hi in r.intervals.values()), r.intervals
+    # nor any other precision taken from sigma = 1: Fisher sd, bounds and covariance, the standard errors, the
+    # standardized residuals and the bands are NaN, with their usual shapes (the fit, x and corr do not need sigma)
+    f = r.fisher
+    for a in (f.sd, f.lower, f.upper, f.cov):
+        assert a.shape in ((2,), (2, 2)) and np.isnan(a).all(), f
+    assert np.isfinite(f.x).all() and np.isnan(f.lower_linear).all() and np.isnan(f.upper_linear).all()
+    assert set(r.stderr) == {'k1', 'k2'} and all(np.isnan(v) for v in r.stderr.values()), r.stderr
+    assert np.isnan(r.residuals(standardized=True)['S1']).all()
+    assert np.isfinite(r.residuals()['S1']).all()
+    lb = r.prediction_bands(points=5)
+    assert lb.value.shape == lb.sd.shape == lb.lower.shape == lb.upper.shape == (5, 1)
+    assert np.isfinite(lb.value).all() and np.isnan(lb.sd).all() and np.isnan(lb.lower).all() and np.isnan(lb.upper).all()
+    bb = r.prediction_bands(method='bootstrap', points=5, n_bootstrap=8)
+    assert bb.lower.shape == bb.upper.shape == (5, 1) and np.isnan(bb.lower).all() and np.isnan(bb.upper).all()
+
+
+def test_fit_model_error_estimable_unchanged():
+    # n > k, or sigma given: the sigma-dependent quantities are finite (the n <= k case above does not touch them)
+    for sigma in (None, 0.5):
+        r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=sigma)
+        assert np.isfinite(r.fisher.sd).all() and np.isfinite(r.fisher.cov).all()
+        assert all(np.isfinite(v) for v in r.stderr.values())
+        assert np.isfinite(r.residuals(standardized=True)['S1']).all()
+        lb = r.prediction_bands(points=5)
+        assert np.isfinite(lb.lower).all() and (lb.upper[1:] > lb.lower[1:]).all()
+
+
+def test_bad_input_one_exception_class():
+    # bad input raises roadrunner_nitro.RoadRunnerError from fit, profile and bootstrap alike: a ValueError (as fit
+    # and bootstrap raised) and a RuntimeError (as profile raised)
+    p = problem(noise=0.05)
+    best = p.fit(n_starts=2, seed=1).best
+    calls = [lambda: p.profile(best, level=1.5), lambda: p.bootstrap(best, n=2, level=1.5),
+             lambda: p.fit(n_starts=2, x0=[1.0] * (len(best) + 1))]
+    q = fit.Problem.from_antimony(MODEL)
+    q.add_parameter('k1', 'log10', 1e-3, 1e3, 1.0, prior=('parameterScaleLaplace', -0.5, 0.2))
+    q.add_condition('c')
+    q.add_observable('o', 'S1', '0.1')
+    q.add_measurements('c', 'o', TIMES, s1(TIMES, 10.0))
+    calls += [lambda: q.fit(n_starts=2, method='lm'), lambda: q.profile([0.0], method='lm'),
+              lambda: q.bootstrap([0.0], n=2, method='lm')]
+    for c in calls:
+        with pytest.raises(RoadRunnerError) as e:
+            c()
+        assert isinstance(e.value, ValueError) and isinstance(e.value, RuntimeError)
 
 
 def test_fit_model_matches_curve_fit():

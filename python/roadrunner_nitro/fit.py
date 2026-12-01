@@ -35,7 +35,8 @@ or built by hand:
 
 Parameter vectors ("theta") hold the free parameters in `Problem.free_ids` order, each on its own scale (lin, log
 or log10). Objective values are negative log-likelihoods (PEtab's convention, constants included), plus the
-priors' negative log densities. A failed simulation raises RuntimeError; bad input raises ValueError.
+priors' negative log densities. A failed simulation raises RuntimeError; bad input raises ValueError. fit, profile
+and bootstrap raise roadrunner_nitro.roadrunner.RoadRunnerError for both, which is a ValueError and a RuntimeError.
 
 Covered: normal and Laplace noise, lin/log/log10 observable transformations and parameter scales, condition
 overrides of parameters, initial values and compartment sizes (fixed values; sizes are not estimated),
@@ -44,7 +45,7 @@ events that change species, parameters or compartment sizes). Local methods: tru
 Levenberg-Marquardt, L-BFGS-B and Nelder-Mead (`method=`); global methods: particle swarm, differential evolution
 and SHADE (`global_method=`). Refused with an error: delayed events, delays and algebraic rules.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 
 import numpy as np
@@ -752,7 +753,9 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
       it, and so does the returned problem (result.problem): its objective, fisher, profile and bootstrap
       all use the estimated error. Like lmfit and curve_fit, intervals then treat the estimated error as
       known; with few data points they are somewhat too narrow, since the error was estimated from the
-      same data.
+      same data. With no more data points than parameters (n <= k) there is no estimate: sigma is NaN, and
+      so is everything scaled by it (intervals, fisher's sd, bounds and covariance, stderr, standardized
+      residuals, prediction bands).
     - `n_starts`, `seed`: starting points of the multistart fit and the random seed choosing them; with a global method,
       the number of its best points refined by the local fit.
     - `level`: confidence level of the intervals.
@@ -906,8 +909,11 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
     aic, aicc, bic = _information(log_l, k_ic, n)
     fi, prof, intervals, ident = intervals_of(p, best)
     if estimate and not np.isfinite(sig):
-        # no error estimate (n <= k): intervals computed at sigma = 1 would have an arbitrary scale
+        # no error estimate (n <= k): intervals computed at sigma = 1 would have an arbitrary scale, and so would the
+        # Fisher sd, bounds and covariance (hence stderr and the linear bands); x, corr and identifiable do not
+        # depend on sigma
         intervals = {i: (np.nan, np.nan) for i in intervals}
+        fi = replace(fi, **{a: np.full_like(getattr(fi, a), np.nan) for a in ('sd', 'lower', 'upper', 'cov')})
     values = p.to_linear(best)
     return ModelFit(values=values, intervals=intervals, identifiable=ident,
                          sigma=sig, sigma_estimated=estimate, n_data=n, level=level, problem=p, result=result, fisher=fi,
@@ -1173,7 +1179,11 @@ class ModelFit:
                 b = self.problem.bootstrap(best, n=n_bootstrap, seed=seed, level=level, threads=threads)
                 b._seed = seed
                 self.bootstrap_result = b
-            return _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
+            bands = _bands(self.problem, pred, best, xs, names, 'ensemble', level, None, b, self.x)
+            if self.sigma_estimated and not np.isfinite(self.sigma):
+                # no error estimate (n <= k): the replicates' noise was sigma = 1, an arbitrary scale
+                bands.value, bands.lower, bands.upper = (np.full_like(bands.value, np.nan) for _ in range(3))
+            return bands
         raise ValueError(f"method: {method!r} (use 'linear' or 'bootstrap')")
 
     def residuals(self, standardized=False):
@@ -1181,6 +1191,8 @@ class ModelFit:
         r.residuals()['S1'] goes with r.x_values. standardized: divided by the measurement error (sigma), which
         makes quantities of different scales comparable; when the model fits, these scatter about 0 with
         standard deviation about 1. Computed by the library (Problem.residual_table)."""
+        if standardized and self.sigma_estimated and not np.isfinite(self.sigma):
+            return {k: np.full(len(v), np.nan) for k, v in self.data.items()}  # no error estimate (n <= k)
         return self._by_column(4 if standardized else 3)
 
     def _by_column(self, k):
