@@ -93,6 +93,16 @@ fn init_override_survives_recompiles() {
 }
 
 #[test]
+fn time_course_of_pre_run_values_only() {
+    // every selection a value before the run: one row per time point (as libroadrunner)
+    let mut r = load(AB);
+    (r.end, r.points) = (1.0, 4);
+    r.set_selections(&["init(S1)".to_string()]).unwrap();
+    let m = r.simulate().unwrap();
+    assert_eq!((m.nr, m.data.clone()), (4, vec![10.0; 4]));
+}
+
+#[test]
 fn failed_load_state_keeps_the_instance() {
     let r = load(AB);
     let p = std::env::temp_dir().join(format!("rr_nitro_state_{}", std::process::id()));

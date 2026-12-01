@@ -1143,6 +1143,8 @@ impl RoadRunner {
                 _ => return Err(format!("selection '{s}' is not available in time courses")),
             });
         }
+        // only pre-run values: the engine still gives one row per time point
+        if outs.is_empty() { outs.push(c.reg("time")?); }
         Ok(Plan { outs, cols })
     }
 
