@@ -160,8 +160,30 @@ impl Dag {
         self.raw(op)
     }
 
-    /// d node / d wrt, where wrt is Var(k) or Time. Memoized.
+    /// d node / d wrt, where wrt is Var(k) or Time. Memoized. The nodes below n are differentiated first, in index
+    /// order (a node's operands are older than it), so `diff1` finds its operands' derivatives memoized and never
+    /// recurses: a long chain such as a 10k-term sum would otherwise overflow the stack.
     pub fn diff(&mut self, n: N, wrt: Op) -> N {
+        if let Some(&d) = self.dmemo.get(&(n, wrt)) { return d; }
+        let (mut todo, mut seen, mut st) = (vec![], std::collections::HashSet::new(), vec![n]);
+        while let Some(i) = st.pop() {
+            if self.dmemo.contains_key(&(i, wrt)) || !seen.insert(i) { continue; }
+            todo.push(i);
+            use Op::*;
+            let op = self.nodes[i as usize];
+            st.extend(match op { // the operands diff1 differentiates
+                Sel(_, x, y) => [Some(x), Some(y), None, None],
+                Sign(_) | Floor(_) | Ceil(_) | Fact(_) | Rand(..) | Lt(..) | Le(..) | Eq(..) | Ne(..) | And(..) | Or(..)
+                | Xor(..) | Not(_) => [None; 4],
+                _ => children(&op),
+            }.into_iter().flatten());
+        }
+        todo.sort_unstable();
+        for i in todo { self.diff1(i, wrt); }
+        self.dmemo[&(n, wrt)]
+    }
+
+    fn diff1(&mut self, n: N, wrt: Op) -> N {
         if let Some(&d) = self.dmemo.get(&(n, wrt)) { return d; }
         use Op::*;
         let op = self.nodes[n as usize];
