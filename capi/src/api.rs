@@ -1064,7 +1064,16 @@ pub unsafe extern "C" fn getValue(handle: RRHandle, symbolId: *const c_char, val
 
 #[no_mangle]
 pub unsafe extern "C" fn setValue(handle: RRHandle, symbolId: *const c_char, value: f64) -> bool {
-    wm(handle, false, |rr| { rr.set_value(&st(symbolId)?, value)?; Ok(true) })
+    wm(handle, false, |rr| {
+        let id = st(symbolId)?;
+        // a named stoichiometry (speciesReference id), as roadrunner.py's setValue does
+        // ponytail: duplicated in both faces until rr::set_value handles it (bindings D1)
+        match rr.stoichiometry_ids()?.iter().position(|s| *s == id && !s.starts_with("stoich(")) {
+            Some(i) => { rr.set_stoichiometry(i, value)?; }
+            None => rr.set_value(&id, value)?,
+        }
+        Ok(true)
+    })
 }
 
 macro_rules! vectors {

@@ -733,6 +733,18 @@ def test_gillespie_stats_without_model_or_selections():
         assert m.shape == (6, 0) and cols == []
 
 
+def test_set_value_of_named_stoichiometry():
+    """setValue on a speciesReference id failed from C ("not a parameter, compartment or species value") while
+    r.setValue does it from Python, as libroadrunner does."""
+    sbml = rn.antimony_to_sbml('J1: 2 S1 -> S2; S1; S1 = 1; S2 = 0')
+    sbml = sbml.replace('<speciesReference species="S1"', '<speciesReference id="sr1" species="S1"', 1)
+    assert 'id="sr1"' in sbml
+    c, r = Capi(sbml), rn.RoadRunner(sbml)
+    assert L.setValue(c.h, b'sr1', 3.0), err()
+    r.setValue('sr1', 3.0)
+    assert dval(L.getValue, c.h, b'sr1') == r.getValue('sr1') == 3.0
+
+
 def test_reset_family_and_state(tmp_path):
     c, r = pair(CHAIN)
     h = c.h
