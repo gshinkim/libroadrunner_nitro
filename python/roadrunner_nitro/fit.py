@@ -905,6 +905,9 @@ def fit_model(model, data, params, sigma=None, n_starts=10, seed=0, level=0.95, 
         k_ic, log_l = k, result.log_likelihood
     aic, aicc, bic = _information(log_l, k_ic, n)
     fi, prof, intervals, ident = intervals_of(p, best)
+    if estimate and not np.isfinite(sig):
+        # no error estimate (n <= k): intervals computed at sigma = 1 would have an arbitrary scale
+        intervals = {i: (np.nan, np.nan) for i in intervals}
     values = p.to_linear(best)
     return ModelFit(values=values, intervals=intervals, identifiable=ident,
                          sigma=sig, sigma_estimated=estimate, n_data=n, level=level, problem=p, result=result, fisher=fi,

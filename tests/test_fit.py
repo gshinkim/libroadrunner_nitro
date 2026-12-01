@@ -536,6 +536,13 @@ def test_fit_model_problem_carries_the_estimated_error():
     assert g.result.best_value == pytest.approx(g.problem.objective(g.result.best), rel=1e-12)
 
 
+def test_fit_model_error_not_estimable():
+    # sigma estimated from as many points as parameters: no error estimate, so no intervals (not those of sigma = 1)
+    r = fit.fit_model(SIMPLE, {'time': T10[[2, 5]], 'S1': Y10[[2, 5]]}, ['k1', 'k2'])
+    assert np.isnan(r.sigma)
+    assert all(np.isnan(lo) and np.isnan(hi) for lo, hi in r.intervals.values()), r.intervals
+
+
 def test_fit_model_matches_curve_fit():
     so = pytest.importorskip('scipy.optimize')
     r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'])
