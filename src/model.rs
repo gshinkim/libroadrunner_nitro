@@ -121,6 +121,7 @@ pub struct Model {
     events: Vec<Event>,
     comps: Vec<u32>, // aux registers of the comparisons inside triggers and rate laws: a step is cut where any flips
     tbreak: Vec<u32>, // aux registers of time breakpoints in rate laws (`piecewise(x, time > t1, 0)`): steps stop there
+    draws: bool,     // some formula has a distrib draw (normal(...), ...)
     eq_trig: bool,   // a trigger tests equality (`time == 20`): steps also stop at output times, as libroadrunner's
     col: Vec<Vec<(u32, f64)>>, // per reaction: (species, N_ij), for SSA
     jac: Vec<(u32, u32)>, // (rate j, state k) for each jacobian entry
@@ -850,9 +851,10 @@ impl Model {
             let t = e.trigger.as_bytes();
             e.trigger.contains("==") || e.trigger.match_indices("eq(").any(|(i, _)| i == 0 || !(t[i - 1].is_ascii_alphanumeric() || t[i - 1] == b'_'))
         });
+        let draws = [&full, &aux, &dtape].iter().any(|t| t.ins.iter().any(|(_, op)| matches!(op, Op::Rand(..))));
         Ok(Model { event_src: x.events, species, reactions, pnames, state_ids, outputs, keymap, outmap, init, vol, pvals, stoich, ns, nr, nx, nv,
                    sp: SparseLu::new(nx, jfull.iter().map(|e| e.0 as usize)),
-                   rates: rates_tape, full, aux, dtape, dly, alg, events: evs, comps, tbreak, eq_trig, col, jac, dt, nz, jfull, indep, dep, l0, lc, nzr, jred, mca_c })
+                   rates: rates_tape, full, aux, dtape, dly, alg, events: evs, comps, tbreak, draws, eq_trig, col, jac, dt, nz, jfull, indep, dep, l0, lc, nzr, jred, mca_c })
     }
 
     pub fn ni(&self) -> usize { self.indep.len() }
@@ -868,6 +870,10 @@ impl Model {
     }
 
     pub fn has_events(&self) -> bool { !self.events.is_empty() }
+
+    /// Start this thread's distrib draws from the Work's stream, as `simulate` does, so a run's draws follow
+    /// the Work's seed. Models without draws leave w.rng (event tie-breaking) untouched.
+    pub(crate) fn seed_draws(&self, w: &mut Work) { if self.draws { crate::rand::seed(w.rng.next_u64()) } }
     /// Does an event trigger test equality (`time == 20`)?
     pub fn has_equality_trigger(&self) -> bool { self.eq_trig }
 
@@ -1888,6 +1894,7 @@ impl Model {
     #[allow(clippy::too_many_arguments)]
     fn simulate_until(&self, w: &mut Work, times: &[f64], rtol: f64, atol: f64, outs: &[u32], out: &mut [f64],
                       step_out: Option<(&mut f64, &mut f64)>) -> bool {
+        if times.is_empty() || out.len() < times.len() * outs.len() { return false; }
         crate::rand::seed(w.rng.next_u64()); // distrib draws
         w.rows.0.clear();
         w.rows.1.clear();
@@ -2198,6 +2205,7 @@ impl Model {
     /// their delayed execution times. Outputs as in `simulate`.
     /// The firing limit applies to each reporting interval (or maximum-time-step subdivision).
     pub fn gillespie(&self, w: &mut Work, times: &[f64], seed: u64, outs: &[u32], out: &mut [f64]) -> bool {
+        if times.is_empty() || out.len() < times.len() * outs.len() { return false; }
         let ctl = w.ctl;
         let hmax = if ctl.hmax > ctl.hmin { ctl.hmax } else { 0.0 };
         let (no, mut q, mut n, mut over) = (outs.len(), 0, 0, false);
@@ -2302,7 +2310,7 @@ impl Model {
                         if self.changed(hist, ra, prev, prevc, s, mid) { hi = mid } else { lo = mid }
                     }
                     // a trigger like t >= 25 holds exactly at 25: prefer the round time if it already flips
-                    let r = { let sc = 10f64.powi(12 - hi.abs().max(1e-300).log10().ceil() as i32); (hi * sc).round() / sc };
+                    let r = round12(hi);
                     if r > t && r < hi && self.changed(hist, ra, prev, prevc, s, r) { hi = r; }
                     te = te.min(hi);
                 }
@@ -2496,6 +2504,17 @@ mod tests {
                    s(&["R1", "R2", "R3", "R4", "R5", "R6"]),
                    s(&["k1*S1", "k2*S2", "k3*E*S1", "k4*ES", "k5", "k6*S2/(1+S2)"]), st,
                    s(&["k1", "k2", "k3", "k4", "k5", "k6"]), vec![1., 0.5, 2., 1.5, 1., 2.], Rules::default()).unwrap()
+    }
+
+    #[test]
+    fn run_entry_points_reject_bad_buffers() {
+        let m = moiety();
+        let mut w = m.work();
+        m.load(&mut w, &[], &[]);
+        assert!(!m.simulate(&mut w, &[], 1e-6, 1e-9, &[0], &mut []));
+        assert!(!m.simulate(&mut w, &[0.0, 1.0], 1e-6, 1e-9, &[0, 1], &mut [0.0; 3]));
+        assert!(!m.gillespie(&mut w, &[], 1, &[0], &mut []));
+        assert!(!m.gillespie(&mut w, &[0.0, 1.0], 1, &[0, 1], &mut [0.0; 3]));
     }
 
     #[test]

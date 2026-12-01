@@ -28,6 +28,7 @@ pub fn integrate_fixed(m: &Model, w: &mut Work, method: Method, times: &[f64], s
     let (nx, no, nt) = (m.nx, outs.len(), times.len());
     if nt == 0 || times.windows(2).any(|t| !(t[1] >= t[0])) { return Err("times must be non-empty and non-decreasing".into()); }
     if out.len() != nt * no { return Err(format!("out has {} entries, expected {}", out.len(), nt * no)); }
+    m.seed_draws(w);
     let ev = m.has_events();
     if ev && m.apply_events(w, times[0]).is_none() { return Err("event cascade does not terminate".into()); }
     m.record(w, times[0], outs, &mut out[..no]);
@@ -204,6 +205,7 @@ impl Rk45 {
 pub(crate) fn rk45_step(m: &Model, w: &mut Work, t0: f64, t1: f64, hmin: f64, hmax: f64,
                         eps: f64, next_h: &mut f64) -> Result<f64, String> {
     if m.has_algebraic() || m.has_delays() { return Err("rk45 requires an ordinary differential equation".into()); }
+    m.seed_draws(w);
     if m.has_events() && m.apply_events(w, t0).is_none() { return Err("event cascade does not terminate".into()); }
     let mut rk = Rk45::new(m.nx, hmin, if hmax > 0.0 { hmax } else { 1.0 }, eps);
     rk.hcur = *next_h;
@@ -224,6 +226,7 @@ pub fn integrate_rk45_variable(m: &Model, w: &mut Work, t0: f64, t1: f64, hmin: 
     if m.has_algebraic() { return Err("rk45: algebraic rules are not supported (libroadrunner cannot load them either)".into()); }
     if m.has_delays() { return Err("rk45: delay() is not supported".into()); }
     if !(t1 > t0) { return Err("rk45 (variable step): need end > start".into()); }
+    m.seed_draws(w);
     if m.has_events() && m.apply_events(w, t0).is_none() { return Err("event cascade does not terminate".into()); }
     let mut row = vec![0.0; outs.len()];
     m.record(w, t0, outs, &mut row);
@@ -252,6 +255,39 @@ mod tests {
     fn decay() -> Model {
         Model::new(vec!["S".into()], vec![1.0], vec![1.0], vec!["J".into()], vec!["k*S".into()], vec![-1.0],
                    vec!["k".into()], vec![1.0], Rules::default()).unwrap()
+    }
+
+    /// Distrib draws follow the Work's seed: two runs from fresh Works give the same numbers.
+    #[test]
+    fn draws_follow_the_work_seed() {
+        let m = Model::new(vec!["S".into()], vec![1.0], vec![1.0], vec!["J".into()], vec!["k*S + normal(0, 0.1)".into()],
+                           vec![-1.0], vec!["k".into()], vec![1.0], Rules::default()).unwrap();
+        let times: Vec<f64> = (0..=10).map(|i| i as f64 / 10.0).collect();
+        let run = |method: Method| {
+            let mut w = m.work();
+            m.load(&mut w, &[], &[]);
+            let mut out = vec![0.0; times.len()];
+            integrate_fixed(&m, &mut w, method, &times, 0.01, 0.0, 1.0, &[0], &mut out).unwrap();
+            out
+        };
+        let var = || {
+            let mut w = m.work();
+            m.load(&mut w, &[], &[]);
+            integrate_rk45_variable(&m, &mut w, 0.0, 1.0, 1e-12, 0.1, 1.0, &[0], 0).unwrap()
+        };
+        let step = || {
+            let mut w = m.work();
+            m.load(&mut w, &[], &[]);
+            let mut h = 0.01;
+            rk45_step(&m, &mut w, 0.0, 1.0, 1e-12, 0.1, 1.0, &mut h).unwrap();
+            w.s[0]
+        };
+        for method in [Method::Euler, Method::Rk4, Method::Rk45] {
+            let (a, b) = (run(method), run(method));
+            assert_eq!(a, b, "{method:?}");
+        }
+        assert_eq!(var(), var());
+        assert_eq!(step().to_bits(), step().to_bits());
     }
 
     fn err_at_1(method: Method, step: f64, atol: f64) -> f64 {

@@ -16,7 +16,13 @@ fn normal(u: &mut impl FnMut() -> f64) -> f64 { // Box-Muller
     (-2.0 * u().ln()).sqrt() * (2.0 * std::f64::consts::PI * u()).cos()
 }
 
+/// Above this mean, poisson and binomial draw from the rounded normal approximation (skewness ~1e-6 there):
+/// the exact draws cost about one uniform per unit of mean and would not finish.
+const BIG: f64 = 1e12;
+
 fn gamma(k: f64, u: &mut impl FnMut() -> f64) -> f64 { // Marsaglia-Tsang, unit scale
+    // NaN, inf and negative shapes have no distribution (the loop below never ends, the boost recurses without end)
+    if !(0.0..f64::INFINITY).contains(&k) { return f64::NAN; }
     if k < 1.0 { return gamma(k + 1.0, u) * u().powf(1.0 / k); }
     let d = k - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -28,6 +34,8 @@ fn gamma(k: f64, u: &mut impl FnMut() -> f64) -> f64 { // Marsaglia-Tsang, unit 
 }
 
 fn poisson(l: f64, u: &mut impl FnMut() -> f64) -> f64 { // Knuth on chunks of <= 30 (sums of Poissons are Poisson)
+    if l.is_nan() || l == f64::INFINITY { return f64::NAN; }
+    if l > BIG { return (l + l.sqrt() * normal(u)).round().max(0.0); }
     let (mut l, mut n) = (l, 0.0);
     while l > 0.0 {
         let c = l.min(30.0);
@@ -38,6 +46,16 @@ fn poisson(l: f64, u: &mut impl FnMut() -> f64) -> f64 { // Knuth on chunks of <
     n
 }
 
+fn binomial(n: f64, p: f64, u: &mut impl FnMut() -> f64) -> f64 {
+    if !n.is_finite() { return f64::NAN; }
+    let n = n.round().max(0.0);
+    if n > BIG {
+        let (p, m) = (p.clamp(0.0, 1.0), n * p.clamp(0.0, 1.0));
+        return (m + (m * (1.0 - p)).sqrt() * normal(u)).round().clamp(0.0, n);
+    }
+    (0..n as u64).filter(|_| u() <= p).count() as f64
+}
+
 fn once(k: u8, a: f64, b: f64, u: &mut impl FnMut() -> f64) -> f64 {
     match k {
         0 => a + b * normal(u),
@@ -45,7 +63,7 @@ fn once(k: u8, a: f64, b: f64, u: &mut impl FnMut() -> f64) -> f64 {
         2 => -u().ln() / a,
         3 => gamma(a, u) * b,
         4 => poisson(a, u),
-        5 => (0..a.round().max(0.0) as u64).filter(|_| u() <= b).count() as f64,
+        5 => binomial(a, b, u),
         6 => if u() <= a { 1.0 } else { 0.0 },
         7 => a + b * (std::f64::consts::PI * (u() - 0.5)).tan(),
         8 => 2.0 * gamma(0.5 * a, u),
@@ -97,6 +115,38 @@ mod tests {
         }
         let (m, _) = stats(0, 0.0, 1.0, 0.0, inf); // half-normal: mean sqrt(2/pi)
         assert!((m - (2.0 / std::f64::consts::PI).sqrt()).abs() < 0.01);
+    }
+
+    /// Draws for valid parameters, as bits, folded into one number (recorded before the B1 guards).
+    #[test]
+    fn valid_draws_unchanged() {
+        seed(42);
+        let mut h = 0u64;
+        for (k, a, b) in [(0, 1.0, 2.0), (1, -1.0, 3.0), (2, 2.0, 0.0), (3, 2.0, 3.0), (3, 0.3, 1.5), (3, 0.0, 1.0), (4, 0.0, 0.0),
+                          (4, 1.5, 0.0), (4, 75.0, 0.0), (5, 100.0, 0.2), (5, 7.0, 1.5), (6, 0.23, 0.0), (7, 0.0, 1.0),
+                          (8, 3.0, 0.0), (8, 0.5, 0.0), (9, 1.0, 2.0), (10, 0.0, 0.5), (11, 2.0, 0.0)] {
+            for _ in 0..50 { h = (h ^ draw(k, a, b, f64::NEG_INFINITY, f64::INFINITY).to_bits()).wrapping_mul(0x100_0000_01b3); }
+        }
+        h = (h ^ draw(0, 0.0, 1.0, 0.5, 1.0).to_bits()).wrapping_mul(0x100_0000_01b3);
+        assert_eq!(h, 1283546644589700752);
+    }
+
+    /// Draws with non-finite, out-of-domain or huge parameters return (a hang shows as a timeout here).
+    #[test]
+    fn bad_parameters_return() {
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        for (k, a, b) in [(4, inf, 0.0), (4, nan, 0.0), (4, 1e20, 0.0), (3, nan, 1.0), (3, inf, 1.0), (3, -inf, 1.0), (3, -2.5, 1.0),
+                          (8, nan, 0.0), (8, -1e7, 0.0), (5, inf, 0.5), (5, nan, 0.5), (5, 1e15, 0.5)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || { seed(1); tx.send(draw(k, a, b, -inf, inf)).ok(); });
+            let x = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or_else(|_| panic!("kind {k} ({a}, {b}) did not return"));
+            if a.is_finite() && a > 1e10 { // huge but valid: a sample near the mean
+                let mean = if k == 5 { a * b } else { a };
+                assert!((x - mean).abs() < 10.0 * mean.sqrt() && x == x.round(), "kind {k} ({a}, {b}): {x}");
+            } else {
+                assert!(x.is_nan(), "kind {k} ({a}, {b}): {x}");
+            }
+        }
     }
 }
 

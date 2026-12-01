@@ -577,8 +577,9 @@ impl Tape {
         for (i, op) in dag.nodes.iter().enumerate() {
             if !need[i] { continue; }
             reg[i] = match *op {
-                Op::Var(k) => k,
-                Op::Par(k) => ns as u32 + k,
+                // leaves index the register file directly: `exec` and the compiled code rely on these bounds
+                Op::Var(k) => { assert!((k as usize) < ns, "Var({k}) out of range ({ns} states)"); k }
+                Op::Par(k) => { assert!((k as usize) < np, "Par({k}) out of range ({np} parameters)"); ns as u32 + k }
                 Op::Time => time,
                 Op::Const(x) => { consts.push((next, f64::from_bits(x))); next += 1; next - 1 }
                 _ => { next += 1; next - 1 }
@@ -707,12 +708,32 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "out of range")]
+    fn tape_rejects_var_out_of_range() {
+        let mut d = Dag::default();
+        let x = d.mk(Op::Var(1000));
+        let r = d.mk(Op::Exp(x));
+        Tape::new(&d, &[r], 1, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn tape_rejects_par_out_of_range() {
+        let mut d = Dag::default();
+        let x = d.mk(Op::Par(1)); // np = 1: would alias the time register
+        let r = d.mk(Op::Exp(x));
+        Tape::new(&d, &[r], 1, 1);
+    }
+
+    #[test]
     fn jit_matches_interpreter() {
         let fs = ["sinh(x) * cosh(y) + tanh(400*x) + sech(y) - csch(x) * coth(500*y)",
                   "k*x*y/(1+x+y^2)", "pow(x, 2.5)*exp(-y)", "x^y", "sqrt(x)*ln(y)+log10(x*y)",
                   "abs(x-y)*sin(x)+cos(y)*tan(x/5)", "piecewise(x^2, x > y, y^3)", "min(x,y)*max(x,y)",
                   "x^-3 * (1+y)^7 + floor(x) - ceil(y) + time", "(x <= 2 && !(y == 4)) || (x != y) + xor(x > 1, y < 1)",
-                  "min(x, k) + max(k, y) - abs(x - 3) * (x - y)^13", "piecewise(1, x > y, 2, x < y, 3) + exp(x)/(1+exp(y))"];
+                  "min(x, k) + max(k, y) - abs(x - 3) * (x - y)^13", "piecewise(1, x > y, 2, x < y, 3) + exp(x)/(1+exp(y))",
+                  "factorial(x*x) + abs(x - y) + asin(y/3) + acos(x/3) + atan(x*y) + log10(y)", "-x + !(x > y) + y^3",
+                  "(x < 1/0) + (y > -1/0) + (x == 1/0) + max(x, -1/0) * min(y, 1/0)"];
         for f in fs {
             let (mut d, r) = build(f);
             let (dx, dy) = (d.diff(r, Op::Var(0)), d.diff(r, Op::Var(1)));
