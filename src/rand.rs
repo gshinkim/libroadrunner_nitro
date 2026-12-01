@@ -117,18 +117,21 @@ mod tests {
         assert!((m - (2.0 / std::f64::consts::PI).sqrt()).abs() < 0.01);
     }
 
-    /// Draws for valid parameters, as bits, folded into one number (recorded before the B1 guards).
+    /// Draws for valid parameters, each rounded to 12 significant digits, folded into one number. Rounded, not
+    /// as bits: the platform's ln, exp and pow differ in the last bit (macOS, Linux and Windows gave three
+    /// different bit hashes), and Rust's formatting rounds the same way everywhere.
     #[test]
     fn valid_draws_unchanged() {
         seed(42);
         let mut h = 0u64;
+        let mut fold = |x: f64| for c in format!("{x:.11e}").bytes() { h = (h ^ c as u64).wrapping_mul(0x100_0000_01b3); };
         for (k, a, b) in [(0, 1.0, 2.0), (1, -1.0, 3.0), (2, 2.0, 0.0), (3, 2.0, 3.0), (3, 0.3, 1.5), (3, 0.0, 1.0), (4, 0.0, 0.0),
                           (4, 1.5, 0.0), (4, 75.0, 0.0), (5, 100.0, 0.2), (5, 7.0, 1.5), (6, 0.23, 0.0), (7, 0.0, 1.0),
                           (8, 3.0, 0.0), (8, 0.5, 0.0), (9, 1.0, 2.0), (10, 0.0, 0.5), (11, 2.0, 0.0)] {
-            for _ in 0..50 { h = (h ^ draw(k, a, b, f64::NEG_INFINITY, f64::INFINITY).to_bits()).wrapping_mul(0x100_0000_01b3); }
+            for _ in 0..50 { fold(draw(k, a, b, f64::NEG_INFINITY, f64::INFINITY)); }
         }
-        h = (h ^ draw(0, 0.0, 1.0, 0.5, 1.0).to_bits()).wrapping_mul(0x100_0000_01b3);
-        assert_eq!(h, 1283546644589700752);
+        fold(draw(0, 0.0, 1.0, 0.5, 1.0));
+        assert_eq!(h, 13927145200243834220);
     }
 
     /// Draws with non-finite, out-of-domain or huge parameters return (a hang shows as a timeout here).
