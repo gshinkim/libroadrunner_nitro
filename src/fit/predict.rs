@@ -99,7 +99,7 @@ impl Prediction {
         Ok(y.iter().enumerate().map(|(i, &v)| {
             let g = &dy[i * n..(i + 1) * n];
             let var: f64 = (0..n).map(|a| g[a] * (0..n).map(|b| cov[a * n + b] * g[b]).sum::<f64>()).sum();
-            let sd = var.max(0.0).sqrt();
+            let sd = if var.is_nan() { var } else { var.max(0.0).sqrt() }; // NaN (no error estimate) stays NaN, not 0
             [v, sd, v - z * sd, v + z * sd]
         }).collect())
     }

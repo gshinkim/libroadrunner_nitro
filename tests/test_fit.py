@@ -542,6 +542,31 @@ def test_fit_model_error_not_estimable():
     r = fit.fit_model(SIMPLE, {'time': T10[[2, 5]], 'S1': Y10[[2, 5]]}, ['k1', 'k2'])
     assert np.isnan(r.sigma)
     assert all(np.isnan(lo) and np.isnan(hi) for lo, hi in r.intervals.values()), r.intervals
+    # nor any other precision taken from sigma = 1: Fisher sd, bounds and covariance, the standard errors, the
+    # standardized residuals and the bands are NaN, with their usual shapes (the fit, x and corr do not need sigma)
+    f = r.fisher
+    for a in (f.sd, f.lower, f.upper, f.cov):
+        assert a.shape in ((2,), (2, 2)) and np.isnan(a).all(), f
+    assert np.isfinite(f.x).all() and np.isnan(f.lower_linear).all() and np.isnan(f.upper_linear).all()
+    assert set(r.stderr) == {'k1', 'k2'} and all(np.isnan(v) for v in r.stderr.values()), r.stderr
+    assert np.isnan(r.residuals(standardized=True)['S1']).all()
+    assert np.isfinite(r.residuals()['S1']).all()
+    lb = r.prediction_bands(points=5)
+    assert lb.value.shape == lb.sd.shape == lb.lower.shape == lb.upper.shape == (5, 1)
+    assert np.isfinite(lb.value).all() and np.isnan(lb.sd).all() and np.isnan(lb.lower).all() and np.isnan(lb.upper).all()
+    bb = r.prediction_bands(method='bootstrap', points=5, n_bootstrap=8)
+    assert bb.lower.shape == bb.upper.shape == (5, 1) and np.isnan(bb.lower).all() and np.isnan(bb.upper).all()
+
+
+def test_fit_model_error_estimable_unchanged():
+    # n > k, or sigma given: the sigma-dependent quantities are finite (the n <= k case above does not touch them)
+    for sigma in (None, 0.5):
+        r = fit.fit_model(SIMPLE, {'time': T10, 'S1': Y10}, ['k1', 'k2'], sigma=sigma)
+        assert np.isfinite(r.fisher.sd).all() and np.isfinite(r.fisher.cov).all()
+        assert all(np.isfinite(v) for v in r.stderr.values())
+        assert np.isfinite(r.residuals(standardized=True)['S1']).all()
+        lb = r.prediction_bands(points=5)
+        assert np.isfinite(lb.lower).all() and (lb.upper[1:] > lb.lower[1:]).all()
 
 
 def test_bad_input_one_exception_class():
