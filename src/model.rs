@@ -1149,6 +1149,34 @@ impl Model {
         false
     }
 
+    /// The reduced system as bifurcation analysis sees it (crate::rr::bif), at time 0 with the parameters loaded
+    /// in w: the full state from the independent states x and the moiety totals tc (concentrations; `totals_of`).
+    pub fn expand_state(&self, x: &[f64], tc: &[f64], s: &mut [f64]) { self.expand(x, tc, s) }
+
+    /// Moiety totals (one per dependent state, concentrations) of the full state s.
+    pub fn totals_of(&self, s: &[f64], tc: &mut [f64]) {
+        for (d, &i) in self.dep.iter().enumerate() {
+            tc[d] = s[i] - self.lc[d].iter().map(|&(b, l)| l * s[self.indep[b as usize]]).sum::<f64>();
+        }
+    }
+
+    /// d x / dt of the independent states at (x, tc), time 0 (parameters loaded).
+    pub fn reduced_residual(&self, w: &mut Work, x: &[f64], tc: &[f64], f: &mut [f64]) {
+        let Work { rr, v, s, hist, .. } = w;
+        self.expand(x, tc, s);
+        self.rates_at(hist, rr, v, s, 0.0);
+        self.resid(v, f);
+    }
+
+    /// The exact Jacobian of `reduced_residual` with respect to x (ni x ni, row-major).
+    pub fn reduced_jacobian(&self, w: &mut Work, x: &[f64], tc: &[f64], j: &mut [f64]) {
+        let Work { rf, v, ev, s, hist, .. } = w;
+        self.expand(x, tc, s);
+        self.full_at(hist, rf, v, ev, s, 0.0);
+        j.fill(0.0);
+        for &(d, e, c) in &self.jred { j[d as usize] += c * ev[e as usize]; }
+    }
+
     /// Newton alone from w.s (params loaded), as `o` configures it.
     pub fn newton_solve(&self, w: &mut Work, o: &NewtonOpts) -> bool {
         self.totals(w);

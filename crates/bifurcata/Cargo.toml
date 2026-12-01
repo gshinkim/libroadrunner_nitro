@@ -1,0 +1,15 @@
+[package]
+name = "bifurcata"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Copied from https://github.com/sys-bio/bifurcata-rs (see crates/UPSTREAM). Changes from upstream: the
+# optional `antimony` feature (websim's model crate, a git dependency) and the console program are left
+# out; roadrunner_nitro supplies the models itself (src/bif.rs).
+
+[dependencies]
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# The bifurcata/1 schema. preserve_order writes keys in the schema's order;
+# float_roundtrip makes the parser correctly rounded, so a round trip is exact.
+serde_json = { version = "1.0.151", features = ["preserve_order", "float_roundtrip"] }

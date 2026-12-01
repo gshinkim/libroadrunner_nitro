@@ -1,2 +1,8 @@
 0732fe1cf0cc591d863986979cf0132136cb69b7
 https://github.com/sys-bio/PathwayDesigner-rs crates/antimony crates/sbml-io
+
+b9bcbb2 (M3: normal forms and branch switching)
+https://github.com/sys-bio/bifurcata-rs crates/bifurcata
+  left out: src/antimony.rs and the antimony feature (websim git dependency), src/bin (console program),
+  tests/baselines.rs, tests/lab2.rs, tests/pp2.rs (need the antimony feature; their closed forms are
+  checked through roadrunner_nitro models in tests/bif.rs); LICENSE (MIT) added here.

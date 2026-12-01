@@ -15,6 +15,8 @@ pub use eig::eigenvalues;
 mod sel;
 mod settings;
 mod extra;
+mod bif;
+pub use bif::{BifBranch, BifDiagram, BifOptions, BifPoint};
 
 pub use cons::Ls;
 pub use sel::{parse as parse_selection, Sel};
