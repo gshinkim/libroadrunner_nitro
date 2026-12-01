@@ -121,6 +121,7 @@ pub struct Model {
     events: Vec<Event>,
     comps: Vec<u32>, // aux registers of the comparisons inside triggers and rate laws: a step is cut where any flips
     tbreak: Vec<u32>, // aux registers of time breakpoints in rate laws (`piecewise(x, time > t1, 0)`): steps stop there
+    draws: bool,     // some formula has a distrib draw (normal(...), ...)
     eq_trig: bool,   // a trigger tests equality (`time == 20`): steps also stop at output times, as libroadrunner's
     col: Vec<Vec<(u32, f64)>>, // per reaction: (species, N_ij), for SSA
     jac: Vec<(u32, u32)>, // (rate j, state k) for each jacobian entry
@@ -850,9 +851,10 @@ impl Model {
             let t = e.trigger.as_bytes();
             e.trigger.contains("==") || e.trigger.match_indices("eq(").any(|(i, _)| i == 0 || !(t[i - 1].is_ascii_alphanumeric() || t[i - 1] == b'_'))
         });
+        let draws = [&full, &aux, &dtape].iter().any(|t| t.ins.iter().any(|(_, op)| matches!(op, Op::Rand(..))));
         Ok(Model { event_src: x.events, species, reactions, pnames, state_ids, outputs, keymap, outmap, init, vol, pvals, stoich, ns, nr, nx, nv,
                    sp: SparseLu::new(nx, jfull.iter().map(|e| e.0 as usize)),
-                   rates: rates_tape, full, aux, dtape, dly, alg, events: evs, comps, tbreak, eq_trig, col, jac, dt, nz, jfull, indep, dep, l0, lc, nzr, jred, mca_c })
+                   rates: rates_tape, full, aux, dtape, dly, alg, events: evs, comps, tbreak, draws, eq_trig, col, jac, dt, nz, jfull, indep, dep, l0, lc, nzr, jred, mca_c })
     }
 
     pub fn ni(&self) -> usize { self.indep.len() }
@@ -868,6 +870,10 @@ impl Model {
     }
 
     pub fn has_events(&self) -> bool { !self.events.is_empty() }
+
+    /// Start this thread's distrib draws from the Work's stream, as `simulate` does, so a run's draws follow
+    /// the Work's seed. Models without draws leave w.rng (event tie-breaking) untouched.
+    pub(crate) fn seed_draws(&self, w: &mut Work) { if self.draws { crate::rand::seed(w.rng.next_u64()) } }
     /// Does an event trigger test equality (`time == 20`)?
     pub fn has_equality_trigger(&self) -> bool { self.eq_trig }
 
