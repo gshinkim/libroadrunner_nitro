@@ -163,3 +163,15 @@ def test_named_array_pickle_any_dtype_and_ndim():
     assert b.colnames == res.colnames and b.dtype == float
     np.testing.assert_array_equal(b, res)
 
+
+
+
+def test_set_model_value_named_like_a_method():
+    """r.plot = 7 for a parameter named plot stored a float on the instance (model unchanged, r.plot() broken);
+    libroadrunner sets the model value."""
+    r = quiet('plot = 2; keys = 3; S1 = 1; J1: S1 -> ; plot*S1')
+    r.plot = 7
+    r.keys = 9
+    assert r['plot'] == 7 and r['keys'] == 9
+    assert callable(r.plot) and callable(r.keys)
+
