@@ -2310,7 +2310,7 @@ impl Model {
                         if self.changed(hist, ra, prev, prevc, s, mid) { hi = mid } else { lo = mid }
                     }
                     // a trigger like t >= 25 holds exactly at 25: prefer the round time if it already flips
-                    let r = { let sc = 10f64.powi(12 - hi.abs().max(1e-300).log10().ceil() as i32); (hi * sc).round() / sc };
+                    let r = round12(hi);
                     if r > t && r < hi && self.changed(hist, ra, prev, prevc, s, r) { hi = r; }
                     te = te.min(hi);
                 }
