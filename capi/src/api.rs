@@ -1064,7 +1064,16 @@ pub unsafe extern "C" fn getValue(handle: RRHandle, symbolId: *const c_char, val
 
 #[no_mangle]
 pub unsafe extern "C" fn setValue(handle: RRHandle, symbolId: *const c_char, value: f64) -> bool {
-    wm(handle, false, |rr| { rr.set_value(&st(symbolId)?, value)?; Ok(true) })
+    wm(handle, false, |rr| {
+        let id = st(symbolId)?;
+        // a named stoichiometry (speciesReference id), as roadrunner.py's setValue does
+        // ponytail: duplicated in both faces until rr::set_value handles it (bindings D1)
+        match rr.stoichiometry_ids()?.iter().position(|s| *s == id && !s.starts_with("stoich(")) {
+            Some(i) => { rr.set_stoichiometry(i, value)?; }
+            None => rr.set_value(&id, value)?,
+        }
+        Ok(true)
+    })
 }
 
 macro_rules! vectors {
@@ -1437,9 +1446,9 @@ pub unsafe extern "C" fn gillespieOnGridEx(handle: RRHandle, timeStart: f64, tim
 
 /// n runs from the reset state on the grid: (mean, sample sd); zeros for n <= 0 (as upstream).
 fn gillespie_stats(r: &mut Inst, n: c_int) -> R<(Matrix, Vec<f64>)> {
+    if !r.rr.is_model_loaded() { return Err(NO_MODEL.into()); }
     use_gillespie(r, false)?;
     let rr = &mut r.rr;
-    if !rr.is_model_loaded() { return Err(NO_MODEL.into()); }
     rr.reset()?;
     let (nr, nc) = (rr.points, rr.selections().len());
     let per = nr * nc;
@@ -1447,9 +1456,9 @@ fn gillespie_stats(r: &mut Inst, n: c_int) -> R<(Matrix, Vec<f64>)> {
     if n > 0 {
         let n = n as usize;
         let y = rr.gillespie_runs(n, rr.start, rr.end, nr, None)?;
-        for run in y.chunks(per) { for (m, v) in mean.iter_mut().zip(run) { *m += v / n as f64; } }
+        for run in y.chunks(per.max(1)) { for (m, v) in mean.iter_mut().zip(run) { *m += v / n as f64; } } // per = 0: no selections
         if n > 1 {
-            for run in y.chunks(per) { for k in 0..per { sd[k] += (run[k] - mean[k]).powi(2) / (n - 1) as f64; } }
+            for run in y.chunks(per.max(1)) { for k in 0..per { sd[k] += (run[k] - mean[k]).powi(2) / (n - 1) as f64; } }
             sd.iter_mut().for_each(|v| *v = v.sqrt());
         }
     }

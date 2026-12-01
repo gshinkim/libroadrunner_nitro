@@ -289,7 +289,8 @@ class RoadRunner(object):
                 a.update({s: '[%s]' % s, s + '_conc': '[%s]' % s, s + '_amt': s})
             a.update({s: '[%s]' % s for s in rr.getBoundarySpeciesIds()})
             a.update({k: k for k in rr.getGlobalParameterIds() + rr.getCompartmentIds() + rr.getReactionIds()})
-            a.update({k: k for k in rr.getStoichiometryIds() if not k.startswith('stoich(')})  # named stoichiometries
+            st = rr.getStoichiometryIds() if rr.isModelLoaded() else []
+            a.update({k: k for k in st if not k.startswith('stoich(')})  # named stoichiometries
             object.__setattr__(self, '_attrs', a)
         return a
 
@@ -322,8 +323,11 @@ class RoadRunner(object):
     def __setattr__(self, name, value):
         """r.k1 = 0.4 sets a model value. Assigning to a name that is neither a model element nor a RoadRunner
         attribute is an error, so a misspelled id (r.k_1 = 0.4) does not silently leave the model unchanged."""
-        if name.startswith('_') or name in _INTERNAL or hasattr(type(self), name):
+        if name.startswith('_') or name in _INTERNAL:
             return object.__setattr__(self, name, value)
+        if hasattr(type(self), name):  # a model id named like a method sets the model value, as in libroadrunner
+            sel = None if hasattr(getattr(type(self), name), '__set__') else self._selection_of(name)
+            return object.__setattr__(self, name, value) if sel is None else self.setValue(sel, value)
         sel = self._selection_of(name)
         if sel is not None:
             return self.setValue(sel, value)
