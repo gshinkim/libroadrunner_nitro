@@ -636,8 +636,17 @@ impl PyRR {
     fn rr(&mut self) -> &mut RoadRunner { self.r.get_mut().unwrap_or_else(|e| e.into_inner()) }
 }
 
+/// RoadRunner's errors: roadrunner_nitro.RoadRunnerError, a ValueError and, as libroadrunner raises, a RuntimeError.
+fn rerr(e: String) -> PyErr {
+    static T: pyo3::sync::PyOnceLock<Py<pyo3::types::PyType>> = pyo3::sync::PyOnceLock::new();
+    Python::attach(|py| match T.import(py, "roadrunner_nitro.roadrunner", "RoadRunnerError") {
+        Ok(t) => PyErr::from_type(t.clone(), e),
+        Err(_) => PyValueError::new_err(e), // the package is not importable: the raw core alone
+    })
+}
+
 fn m3<'py>(py: Python<'py>, m: Result<Matrix, String>) -> PyResult<Mat<'py>> {
-    let m = m.map_err(verr)?;
+    let m = m.map_err(rerr)?;
     Ok((arr(py, m.data, &[m.nr, m.nc])?, m.rows, m.cols))
 }
 
@@ -662,7 +671,7 @@ fn from_value<'py>(py: Python<'py>, v: &Value) -> PyResult<Bound<'py, PyAny>> {
 }
 
 fn cplx(py: Python<'_>, e: Result<Vec<(f64, f64)>, String>) -> PyResult<Bound<'_, PyAny>> {
-    let e = e.map_err(verr)?;
+    let e = e.map_err(rerr)?;
     Ok(PyArray1::from_vec(py, e.into_iter().map(|(re, im)| numpy::Complex64::new(re, im)).collect()).into_any())
 }
 
@@ -673,25 +682,25 @@ impl PyRR {
     #[pyo3(signature = (sbml=None, base=None))]
     fn new(sbml: Option<&str>, base: Option<String>) -> PyResult<Self> {
         let mut r = RoadRunner::new();
-        if let Some(s) = sbml { r.load_sbml(s, base.as_deref().map(std::path::Path::new)).map_err(verr)?; }
+        if let Some(s) = sbml { r.load_sbml(s, base.as_deref().map(std::path::Path::new)).map_err(rerr)?; }
         Ok(PyRR { r: r.into() })
     }
     #[pyo3(signature = (sbml, base=None))]
-    fn load(&mut self, sbml: &str, base: Option<String>) -> PyResult<()> { self.rr().load_sbml(sbml, base.as_deref().map(std::path::Path::new)).map_err(verr) }
+    fn load(&mut self, sbml: &str, base: Option<String>) -> PyResult<()> { self.rr().load_sbml(sbml, base.as_deref().map(std::path::Path::new)).map_err(rerr) }
     fn isModelLoaded(&mut self) -> bool { self.rr().is_model_loaded() }
     fn clearModel(&mut self) { self.rr().clear_model() }
     #[pyo3(signature = (level=0, version=0))]
     fn getSBML(&mut self, level: u32, version: u32) -> PyResult<String> {
-        self.rr().sbml_converted(level, version).map_err(verr)
+        self.rr().sbml_converted(level, version).map_err(rerr)
     }
     #[pyo3(signature = (level=0, version=0))]
     fn getCurrentSBML(&mut self, level: u32, version: u32) -> PyResult<String> {
-        self.rr().current_sbml_converted(level, version).map_err(verr)
+        self.rr().current_sbml_converted(level, version).map_err(rerr)
     }
     #[pyo3(signature = (reset=false))]
-    fn regenerate(&mut self, reset: bool) -> PyResult<()> { self.rr().regenerate_opt(reset).map_err(verr) }
-    fn saveState(&mut self, path: &str) -> PyResult<()> { self.rr().save_state(std::path::Path::new(path)).map_err(verr) }
-    fn loadState(&mut self, path: &str) -> PyResult<()> { self.rr().load_state(std::path::Path::new(path)).map_err(verr) }
+    fn regenerate(&mut self, reset: bool) -> PyResult<()> { self.rr().regenerate_opt(reset).map_err(rerr) }
+    fn saveState(&mut self, path: &str) -> PyResult<()> { self.rr().save_state(std::path::Path::new(path)).map_err(rerr) }
+    fn loadState(&mut self, path: &str) -> PyResult<()> { self.rr().load_state(std::path::Path::new(path)).map_err(rerr) }
 
     /// simulate(start=None, end=None, points=None, selections=None) -> array (points x selections)
     #[pyo3(signature = (start=None, end=None, points=None, selections=None))]
@@ -700,68 +709,68 @@ impl PyRR {
         if let Some(s) = start { self.rr().start = s; }
         if let Some(e) = end { self.rr().end = e; }
         if let Some(p) = points { self.rr().points = p; }
-        if let Some(s) = selections { self.rr().set_selections(&s).map_err(verr)?; }
+        if let Some(s) = selections { self.rr().set_selections(&s).map_err(rerr)?; }
         let r = self.rr();
-        let (d, nr, nc) = py.detach(|| r.simulate().map(|m| (m.data.clone(), m.nr, m.nc))).map_err(verr)?;
+        let (d, nr, nc) = py.detach(|| r.simulate().map(|m| (m.data.clone(), m.nr, m.nc))).map_err(rerr)?;
         arr(py, d, &[nr, nc])
     }
     /// simulateTimes(times, selections=None) -> array (len(times) x selections): output at exactly `times`.
     #[pyo3(signature = (times, selections=None))]
     fn simulateTimes<'py>(&mut self, py: Python<'py>, times: Vec<f64>, selections: Option<Vec<String>>) -> PyResult<Bound<'py, PyAny>> {
-        if let Some(s) = selections { self.rr().set_selections(&s).map_err(verr)?; }
+        if let Some(s) = selections { self.rr().set_selections(&s).map_err(rerr)?; }
         let r = self.rr();
         r.times = Some(times);
         let m = py.detach(|| r.simulate().map(|m| (m.data.clone(), m.nr, m.nc)));
         r.times = None;
-        let (d, nr, nc) = m.map_err(verr)?;
+        let (d, nr, nc) = m.map_err(rerr)?;
         arr(py, d, &[nr, nc])
     }
     /// Replace the model's SBML text (an edited document); with `regenerate`, recompile keeping current values.
     #[pyo3(signature = (sbml, regenerate=true))]
-    fn setSBML(&mut self, sbml: String, regenerate: bool) -> PyResult<()> { self.rr().edit(|s| { *s = sbml; Ok(()) }, regenerate).map_err(verr) }
+    fn setSBML(&mut self, sbml: String, regenerate: bool) -> PyResult<()> { self.rr().edit(|s| { *s = sbml; Ok(()) }, regenerate).map_err(rerr) }
     fn getFluxThreshold(&mut self) -> f64 { self.rr().flux_threshold }
     fn setFluxThreshold(&mut self, v: f64) { self.rr().flux_threshold = v; }
     fn getSteadyStateSolverSettings(&mut self) -> Vec<&'static str> { self.rr().steady_state_solver().params.iter().map(|p| p.name).collect() }
-    fn oneStep(&mut self, t: f64, h: f64) -> PyResult<f64> { self.rr().one_step(t, h).map_err(verr) }
+    fn oneStep(&mut self, t: f64, h: f64) -> PyResult<f64> { self.rr().one_step(t, h).map_err(rerr) }
     fn getCurrentTime(&mut self) -> f64 { self.rr().time() }
 
     #[getter]
     fn get_timeCourseSelections(&mut self) -> Vec<String> { self.rr().selections().to_vec() }
     #[setter]
-    fn set_timeCourseSelections(&mut self, s: Vec<String>) -> PyResult<()> { self.rr().set_selections(&s).map_err(verr) }
+    fn set_timeCourseSelections(&mut self, s: Vec<String>) -> PyResult<()> { self.rr().set_selections(&s).map_err(rerr) }
     #[getter]
     fn get_steadyStateSelections(&mut self) -> Vec<String> { self.rr().steady_state_selections().to_vec() }
     #[setter]
-    fn set_steadyStateSelections(&mut self, s: Vec<String>) -> PyResult<()> { self.rr().set_steady_state_selections(&s).map_err(verr) }
+    fn set_steadyStateSelections(&mut self, s: Vec<String>) -> PyResult<()> { self.rr().set_steady_state_selections(&s).map_err(rerr) }
     #[getter]
     fn get_conservedMoietyAnalysis(&mut self) -> bool { self.rr().conservation_laws() }
     #[setter]
-    fn set_conservedMoietyAnalysis(&mut self, on: bool) -> PyResult<()> { self.rr().set_conservation_laws(on).map_err(verr) }
+    fn set_conservedMoietyAnalysis(&mut self, on: bool) -> PyResult<()> { self.rr().set_conservation_laws(on).map_err(rerr) }
     #[getter]
     fn get_diffStepSize(&mut self) -> f64 { self.rr().diff_step }
     #[setter]
     fn set_diffStepSize(&mut self, v: f64) { self.rr().diff_step = v; }
 
-    fn setIntegrator(&mut self, name: &str) -> PyResult<()> { self.rr().set_integrator(name).map_err(verr) }
+    fn setIntegrator(&mut self, name: &str) -> PyResult<()> { self.rr().set_integrator(name).map_err(rerr) }
     fn getIntegratorName(&mut self) -> &'static str { self.rr().integrator().name }
-    fn setIntegratorSetting(&mut self, key: &str, v: &Bound<'_, PyAny>) -> PyResult<()> { self.rr().integrator_mut().set(key, to_value(v)?).map_err(verr) }
-    fn getIntegratorSetting<'py>(&mut self, py: Python<'py>, key: &str) -> PyResult<Bound<'py, PyAny>> { from_value(py, self.rr().integrator().get(key).map_err(verr)?) }
+    fn setIntegratorSetting(&mut self, key: &str, v: &Bound<'_, PyAny>) -> PyResult<()> { self.rr().integrator_mut().set(key, to_value(v)?).map_err(rerr) }
+    fn getIntegratorSetting<'py>(&mut self, py: Python<'py>, key: &str) -> PyResult<Bound<'py, PyAny>> { from_value(py, self.rr().integrator().get(key).map_err(rerr)?) }
     /// CVODEIntegrator.setIndividualTolerance(sid, value): absolute tolerance on one variable's amount.
-    fn setIndividualTolerance(&mut self, sid: &str, value: f64) -> PyResult<()> { self.rr().set_individual_tolerance(sid, value).map_err(verr) }
-    fn getAbsoluteToleranceVector(&mut self) -> PyResult<Vec<f64>> { self.rr().absolute_tolerance_vector().map_err(verr) }
+    fn setIndividualTolerance(&mut self, sid: &str, value: f64) -> PyResult<()> { self.rr().set_individual_tolerance(sid, value).map_err(rerr) }
+    fn getAbsoluteToleranceVector(&mut self) -> PyResult<Vec<f64>> { self.rr().absolute_tolerance_vector().map_err(rerr) }
     fn getIntegratorSettings(&mut self) -> Vec<&'static str> { self.rr().integrator().params.iter().map(|p| p.name).collect() }
-    fn setSteadyStateSolver(&mut self, name: &str) -> PyResult<()> { self.rr().set_steady_state_solver(name).map_err(verr) }
+    fn setSteadyStateSolver(&mut self, name: &str) -> PyResult<()> { self.rr().set_steady_state_solver(name).map_err(rerr) }
     fn getSteadyStateSolverName(&mut self) -> &'static str { self.rr().steady_state_solver().name }
-    fn setSteadyStateSolverSetting(&mut self, key: &str, v: &Bound<'_, PyAny>) -> PyResult<()> { self.rr().steady_state_solver_mut().set(key, to_value(v)?).map_err(verr) }
-    fn getSteadyStateSolverSetting<'py>(&mut self, py: Python<'py>, key: &str) -> PyResult<Bound<'py, PyAny>> { from_value(py, self.rr().steady_state_solver().get(key).map_err(verr)?) }
+    fn setSteadyStateSolverSetting(&mut self, key: &str, v: &Bound<'_, PyAny>) -> PyResult<()> { self.rr().steady_state_solver_mut().set(key, to_value(v)?).map_err(rerr) }
+    fn getSteadyStateSolverSetting<'py>(&mut self, py: Python<'py>, key: &str) -> PyResult<Bound<'py, PyAny>> { from_value(py, self.rr().steady_state_solver().get(key).map_err(rerr)?) }
     fn getSeed(&mut self) -> u64 { self.rr().seed() }
-    fn setSeed(&mut self, s: u64) -> PyResult<()> { self.rr().set_seed(s).map_err(verr) }
+    fn setSeed(&mut self, s: u64) -> PyResult<()> { self.rr().set_seed(s).map_err(rerr) }
 
-    fn getValue(&mut self, sel: &str) -> PyResult<f64> { self.rr().get_value(sel).map_err(verr) }
-    fn setValue(&mut self, sel: &str, v: f64) -> PyResult<()> { self.rr().set_value(sel, v).map_err(verr) }
+    fn getValue(&mut self, sel: &str) -> PyResult<f64> { self.rr().get_value(sel).map_err(rerr) }
+    fn setValue(&mut self, sel: &str, v: f64) -> PyResult<()> { self.rr().set_value(sel, v).map_err(rerr) }
     fn __getitem__(&mut self, sel: &str) -> PyResult<f64> { self.getValue(sel) }
     fn __setitem__(&mut self, sel: &str, v: f64) -> PyResult<()> { self.setValue(sel, v) }
-    fn getValues(&mut self, sels: Vec<String>) -> PyResult<Vec<f64>> { self.rr().values(&sels).map_err(verr) }
+    fn getValues(&mut self, sels: Vec<String>) -> PyResult<Vec<f64>> { self.rr().values(&sels).map_err(rerr) }
 
     fn getFloatingSpeciesIds(&mut self) -> Vec<String> { self.rr().floating_ids() }
     fn getBoundarySpeciesIds(&mut self) -> Vec<String> { self.rr().boundary_ids() }
@@ -775,22 +784,22 @@ impl PyRR {
     fn getEigenValueIds(&mut self) -> Vec<String> { self.rr().eigenvalue_ids() }
     fn getRatesOfChangeIds(&mut self) -> Vec<String> { self.rr().rates_of_change_ids() }
     fn getAvailableTimeCourseSymbols(&mut self) -> Vec<(&'static str, Vec<String>)> { self.rr().available_time_course_symbols() }
-    fn getFloatingSpeciesConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_concentrations().map_err(verr) }
-    fn getFloatingSpeciesAmounts(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_amounts().map_err(verr) }
-    fn getFloatingSpeciesInitConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_init_concentrations().map_err(verr) }
-    fn getBoundarySpeciesConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().boundary_concentrations().map_err(verr) }
-    fn getGlobalParameterValues(&mut self) -> PyResult<Vec<f64>> { self.rr().global_parameter_values().map_err(verr) }
-    fn getCompartmentVolumes(&mut self) -> PyResult<Vec<f64>> { self.rr().compartment_volumes().map_err(verr) }
-    fn getReactionRates(&mut self) -> PyResult<Vec<f64>> { self.rr().reaction_rates().map_err(verr) }
-    fn getRatesOfChange(&mut self) -> PyResult<Vec<f64>> { self.rr().rates_of_change().map_err(verr) }
+    fn getFloatingSpeciesConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_concentrations().map_err(rerr) }
+    fn getFloatingSpeciesAmounts(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_amounts().map_err(rerr) }
+    fn getFloatingSpeciesInitConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().floating_init_concentrations().map_err(rerr) }
+    fn getBoundarySpeciesConcentrations(&mut self) -> PyResult<Vec<f64>> { self.rr().boundary_concentrations().map_err(rerr) }
+    fn getGlobalParameterValues(&mut self) -> PyResult<Vec<f64>> { self.rr().global_parameter_values().map_err(rerr) }
+    fn getCompartmentVolumes(&mut self) -> PyResult<Vec<f64>> { self.rr().compartment_volumes().map_err(rerr) }
+    fn getReactionRates(&mut self) -> PyResult<Vec<f64>> { self.rr().reaction_rates().map_err(rerr) }
+    fn getRatesOfChange(&mut self) -> PyResult<Vec<f64>> { self.rr().rates_of_change().map_err(rerr) }
 
-    fn reset(&mut self) -> PyResult<()> { self.rr().reset().map_err(verr) }
-    fn resetAll(&mut self) -> PyResult<()> { self.rr().reset_all().map_err(verr) }
-    fn resetToOrigin(&mut self) -> PyResult<()> { self.rr().reset_to_origin().map_err(verr) }
-    fn resetParameter(&mut self) -> PyResult<()> { self.rr().reset_parameter().map_err(verr) }
+    fn reset(&mut self) -> PyResult<()> { self.rr().reset().map_err(rerr) }
+    fn resetAll(&mut self) -> PyResult<()> { self.rr().reset_all().map_err(rerr) }
+    fn resetToOrigin(&mut self) -> PyResult<()> { self.rr().reset_to_origin().map_err(rerr) }
+    fn resetParameter(&mut self) -> PyResult<()> { self.rr().reset_parameter().map_err(rerr) }
 
-    fn steadyState(&mut self, py: Python<'_>) -> PyResult<f64> { let r = self.rr(); py.detach(|| r.steady_state()).map_err(verr) }
-    fn getSteadyStateValues(&mut self) -> PyResult<Vec<f64>> { self.rr().steady_state_values().map_err(verr) }
+    fn steadyState(&mut self, py: Python<'_>) -> PyResult<f64> { let r = self.rr(); py.detach(|| r.steady_state()).map_err(rerr) }
+    fn getSteadyStateValues(&mut self) -> PyResult<Vec<f64>> { self.rr().steady_state_values().map_err(rerr) }
 
     fn getFullStoichiometryMatrix<'py>(&mut self, py: Python<'py>) -> PyResult<Mat<'py>> { m3(py, self.rr().stoichiometry_matrix()) }
     fn getNrMatrix<'py>(&mut self, py: Python<'py>) -> PyResult<Mat<'py>> { m3(py, self.rr().reduced_stoichiometry_matrix()) }
@@ -807,18 +816,18 @@ impl PyRR {
     fn getConcentrationControlCoefficientMatrix<'py>(&mut self, py: Python<'py>, scaled: bool) -> PyResult<Mat<'py>> { m3(py, self.rr().cc_matrix(scaled)) }
     #[pyo3(signature = (scaled=false))]
     fn getFluxControlCoefficientMatrix<'py>(&mut self, py: Python<'py>, scaled: bool) -> PyResult<Mat<'py>> { m3(py, self.rr().fcc_matrix(scaled)) }
-    fn getCC(&mut self, var: &str, par: &str) -> PyResult<f64> { self.rr().get_cc(var, par).map_err(verr) }
-    fn getuCC(&mut self, var: &str, par: &str) -> PyResult<f64> { self.rr().get_ucc(var, par).map_err(verr) }
+    fn getCC(&mut self, var: &str, par: &str) -> PyResult<f64> { self.rr().get_cc(var, par).map_err(rerr) }
+    fn getuCC(&mut self, var: &str, par: &str) -> PyResult<f64> { self.rr().get_ucc(var, par).map_err(rerr) }
     #[pyo3(signature = (reaction, x, steady=true))]
-    fn getEE(&mut self, reaction: &str, x: &str, steady: bool) -> PyResult<f64> { self.rr().get_ee(reaction, x, steady).map_err(verr) }
+    fn getEE(&mut self, reaction: &str, x: &str, steady: bool) -> PyResult<f64> { self.rr().get_ee(reaction, x, steady).map_err(rerr) }
     #[pyo3(signature = (reaction, x, steady=true))]
-    fn getuEE(&mut self, reaction: &str, x: &str, steady: bool) -> PyResult<f64> { self.rr().get_uee(reaction, x, steady).map_err(verr) }
+    fn getuEE(&mut self, reaction: &str, x: &str, steady: bool) -> PyResult<f64> { self.rr().get_uee(reaction, x, steady).map_err(rerr) }
 
     /// gillespie(start, end, points=None) -> array: on a grid of `points`, or a row per firing.
     #[pyo3(signature = (start, end, points=None))]
     fn gillespie<'py>(&mut self, py: Python<'py>, start: f64, end: f64, points: Option<usize>) -> PyResult<Bound<'py, PyAny>> {
         let r = self.rr();
-        let (d, nr, nc) = py.detach(|| r.gillespie(start, end, points).map(|m| (m.data.clone(), m.nr, m.nc))).map_err(verr)?;
+        let (d, nr, nc) = py.detach(|| r.gillespie(start, end, points).map(|m| (m.data.clone(), m.nr, m.nc))).map_err(rerr)?;
         arr(py, d, &[nr, nc])
     }
     /// gillespieRuns(n, start, end, points, seed=None) -> array (n, points, selections), all cores.
@@ -826,12 +835,12 @@ impl PyRR {
     fn gillespieRuns<'py>(&mut self, py: Python<'py>, n: usize, start: f64, end: f64, points: usize, seed: Option<u64>) -> PyResult<Bound<'py, PyAny>> {
         let nc = self.rr().selections().len();
         let r = self.rr();
-        let y = py.detach(|| r.gillespie_runs(n, start, end, points, seed)).map_err(verr)?;
+        let y = py.detach(|| r.gillespie_runs(n, start, end, points, seed)).map_err(rerr)?;
         arr(py, y, &[n, points, nc])
     }
     fn gillespieMeanSD<'py>(&mut self, py: Python<'py>, n: usize, start: f64, end: f64, points: usize) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
         let r = self.rr();
-        let (a, b) = py.detach(|| r.gillespie_mean_sd(n, start, end, points)).map_err(verr)?;
+        let (a, b) = py.detach(|| r.gillespie_mean_sd(n, start, end, points)).map_err(rerr)?;
         Ok((arr(py, a.data, &[a.nr, a.nc])?, arr(py, b.data, &[b.nr, b.nc])?))
     }
 
@@ -849,18 +858,18 @@ impl PyRR {
     fn getProductsStoichiometryMatrix<'py>(&mut self, py: Python<'py>, boundary: bool) -> PyResult<Mat<'py>> {
         m3(py, self.rr().reactants_products_matrix(false, boundary))
     }
-    fn getStoichiometryIds(&mut self) -> PyResult<Vec<String>> { self.rr().stoichiometry_ids().map_err(verr) }
-    fn getStoichiometryId(&mut self, index: usize) -> PyResult<String> { self.rr().stoichiometry_id(index).map_err(verr) }
+    fn getStoichiometryIds(&mut self) -> PyResult<Vec<String>> { self.rr().stoichiometry_ids().map_err(rerr) }
+    fn getStoichiometryId(&mut self, index: usize) -> PyResult<String> { self.rr().stoichiometry_id(index).map_err(rerr) }
     #[pyo3(signature = (id, reaction=None))]
     fn getStoichiometryIndex(&mut self, id: &str, reaction: Option<&str>) -> PyResult<isize> {
-        self.rr().stoichiometry_index(id, reaction).map_err(verr)
+        self.rr().stoichiometry_index(id, reaction).map_err(rerr)
     }
     #[pyo3(signature = (index, reaction=None))]
     fn getStoichiometry(&mut self, index: usize, reaction: Option<usize>) -> PyResult<f64> {
         match reaction {
             Some(ri) => self.rr().stoichiometry_cell(index, ri, false),
             None => self.rr().stoichiometry(index),
-        }.map_err(verr)
+        }.map_err(rerr)
     }
     #[pyo3(signature = (index, reaction=None))]
     fn getInitStoichiometry(&mut self, index: isize, reaction: Option<isize>) -> PyResult<f64> {
@@ -868,14 +877,14 @@ impl PyRR {
         match reaction {
             Some(ri) => self.rr().stoichiometry_cell(index as usize, ri as usize, true),
             None => self.rr().init_stoichiometry(index as usize),
-        }.map_err(verr)
+        }.map_err(rerr)
     }
     #[pyo3(signature = (index, value_or_reaction, value=None))]
     fn setStoichiometry(&mut self, index: usize, value_or_reaction: &Bound<'_, PyAny>, value: Option<f64>) -> PyResult<i32> {
         match value {
             Some(v) => self.rr().set_stoichiometry_cell(index, value_or_reaction.extract()?, v),
             None => self.rr().set_stoichiometry(index, value_or_reaction.extract()?),
-        }.map_err(verr)
+        }.map_err(rerr)
     }
     fn getSteadyStateThreshold(&mut self) -> f64 { self.rr().steady_state_threshold() }
     fn setSteadyStateThreshold(&mut self, value: f64) { self.rr().set_steady_state_threshold(value); }
@@ -883,7 +892,7 @@ impl PyRR {
     fn steady_state_thresh(&mut self) -> f64 { self.rr().steady_state_threshold() }
     #[setter(steadyStateThresh)]
     fn set_steady_state_thresh(&mut self, value: f64) { self.rr().set_steady_state_threshold(value); }
-    fn resetSeed(&mut self) -> PyResult<()> { self.rr().reset_seed().map_err(verr) }
+    fn resetSeed(&mut self) -> PyResult<()> { self.rr().reset_seed().map_err(rerr) }
 
     #[allow(clippy::too_many_arguments)]
     fn getFrequencyResponse<'py>(&mut self, py: Python<'py>, startFrequency: f64, numberOfDecades: f64,
@@ -891,12 +900,12 @@ impl PyRR {
                                   useDB: bool, useHz: bool) -> PyResult<Bound<'py, PyAny>> {
         let r = self.rr();
         let data = py.detach(|| r.frequency_response(startFrequency, numberOfDecades, numberOfPoints,
-                                                     parameterName, variableName, useDB, useHz)).map_err(verr)?;
+                                                     parameterName, variableName, useDB, useHz)).map_err(rerr)?;
         arr(py, data, &[numberOfPoints, 3])
     }
     #[pyo3(signature = (currentTime, stepSize, reset=true))]
     fn internalOneStep(&mut self, currentTime: f64, stepSize: f64, reset: bool) -> PyResult<f64> {
-        self.rr().internal_one_step(currentTime, stepSize, reset).map_err(verr)
+        self.rr().internal_one_step(currentTime, stepSize, reset).map_err(rerr)
     }
     #[pyo3(signature = (types=-1, eigen=true))]
     fn getIds(&mut self, types: i64, eigen: bool) -> Vec<String> { self.rr().ids_of_type(types, eigen) }
@@ -910,12 +919,12 @@ impl PyRR {
     fn getStateVectorIds(&mut self) -> Vec<String> { self.rr().state_vector_ids() }
     #[pyo3(signature = (time=None, y=None))]
     fn getEventRoots(&mut self, time: Option<f64>, y: Option<Vec<f64>>) -> PyResult<Vec<f64>> {
-        self.rr().event_roots(time, y.as_deref()).map_err(verr)
+        self.rr().event_roots(time, y.as_deref()).map_err(rerr)
     }
     #[pyo3(signature = (time=None, y=None))]
     fn getPiecewiseTriggerRoots(&mut self, time: Option<f64>, y: Option<Vec<f64>>) -> PyResult<Vec<f64>> {
-        self.rr().piecewise_trigger_roots(time, y.as_deref()).map_err(verr)
+        self.rr().piecewise_trigger_roots(time, y.as_deref()).map_err(rerr)
     }
-    fn getNumPiecewiseTriggers(&mut self) -> PyResult<usize> { self.rr().num_piecewise_triggers().map_err(verr) }
+    fn getNumPiecewiseTriggers(&mut self) -> PyResult<usize> { self.rr().num_piecewise_triggers().map_err(rerr) }
     fn getRandom(&mut self) -> f64 { self.rr().random() }
 }

@@ -164,6 +164,22 @@ def test_named_array_pickle_any_dtype_and_ndim():
     np.testing.assert_array_equal(b, res)
 
 
+def test_engine_errors_are_runtime_errors():
+    """libroadrunner raises RuntimeError for a missing model and for failed integration or steady state; the
+    engine raised only ValueError. Both must catch it."""
+    for f in (rn.RoadRunner().simulate, rn.RoadRunner().steadyState):
+        with pytest.raises(RuntimeError):
+            f()
+        with pytest.raises(ValueError):
+            f()
+    r = quiet('S1 = 1; J1: -> S1; 1')
+    with pytest.raises(RuntimeError):
+        r.steadyState()
+    r = quiet('S1 = 1; J1: -> S1; k*S1^2; k = 1')
+    r.integrator.maximum_num_steps = 5
+    with pytest.raises(RuntimeError):
+        r.simulate(0, 100, 10)
+
 
 def test_roadrunner_from_another_thread():
     """RoadRunner was unsendable: used from any thread but its creator it panicked (PanicException)."""
