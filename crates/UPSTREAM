@@ -21,3 +21,6 @@ upstream now has it. Each line: commit, files, what it does, the test that guard
 - 7de6949  sbml-io/src/read/math.rs (`apply`)
   `<apply><apply>...</apply></apply>`: an apply wrapping one expression reads as that expression, as libSBML
   reads it. Guard: src/sbml/mod.rs `apply_wrapping_one_expression`.
+- "sbml-io: MathML nested more than 1000 levels" (fix/build-ci)  sbml-io/src/read/math.rs (`MAX_DEPTH`, `expr`), sbml-io/src/read/mod.rs (`Reader::math_depth`)
+  MathML nested more than 1000 levels deep is a read error instead of a stack overflow that kills the process.
+  Guard: sbml-io/tests/core.rs `deeply_nested_math_is_an_error_not_a_stack_overflow`.

@@ -61,6 +61,7 @@ pub fn read(xml: &str) -> Result<Read, Vec<Diagnostic>> {
             .collect(),
         errors: Vec::new(),
         warnings: Vec::new(),
+        math_depth: 0,
     };
     if root.tag_name().name() != "sbml" {
         r.error(root, "the root element isn't <sbml>");
@@ -173,6 +174,8 @@ struct Reader<'a, 'i> {
     root_ns: Vec<(Option<String>, String)>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
+    /// MathML nesting of the expression being read (see `math::MAX_DEPTH`)
+    math_depth: usize,
 }
 
 impl<'a, 'i: 'a> Reader<'a, 'i> {
