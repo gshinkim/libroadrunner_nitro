@@ -1874,18 +1874,22 @@ impl Model {
                 for (o, &x) in row.iter_mut().zip(&xm[b as usize * nr..(b as usize + 1) * nr]) { *o -= l * x; }
             }
         }
-        uf.fill(0.0);
-        for j in 0..nr { uf[j * nr + j] = 1.0; }
+        let flux = !uf.is_empty(); // an empty uf: flux control coefficients not wanted
+        if flux {
+            uf.fill(0.0);
+            for j in 0..nr { uf[j * nr + j] = 1.0; }
+        }
         e.fill(0.0);
         for (q, &(j, kk)) in self.jac.iter().enumerate() {
             let (j, kk) = (j as usize, kk as usize);
             if j >= nr || kk >= ns { continue; }
             e[j * ns + kk] = ev[q];
-            for c in 0..nr { uf[j * nr + c] += ev[q] * uc[kk * nr + c]; }
+            if flux { for c in 0..nr { uf[j * nr + c] += ev[q] * uc[kk * nr + c]; } }
         }
-        for i in 0..ns { for j in 0..nr { cc[i * nr + j] = uc[i * nr + j] * v[j] / s[i]; } }
-        for i in 0..nr { for j in 0..nr { fc[i * nr + j] = uf[i * nr + j] * v[j] / v[i]; } }
-        for i in 0..nr { for j in 0..ns { el[i * ns + j] = e[i * ns + j] * s[j] / v[i]; } }
+        // scaled matrices only when asked for (an empty slice: not wanted)
+        if !cc.is_empty() { for i in 0..ns { for j in 0..nr { cc[i * nr + j] = uc[i * nr + j] * v[j] / s[i]; } } }
+        if !fc.is_empty() { for i in 0..nr { for j in 0..nr { fc[i * nr + j] = uf[i * nr + j] * v[j] / v[i]; } } }
+        if !el.is_empty() { for i in 0..nr { for j in 0..ns { el[i * ns + j] = e[i * ns + j] * s[j] / v[i]; } } }
         true
     }
 

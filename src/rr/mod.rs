@@ -1661,27 +1661,29 @@ impl RoadRunner {
     }
 
     /// (unscaled CCC species x reactions, unscaled FCC, v, [S]) at steady state (model left there).
-    fn mca(&mut self) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<String>), String> {
+    /// (concentration, flux) unscaled control coefficients; `flux`: the flux ones too (else empty).
+    fn mca(&mut self, flux: bool) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<String>), String> {
         let ids = self.floating_ids();
         let cfg = ss::SsCfg::of(&self.ss)?;
         let c = self.core_mut()?;
         c.need_mca()?;
         c.solve(&cfg)?;
         let (ns, nr) = (c.m.ns, c.m.nr);
-        let (mut e, mut uc, mut uf, mut cc, mut fc, mut el) = (vec![0.0; nr * ns], vec![0.0; ns * nr], vec![0.0; nr * nr], vec![0.0; ns * nr], vec![0.0; nr * nr], vec![0.0; nr * ns]);
+        let (mut e, mut uc, mut uf) = (vec![0.0; nr * ns], vec![0.0; ns * nr], vec![0.0; if flux { nr * nr } else { 0 }]);
+        let (mut cc, mut fc, mut el) = (vec![], vec![], vec![]); // the scaled ones are not used here
         if !c.m.mca(&mut c.q, &mut e, &mut uc, &mut uf, &mut cc, &mut fc, &mut el) { return Err("MCA: singular Jacobian".into()); }
         let st: Vec<Option<usize>> = ids.iter().map(|s| c.sp[c.fids().iter().position(|x| x == s).unwrap()]).collect();
         let v: Vec<f64> = c.rx.iter().map(|&r| c.q.v[r]).collect();
         let s: Vec<f64> = st.iter().map(|&j| j.map_or(1.0, |j| c.q.s[j])).collect();
         let (uc, uf) = (&uc, &uf);
-        let ucc = st.iter().flat_map(|&i| c.rx.iter().map(move |&r| i.map_or(0.0, |i| uc[i * nr + r]))).collect();
-        let ufc = c.rx.iter().flat_map(|&i| c.rx.iter().map(move |&r| uf[i * nr + r])).collect();
+        let ucc = if flux { vec![] } else { st.iter().flat_map(|&i| c.rx.iter().map(move |&r| i.map_or(0.0, |i| uc[i * nr + r]))).collect() };
+        let ufc = if flux { c.rx.iter().flat_map(|&i| c.rx.iter().map(move |&r| uf[i * nr + r])).collect() } else { vec![] };
         Ok((ucc, ufc, v, s, ids))
     }
 
     /// Concentration control coefficients (floating species x reactions) at steady state.
     pub fn cc_matrix(&mut self, scaled: bool) -> Result<Matrix, String> {
-        let (mut uc, _, v, s, ids) = self.mca()?;
+        let (mut uc, _, v, s, ids) = self.mca(false)?;
         let nr = v.len();
         if scaled { for i in 0..s.len() { for j in 0..nr { if uc[i * nr + j] != 0.0 { uc[i * nr + j] *= v[j] / s[i]; } } } }
         Ok(Matrix::new(ids, self.reaction_ids(), uc))
@@ -1690,7 +1692,7 @@ impl RoadRunner {
     /// Flux control coefficients (reactions x reactions) at steady state; scaled rows of fluxes
     /// below the flux threshold are 0.
     pub fn fcc_matrix(&mut self, scaled: bool) -> Result<Matrix, String> {
-        let (_, mut uf, v, _, _) = self.mca()?;
+        let (_, mut uf, v, _, _) = self.mca(true)?;
         let nr = v.len();
         if scaled {
             for i in 0..nr { for j in 0..nr {
