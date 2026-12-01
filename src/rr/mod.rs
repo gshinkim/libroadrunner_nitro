@@ -429,7 +429,7 @@ impl Core {
 
 /// Engine model + info from SBML text; `sizes` override compartment sizes.
 fn compile(text: &str, base: Option<&Path>, sizes: &[(String, f64)]) -> Result<(Model, Info, String), String> {
-    let mut t = if text.contains("/comp/") { sbml_io::comp::flatten(text, base)? } else { text.to_string() };
+    let mut t = if crate::sbml::comp::is_comp_document(text) { crate::sbml::comp::flatten(text, base)? } else { text.to_string() };
     if !sizes.is_empty() {
         let mut doc = read_doc(&t)?;
         for c in doc.model.as_mut().map_or(&mut vec![], |m| &mut m.compartments) {
@@ -623,13 +623,13 @@ impl RoadRunner {
         for sr in m.reactions.iter_mut().flat_map(|r| r.reactants.iter_mut().chain(r.products.iter_mut())) {
             if sr.stoichiometry.is_none() && sr.stoichiometry_math.is_none() { sr.stoichiometry = Some(1.0); changed = true; }
         }
-        Ok(if changed && !self.sbml.contains("/comp/") { sbml_io::write(&doc) } else { self.sbml.clone() })
+        Ok(if changed && !crate::sbml::comp::is_comp_document(&self.sbml) { sbml_io::write(&doc) } else { self.sbml.clone() })
     }
 
     /// The loaded SBML with comp models flattened (the model the engine runs), for structure queries.
     pub fn flattened_sbml(&self) -> Result<String, String> {
         self.core()?;
-        if self.sbml.contains("/comp/") { sbml_io::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
+        if crate::sbml::comp::is_comp_document(&self.sbml) { crate::sbml::comp::flatten(&self.sbml, self.base.as_deref()) } else { Ok(self.sbml.clone()) }
     }
 
     /// The SBML with the current values as initial values (initial assignments removed).
@@ -640,7 +640,7 @@ impl RoadRunner {
     fn current_sbml(&mut self, update_stoichiometry: bool) -> Result<String, String> {
         let runtime = self.runtime_sbml()?;
         let update_stoichiometry = update_stoichiometry || runtime != self.sbml;
-        let text = if runtime.contains("/comp/") { sbml_io::comp::flatten(runtime, self.base.as_deref())? } else { runtime.to_owned() };
+        let text = if crate::sbml::comp::is_comp_document(runtime) { crate::sbml::comp::flatten(runtime, self.base.as_deref())? } else { runtime.to_owned() };
         let mut doc = read_doc(&text)?;
         let c = self.core_mut()?;
         let Some(m) = doc.model.as_mut() else { return Ok(text) };

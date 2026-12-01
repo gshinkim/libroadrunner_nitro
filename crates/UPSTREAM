@@ -9,8 +9,9 @@ Local changes since the copy. A sync that re-copies upstream must carry each of 
 upstream now has it. Each line: commit, files, what it does, the test that guards it.
 
 - 86b73d2  sbml-io/src/comp.rs (new), sbml-io/src/lib.rs (`pub mod comp`)
-  SBML comp flattening (`sbml_io::comp::flatten`), replacing libsbml's "flatten comp". Used from
-  src/rr/mod.rs, src/rr/extra.rs, src/py.rs. Guard: comp.rs `tests::submodel_with_replacement`, and the
+  No longer in the crate: SBML comp flattening now lives in this project as src/sbml/comp.rs
+  (`crate::sbml::comp::flatten`, `is_comp_document`), and sbml-io/src/lib.rs has no `pub mod comp`, as
+  upstream. A sync needs nothing for it. Guard: src/sbml/comp.rs `tests::submodel_with_replacement`, and the
   SBML Test Suite comp cases (tests/test_sbml_semantic_suite.py, tests/test_sbml_conversion.py).
 - 5a4099b  antimony/src/semantics.rs (`check_subvariable`)
   `a.b` with no submodule `a` is an error ("'b' is not a subvariable of 'a'"), as in libAntimony, not a new
@@ -24,6 +25,5 @@ upstream now has it. Each line: commit, files, what it does, the test that guard
 - "sbml-io: MathML nested more than 1000 levels" (fix/build-ci)  sbml-io/src/read/math.rs (`MAX_DEPTH`, `expr`), sbml-io/src/read/mod.rs (`Reader::math_depth`)
   MathML nested more than 1000 levels deep is a read error instead of a stack overflow that kills the process.
   Guard: sbml-io/tests/core.rs `deeply_nested_math_is_an_error_not_a_stack_overflow`.
-- "comp: an external model source must be a regular file" (fix/build-ci)  sbml-io/src/comp.rs (`find`)
-  `comp:source` naming a device or pipe (/dev/zero) is an error instead of an endless read. Guard: comp.rs
-  `tests::external_source_must_be_a_file`.
+- "comp: an external model source must be a regular file" (fix/build-ci)  comp.rs (`find`), now src/sbml/comp.rs
+  outside the crate (see 86b73d2): nothing to carry over. Guard: `tests::external_source_must_be_a_file`.

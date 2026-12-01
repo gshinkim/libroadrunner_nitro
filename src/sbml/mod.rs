@@ -9,6 +9,7 @@ mod transform;
 pub(crate) mod convert;
 mod units;
 pub mod edit;
+pub mod comp;
 
 use crate::model::{EventDef, Model, Rules};
 use math::*;
