@@ -132,8 +132,8 @@ class Branch:
     - `stable`: whether each point is stable; `unstable`: the number of eigenvalues with positive real part
       (0: stable, 1: a saddle, 2 at a Hopf point's unstable side, ...); `eigenvalues`: points x independent states
       (complex), of the Jacobian of the independent states.
-    - `parent`, `origin`: for a branch found by switching, the branch and the branch point (`Bifurcation.id`) it
-      starts at; None otherwise.
+    - `parent`, `origin`: for a branch found by switching, the branch it was switched from (its `id`) and the
+      branch point it starts at (an index into `Diagram.bifurcations`); None otherwise.
     - `termination`: why it ended ('parameterBound', 'maxPoints', 'stepTooSmall', ...); the last point is the first
       past the bound of the range.
     """

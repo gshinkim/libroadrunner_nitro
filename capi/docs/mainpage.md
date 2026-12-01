@@ -1,7 +1,7 @@
 # roadrunner_nitro C API reference {#mainpage}
 
 roadrunner_nitro is a simulator for SBML models, written in Rust, with the same results and the same programming
-interfaces as libroadrunner, plus parameter estimation. This reference covers its C library: one shared library
+interfaces as libroadrunner, plus parameter estimation and bifurcation analysis. This reference covers its C library: one shared library
 (`roadrunner_nitro_c_api.dll` on Windows, `libroadrunner_nitro_c_api.so` on Linux, `.dylib` on macOS) with two APIs.
 
 **Any language can use it.** The C API is designed to be language agnostic: plain C functions and types, opaque
@@ -14,7 +14,8 @@ JavaScript in Node.js (through an FFI module).
 **Why a second roadrunner?** libroadrunner, the C++ original, is widely used and will remain the workhorse for
 simulating SBML models. roadrunner_nitro does not replace it: it is an extended version for work that goes beyond
 simulation, starting with fitting models to data (parameter estimation, with exact gradients, uncertainty analysis
-and PEtab support) and, later, bifurcation analysis. Because it keeps libroadrunner's programming interfaces and
+and PEtab support) and bifurcation analysis (how steady states and their stability change with a parameter).
+Because it keeps libroadrunner's programming interfaces and
 results, a program or workflow can move between the two without being rewritten: simulate with libroadrunner as
 before, and use roadrunner_nitro where the extensions are needed.
 
@@ -22,6 +23,7 @@ before, and use roadrunner_nitro where the extensions are needed.
 |-----|---------|--------------|--------|
 | libroadrunner's C API | `rrc_api.h`, `rrc_types.h`, `rrc_utilities.h` | Load SBML, simulate, steady states, metabolic control analysis, stochastic simulation: the functions of libroadrunner's C wrapper, so programs written for libroadrunner work unchanged | Stable |
 | Parameter estimation | `rrc_fit.h` (functions prefixed `fit`) | Fit models to data: PEtab problems or problems built in C, exact gradients, local and global optimizers, Fisher and profile-likelihood intervals, the bootstrap, prediction bands | Provisional in 1.0: may still change in 1.x |
+| Bifurcation analysis | `rrc_bif.h` (functions prefixed `bif`) | Follow steady states in a parameter, with their stability; locate and classify folds, branch points and Hopf points; switch branches | Provisional in 1.0: may still change in 1.x |
 
 The libroadrunner headers are verbatim copies of libroadrunner's (Apache License 2.0, (C) University of Washington)
 and their descriptions are libroadrunner's; where those are wrong or need a warning, a note is added on the
@@ -130,9 +132,51 @@ The fitting API, page by page:
 
 The page of rrc_fit.h describes what the fitting API covers and refuses.
 
+## A first bifurcation diagram
+
+Follow the steady states of a loaded model as one parameter varies, and list the bifurcations found. The run starts
+from the steady state at the model's current values (the parameter's current value must lie in the range) and
+leaves the model's values unchanged.
+
+~~~{.c}
+#include <stdio.h>
+#include "rrc_api.h"
+#include "rrc_bif.h"
+
+int main(void) {
+    RRHandle rr = createRRInstance();
+    if (!loadSBMLFromFile(rr, "model.xml")) return 1;          /* a model with a parameter B */
+    BifResultHandle r = bifRun(rr, "B", 1.0, 4.0, NULL);         /* B from 1 to 4, default settings */
+    if (!r) { printf("failed: %s\n", getLastError()); return 1; }
+
+    for (int k = 0; k < bifGetNumBifurcations(r); k++) {
+        double value, l1;
+        char* kind = bifGetBifurcation(r, k, &value, NULL);      /* "Fold", "BranchPoint", "Hopf" */
+        char* cls = bifGetBifurcationClassification(r, k);       /* "supercritical", "subcritical", ... */
+        printf("%s at B = %g %s", kind, value, cls);
+        if (bifGetBifurcationCoefficient(r, k, "l1", &l1)) printf(" (l1 = %g)", l1);
+        printf("\n");
+        freeText(cls); freeText(kind);
+    }
+    for (int b = 0; b < bifGetNumBranches(r); b++) {            /* rows: B, every state, unstable directions */
+        RRDoubleMatrixPtr m = bifGetBranch(r, b);
+        printf("branch %d: %d points\n", b, m->RSize);
+        freeMatrix(m);
+    }
+    bifFreeResult(r); freeRRInstance(rr);
+    return 0;
+}
+~~~
+
+Settings (branch switching, direction, step sizes, point limit) go in a BifOptionsHandle (bifCreateOptions,
+bifSetOption). The complete, tested program, on the Brusselator, is `capi/examples/bif.c` in the repository.
+
+- \ref bif_run "Running an analysis": parameters, settings, bifRun
+- \ref bif_result "Results": branches, bifurcations, normal-form coefficients, JSON
+
 ## Conventions
 
-- **Handles** (RRHandle, FitProblemHandle, ...) are opaque; free each with its own function (freeRRInstance,
+- **Handles** (RRHandle, FitProblemHandle, BifResultHandle, ...) are opaque; free each with its own function (freeRRInstance,
   fitFreeProblem, ...).
 - **Ownership:** vectors, matrices, string arrays, result data and text returned by the library belong to the
   caller; free them with freeVector, freeMatrix, freeStringArray, freeRRCData and freeText.

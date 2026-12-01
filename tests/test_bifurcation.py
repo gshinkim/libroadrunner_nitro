@@ -80,7 +80,11 @@ def test_pp2_switching():
     assert any(abs(b.value - 0.832929322234) < 1e-8 for b in d['Fold'])
     assert any(abs(b.value - 0.4) < 1e-8 for b in d['NeutralSaddle'])
     children = [b for b in d.branches if b.parent is not None]
-    assert children and all(b.origin is not None for b in children)
+    assert children
+    for b in children:
+        start = d.bifurcations[b.origin]
+        assert start.kind == 'BranchPoint' and start.branch == b.parent
+        assert b.values[0] == pytest.approx(start.value, abs=0.05)
 
 
 def test_conserved_total():

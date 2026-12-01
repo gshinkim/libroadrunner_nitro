@@ -7,13 +7,14 @@ PROJECT_BRIEF          = "libroadrunner-compatible simulation API and parameter 
 OUTPUT_DIRECTORY       = target/doc-capi
 CREATE_SUBDIRS         = NO
 
-# The exported headers only: libroadrunner's API (rrc_api.h, rrc_types.h, rrc_utilities.h) and the fitting API
-# (rrc_fit.h). rrc_logging_api.h, rrc_nom_api.h and rrc_libstruct_api.h are not exported by this library.
+# The exported headers only: libroadrunner's API (rrc_api.h, rrc_types.h, rrc_utilities.h), the fitting API
+# (rrc_fit.h) and the bifurcation API (rrc_bif.h). rrc_logging_api.h, rrc_nom_api.h and rrc_libstruct_api.h are not exported by this library.
 INPUT                  = capi/docs/mainpage.md \
                          capi/include/rrc_api.h \
                          capi/include/rrc_types.h \
                          capi/include/rrc_utilities.h \
                          capi/include/rrc_fit.h \
+                         capi/include/rrc_bif.h \
                          capi/docs/rrc_api_notes.h
 USE_MDFILE_AS_MAINPAGE = capi/docs/mainpage.md
 FILE_PATTERNS          = *.h *.md

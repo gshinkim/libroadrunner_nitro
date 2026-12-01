@@ -41,7 +41,8 @@ pub struct BifOptions {
 #[derive(Clone, Debug)]
 pub struct BifBranch {
     pub id: usize,
-    /// The branch it was switched from, and the branch point it starts at (bifurcation id).
+    /// The branch it was switched from (its id), and the branch point it starts at (index into
+    /// `BifDiagram::bifurcations`).
     pub parent: Option<usize>,
     pub origin: Option<usize>,
     pub parameter: Vec<f64>,
@@ -59,6 +60,7 @@ pub struct BifBranch {
 /// A located bifurcation.
 #[derive(Clone, Debug)]
 pub struct BifPoint {
+    /// bifurcata's number of the point on its branch.
     pub id: usize,
     pub branch: usize,
     /// "Fold", "BranchPoint", "Hopf" or "NeutralSaddle" (bifurcata's wire names).
@@ -341,6 +343,12 @@ impl RoadRunner {
                 });
             }
             branches.push(br);
+        }
+        // bifurcata numbers bifurcations per branch: the origin becomes an index into `bifurcations`
+        for br in &mut branches {
+            if let (Some(p), Some(o)) = (br.parent, br.origin) {
+                br.origin = bifurcations.iter().position(|x| x.branch == p && x.id == o);
+            }
         }
         Ok(BifDiagram {
             parameter: parameter.to_string(), state_ids: m.state_ids.clone(), independent_ids: names, branches, bifurcations,
