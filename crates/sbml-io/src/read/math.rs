@@ -7,6 +7,11 @@ use super::{Reader, parse_double};
 use crate::math::{Constant, Math, Number, Op, Symbol};
 use crate::ns;
 
+/// Deepest MathML nesting read; deeper is a read error, not a stack overflow (the reader recurses, ~1.2 KB of
+/// stack per level in a release build). The deepest MathML in the BioModels and SBML Test Suite files in tests/
+/// is 19 levels; 1000 levels fit CPython's 2 MB main-thread stack on Windows. Local change: see crates/UPSTREAM.
+const MAX_DEPTH: usize = 1000;
+
 impl<'a, 'i: 'a> Reader<'a, 'i> {
     /// A `<math>` element. `None` if it's empty.
     pub(super) fn math(&mut self, n: Node<'a, 'i>) -> Option<Math> {
@@ -19,7 +24,14 @@ impl<'a, 'i: 'a> Reader<'a, 'i> {
     }
 
     fn expr(&mut self, n: Node<'a, 'i>) -> Math {
-        self.try_expr(n).unwrap_or_else(|| Math::Raw(self.raw(n)))
+        if self.math_depth >= MAX_DEPTH {
+            self.error(n, &format!("MathML nested more than {MAX_DEPTH} levels deep"));
+            return Math::Raw(String::new());
+        }
+        self.math_depth += 1;
+        let m = self.try_expr(n).unwrap_or_else(|| Math::Raw(self.raw(n)));
+        self.math_depth -= 1;
+        m
     }
 
     /// `None` means "keep it as raw XML".

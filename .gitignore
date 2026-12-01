@@ -12,3 +12,5 @@ Papers/
 
 # results fetched from Theo (benchmarks/theo.ps1 fetch)
 theo_runs/
+
+.venv/

@@ -52,6 +52,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # the sdist ships .cargo/config.toml: without this, every build from it would be for the building machine's
+      # CPU, and a packager's binary could stop with "illegal instruction" elsewhere
+      - name: Portable build (no target-cpu=native)
+        shell: bash
+        run: |
+          printf '# portable wheels: no target-cpu=native\n' > .cargo/config.toml
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
@@ -92,17 +98,53 @@ jobs:
           python -m pip install pytest numpy antimony matplotlib pandas  # matplotlib, pandas: plots, tables, the recipes
           python -m pip install --no-index --find-links dist roadrunner-nitro  # this wheel, never one from PyPI
           python -m pip install libroadrunner==2.11.0 || echo "no libroadrunner 2.11.0 wheel here: its comparison tests skip"
+      # The SBML Test Suite's semantic cases at the commit tests/models/README.md names, with LF line endings (the
+      # conversion test checks their checksums). Without them those tests would skip; with CI set they fail instead.
+      - name: SBML Test Suite (pinned)
+        shell: bash
+        run: |
+          git init -q tests/models/sbml-test-suite && cd tests/models/sbml-test-suite
+          git config core.autocrlf false && git sparse-checkout set cases/semantic
+          git fetch -q --depth 1 https://github.com/sbmlteam/sbml-test-suite.git bbcbc80c4daec79fea301299f981746408a1742b
+          git checkout -q FETCH_HEAD
       - name: Test (the installed wheel, not the source tree)
         shell: bash
         run: |
           python -c "import roadrunner_nitro as rn; print(rn.__version__, rn.__file__)"
           python -m pytest tests -q -p no:cacheprovider
+          python -m pytest tests/libroadrunner -q -p no:cacheprovider  # the ported libroadrunner suite (collected only by name)
+
+  # cargo's own tests (the engine and the vendored crates) and the C library (roadrunner_nitro_c_api) with its tests,
+  # which run against the linux-x86_64 wheel of this commit
+  rust-and-c:
+    name: cargo test and the C library
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheel-linux-x86_64
+          path: dist
+      - name: cargo test
+        run: cargo test --workspace --release
+      - name: C library, its exports and its tests
+        run: |
+          python -m pip install pytest numpy antimony
+          python -m pip install --no-index --find-links dist roadrunner-nitro
+          cargo build --release -p roadrunner_nitro_c_api
+          python capi/tests/check_exports.py
+          python -m pytest capi/tests -q -p no:cacheprovider
 
   # A run started by hand checks what a release would get (every wheel and the sdist merged into one folder, the
   # release description) without publishing anything: run it before pushing a v* tag.
   release-dry-run:
     if: github.event_name == 'workflow_dispatch'
-    needs: [wheels, sdist, test]
+    needs: [wheels, sdist, test, rust-and-c]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -118,7 +160,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, sdist, test]
+    needs: [wheels, sdist, test, rust-and-c]
     runs-on: ubuntu-latest
     permissions:
       contents: write
