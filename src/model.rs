@@ -488,6 +488,24 @@ fn lu_solve(a: &[f64], n: usize, piv: &[usize], b: &mut [f64], m: usize) {
     }
 }
 
+/// `lu_solve` for many right-hand sides (MCA): blocks of columns solved in parallel. Columns are independent, so
+/// every entry sees the same operations as in one `lu_solve`.
+fn lu_solve_par(a: &[f64], n: usize, piv: &[usize], b: &mut [f64], m: usize) {
+    const B: usize = 64;
+    if m <= B || n * n * m < 1 << 24 { return lu_solve(a, n, piv, b, m); }
+    let starts: Vec<usize> = (0..m).step_by(B).collect();
+    let blocks: Vec<Vec<f64>> = starts.par_iter().map(|&j0| {
+        let w = B.min(m - j0);
+        let mut x: Vec<f64> = (0..n).flat_map(|i| b[i * m + j0..i * m + j0 + w].iter().copied()).collect();
+        lu_solve(a, n, piv, &mut x, w);
+        x
+    }).collect();
+    for (&j0, x) in starts.iter().zip(&blocks) {
+        let w = B.min(m - j0);
+        for i in 0..n { b[i * m + j0..i * m + j0 + w].copy_from_slice(&x[i * w..(i + 1) * w]); }
+    }
+}
+
 /// Nonzeros of packed LU factors in solve order: `lo` = L (row ascending); `up` = U rows descending,
 /// each row's off-diagonals then (i, i, 1/u_ii). Sparse Jacobians then solve in O(nnz).
 fn lu_pattern(a: &[f64], n: usize, lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) {
@@ -1845,7 +1863,7 @@ impl Model {
         if !lu(jr, ni, piv, 1e-13) { return false; }
         xm.fill(0.0);
         for &(a, j, c) in nzr { xm[a as usize * nr + j as usize] += c; }
-        lu_solve(jr, ni, piv, xm, nr);
+        lu_solve_par(jr, ni, piv, xm, nr);
         for (b, &i) in indep.iter().enumerate() {
             for j in 0..nr { uc[i * nr + j] = -xm[b * nr + j]; }
         }
