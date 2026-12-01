@@ -22,7 +22,7 @@ class NamedArray(np.ndarray):
         # __getitem__ and transpose set them for slices and transposes. (libroadrunner drops them on every
         # derived array.)
         rn, cn = list(getattr(obj, 'rownames', ())), list(getattr(obj, 'colnames', ()))
-        fits = self.ndim > 0 and self.ndim <= 2
+        fits = self.ndim > 0
         self.rownames = rn if fits and len(rn) == self.shape[0] else []
         self.colnames = cn if fits and len(cn) == self.shape[-1] else []
 
@@ -70,6 +70,9 @@ class NamedArray(np.ndarray):
                 'dim1': a.shape[0] if a.ndim > 0 else 0, 'dim2': a.shape[1] if a.ndim > 1 else 0}
 
     def __reduce_ex__(self, protocol):
+        if self.ndim > 2 or self.dtype != float:  # outside libroadrunner's format: numpy's, plus the names
+            f, args, state = np.ndarray.__reduce__(self)
+            return f, args, (state, list(self.rownames), list(self.colnames))
         return NamedArray, (tuple(self.shape),), self.__getstate__(), None, None
 
     def __reduce__(self):

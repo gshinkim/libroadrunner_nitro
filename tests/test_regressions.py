@@ -148,3 +148,18 @@ def test_named_array_names_follow_slices():
     assert n.copy().colnames == ['a', 'b', 'c'] and (n * 2).rownames == ['r0', 'r1']  # same shape: names kept
     assert n[n > 2].colnames == [] and n.reshape(3, 2).colnames == []
 
+
+def test_named_array_pickle_any_dtype_and_ndim():
+    """Pickling forced float and a 2-D shape: 3-D arrays failed, int and complex arrays came back as float."""
+    import copy
+    import pickle
+    for a in [np.arange(24.0).reshape(2, 3, 4), np.arange(6).reshape(2, 3), np.array([[1 + 2j, 3j]])]:
+        n = rn.NamedArray(a, colnames=['x'] * a.shape[-1])
+        for b in (pickle.loads(pickle.dumps(n)), copy.copy(n), copy.deepcopy(n)):
+            assert type(b) is rn.NamedArray and b.dtype == a.dtype and b.colnames == n.colnames
+            np.testing.assert_array_equal(b, a)
+    res = quiet().simulate(0, 1, 3)
+    b = pickle.loads(pickle.dumps(res))
+    assert b.colnames == res.colnames and b.dtype == float
+    np.testing.assert_array_equal(b, res)
+
