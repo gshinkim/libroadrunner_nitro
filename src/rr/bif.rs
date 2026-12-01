@@ -352,7 +352,9 @@ impl RoadRunner {
         }
         Ok(BifDiagram {
             parameter: parameter.to_string(), state_ids: m.state_ids.clone(), independent_ids: names, branches, bifurcations,
-            exit_code: r.meta.exit_code, message: r.meta.message.clone(),
+            exit_code: r.meta.exit_code,
+            // bifurcata's console wording names its own options
+            message: r.meta.message.replace(" - raise maxPoints or --max-points", "; raise the point limit (max_points in Python, \"maxPoints\" in C)"),
             declined: r.declined.iter().map(|d| format!("{} at {} = {}: {}", d.kind.abbreviation(), parameter, d.parameter, d.detail)).collect(),
             switch_failures: r.switch_failures.clone(), json,
         })

@@ -50,8 +50,24 @@ starts.
 - **Errors:** a failed simulation raises `RuntimeError`; bad input raises `ValueError`.
 - **Reproducible:** the same seed gives the same result, to the last bit, whatever the number of threads.
 
+## Bifurcation analysis
+
+`roadrunner_nitro.bifurcation`, also roadrunner_nitro's own, shows how a model's steady states and their stability
+change as one parameter varies: it follows the curve of steady states round folds, and locates and classifies folds,
+branch points and Hopf points (where oscillations begin).
+
+```python
+from roadrunner_nitro import bifurcation
+
+d = bifurcation.diagram(model, 'k2', (0.1, 2))   # k2 from 0.1 to 2, from the current steady state
+print(d)          # the bifurcations found
+d.plot('S1')      # steady states of S1: solid stable, dashed unstable
+```
+
+See the [bifurcation recipes](bifurcation.md) and the [API reference](api/bifurcation.md).
+
 ## Also
 
-- The [C API reference](../capi/), for using the same fitting from C and other languages.
+- The [C API reference](../capi/), for using the same fitting and bifurcation analysis from C and other languages.
 - The user manual (in preparation) explains the methods.
 - [Source code and releases](https://github.com/hsauro/libroadrunner_nitro) on GitHub.

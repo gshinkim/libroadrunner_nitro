@@ -54,3 +54,27 @@ def test_front_page_example(tmp_path, monkeypatch):
         exec(compile(code, 'index.md', 'exec'), ns)
     plt.close('all')
     assert set(ns['r'].values) == {'k1', 'k2'}
+
+
+def test_bifurcation_recipes(tmp_path, monkeypatch):
+    # the bifurcation recipes (docs/python/src/bifurcation.md) run as written, in order, in one namespace
+    mpl = pytest.importorskip('matplotlib')
+    mpl.use('Agg')
+    import matplotlib.pyplot as plt
+
+    monkeypatch.chdir(tmp_path)
+    text = open(os.path.join(os.path.dirname(RECIPES), 'bifurcation.md'), encoding='utf-8').read()
+    found = re.findall(r'```python\n(.*?)```', text, re.S)
+    assert len(found) >= 10
+    ns = {}
+    for i, code in enumerate(found):
+        try:
+            exec(compile(code, f'bifurcation.md block {i}', 'exec'), ns)
+        except Exception as e:  # noqa: BLE001
+            raise AssertionError(f'bifurcation recipe block {i} failed: {e!r}\n{code}') from e
+        plt.close('all')
+    # what the text says the recipes show
+    assert ns['h'].value == pytest.approx(2, abs=1e-8) and ns['h'].classification == 'supercritical'
+    assert (ns['lo'], ns['hi']) == pytest.approx((0.36951369, 1.2165882), abs=1e-7)
+    assert ns['late'].max() - ns['late'].min() > 1         # the Brusselator oscillates past its Hopf point
+    assert (tmp_path / 'switch.json').exists()

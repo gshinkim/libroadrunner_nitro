@@ -3,14 +3,16 @@
 An extended version of [libroadrunner](https://github.com/sys-bio/roadrunner) for simulating biochemical models
 (SBML), written in Rust. It keeps libroadrunner's programming interfaces and gives the same results, and adds model
 fitting: estimating parameters from data (PEtab problems, or a model and a data table), with exact gradients and
-uncertainty analysis. Bifurcation analysis is planned. libroadrunner remains the workhorse for simulation; use this
+uncertainty analysis, and bifurcation analysis: how steady states and their stability change with a parameter.
+libroadrunner remains the workhorse for simulation; use this
 one where you need the extensions. It needs neither libroadrunner nor libsbml, so the two can be installed side by
 side.
 
 Documentation: **https://hsauro.github.io/libroadrunner_nitro/**, with
-[model fitting in Python](https://hsauro.github.io/libroadrunner_nitro/python/) (recipes and the API reference) and
-the [C API reference](https://hsauro.github.io/libroadrunner_nitro/capi/) (libroadrunner's C API and the
-parameter-estimation API); a user manual is in preparation.
+[model fitting in Python](https://hsauro.github.io/libroadrunner_nitro/python/) and
+[bifurcation analysis in Python](https://hsauro.github.io/libroadrunner_nitro/python/bifurcation.html) (recipes and
+the API reference) and the [C API reference](https://hsauro.github.io/libroadrunner_nitro/capi/) (libroadrunner's C
+API, the parameter-estimation API and the bifurcation API); a user manual is in preparation.
 
 You can use it two ways:
 
@@ -173,6 +175,22 @@ driven by the exact gradient). The same fitting is in the C library through `rrc
 `capi/examples/fit.c`). PEtab placeholders, pre-equilibration and steady-state measurements (time `inf`) are
 supported; models with events, priors, and problems too large for forward sensitivities come later and are
 refused with a clear error until then.
+
+### Bifurcation analysis
+
+`roadrunner_nitro.bifurcation` follows a model's steady states as one parameter varies, round folds, with the
+stability of each, and locates and classifies folds, branch points and Hopf points (supercritical or subcritical):
+
+```python
+from roadrunner_nitro import bifurcation
+
+d = bifurcation.diagram(sbml, 'k2', (0.1, 2))  # a RoadRunner, SBML, Antimony or a file; from the current steady state
+print(d)                                        # the bifurcations found
+d.plot('S1')                                    # steady states: solid stable, dashed unstable
+```
+
+It runs the numerical methods of [bifurcata](https://github.com/sys-bio/bifurcata-rs) (in `crates/bifurcata`) on
+the model's exact Jacobian. The same analysis is in the C library through `rrc_bif.h` (see `capi/examples/bif.c`).
 
 ---
 

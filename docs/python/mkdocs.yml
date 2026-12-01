@@ -1,10 +1,11 @@
-# The Python documentation of roadrunner_nitro's fitting module: recipes and the API reference, one MkDocs site.
+# The Python documentation of roadrunner_nitro's own modules, fitting and bifurcation analysis: recipes and the API
+# reference, one MkDocs site.
 # Build from the repository root:  mkdocs build -f docs/python/mkdocs.yml   -> target/doc-python-site/index.html
 # Needs mkdocs-material and mkdocstrings[python]; the API pages are read from the source (python/), not imported,
 # so the Rust library need not be built.
-site_name: roadrunner_nitro - model fitting in Python
+site_name: roadrunner_nitro - model fitting and bifurcation analysis in Python
 site_url: https://hsauro.github.io/libroadrunner_nitro/python/
-site_description: Fitting SBML models to data with roadrunner_nitro.fit
+site_description: Fitting SBML models to data with roadrunner_nitro.fit, and bifurcation analysis with roadrunner_nitro.bifurcation
 repo_url: https://github.com/hsauro/libroadrunner_nitro
 edit_uri: blob/develop/docs/python/src/
 docs_dir: src
@@ -36,6 +37,9 @@ nav:
       - ModelFitter: api/modelfitter.md
       - Problem: api/problem.md
       - Results: api/results.md
+  - Bifurcation analysis:
+      - Recipes: bifurcation.md
+      - API reference: api/bifurcation.md
 
 extra_css:
   - stylesheets/extra.css
