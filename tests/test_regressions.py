@@ -105,3 +105,23 @@ def test_time_modulo_switch_at_tight_atol():
             12, 13, ['[T]'])
     np.testing.assert_allclose(y[1:9, 1], 0.2, rtol=1e-6)
     np.testing.assert_allclose(y[10:, 1], 0, atol=1e-12)
+
+
+# ---------------------------------------------------------------- Python face (bindings audit)
+
+AB = 'S1 = 10; S2 = 0; J1: S1 -> S2; k1*S1; k1 = 0.1'
+
+
+def quiet(src=AB):
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return rn.RoadRunner(sbml_of(src))
+
+
+def test_dir_without_model():
+    """dir() on an empty RoadRunner raised 'no model loaded' (getStoichiometryIds in _attr_map)."""
+    r = rn.RoadRunner()
+    assert 'simulate' in dir(r)
+    r.load(sbml_of(AB))
+    assert 'k1' in dir(r) and 'S1_amt' in dir(r)
+

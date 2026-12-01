@@ -289,7 +289,8 @@ class RoadRunner(object):
                 a.update({s: '[%s]' % s, s + '_conc': '[%s]' % s, s + '_amt': s})
             a.update({s: '[%s]' % s for s in rr.getBoundarySpeciesIds()})
             a.update({k: k for k in rr.getGlobalParameterIds() + rr.getCompartmentIds() + rr.getReactionIds()})
-            a.update({k: k for k in rr.getStoichiometryIds() if not k.startswith('stoich(')})  # named stoichiometries
+            st = rr.getStoichiometryIds() if rr.isModelLoaded() else []
+            a.update({k: k for k in st if not k.startswith('stoich(')})  # named stoichiometries
             object.__setattr__(self, '_attrs', a)
         return a
 
