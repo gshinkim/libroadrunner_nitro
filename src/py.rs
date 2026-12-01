@@ -772,6 +772,9 @@ impl PyRR {
     fn getValues(&mut self, sels: Vec<String>) -> PyResult<Vec<f64>> { self.rr().values(&sels).map_err(rerr) }
 
     fn getFloatingSpeciesIds(&mut self) -> Vec<String> { self.rr().floating_ids() }
+    fn getFloatingSpeciesConcentrationIds(&mut self) -> Vec<String> { self.rr().floating_concentration_ids() }
+    fn getBoundarySpeciesConcentrationIds(&mut self) -> Vec<String> { self.rr().boundary_concentration_ids() }
+    fn getFloatingSpeciesInitialConcentrationIds(&mut self) -> Vec<String> { self.rr().floating_init_ids() }
     fn getBoundarySpeciesIds(&mut self) -> Vec<String> { self.rr().boundary_ids() }
     fn getGlobalParameterIds(&mut self) -> Vec<String> { self.rr().global_parameter_ids() }
     fn getCompartmentIds(&mut self) -> Vec<String> { self.rr().compartment_ids() }

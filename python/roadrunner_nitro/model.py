@@ -41,7 +41,7 @@ class ExecutableModel(object):
         """time, floating species amounts and concentrations, parameters, compartments, reactions."""
         rr = self._r._rr
         fs = rr.getFloatingSpeciesIds()
-        return ['time'] + list(fs) + ['[%s]' % s for s in fs] + list(rr.getGlobalParameterIds()) + \
+        return ['time'] + list(fs) + rr.getFloatingSpeciesConcentrationIds() + list(rr.getGlobalParameterIds()) + \
             list(rr.getCompartmentIds()) + list(rr.getReactionIds())
 
     def getExecutableModelDesc(self):
@@ -138,13 +138,13 @@ class ExecutableModel(object):
         self._set(self.getConservedMoietyIds(), '%s', args)
 
     def getFloatingSpeciesConcentrationIds(self):
-        return ['[%s]' % s for s in self._r._rr.getFloatingSpeciesIds()]
+        return self._r._rr.getFloatingSpeciesConcentrationIds()
 
     def getBoundarySpeciesConcentrationIds(self):
-        return ['[%s]' % s for s in self._r._rr.getBoundarySpeciesIds()]
+        return self._r._rr.getBoundarySpeciesConcentrationIds()
 
     def getFloatingSpeciesInitConcentrationIds(self):
-        return ['init([%s])' % s for s in self._r._rr.getFloatingSpeciesIds()]
+        return self._r._rr.getFloatingSpeciesInitialConcentrationIds()
 
     def getFloatingSpeciesInitAmountIds(self):
         return ['init(%s)' % s for s in self._r._rr.getFloatingSpeciesIds()]

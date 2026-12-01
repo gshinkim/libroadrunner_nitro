@@ -46,3 +46,12 @@ fn gillespie_mean_sd_needs_two_runs() {
     let (m, sd) = r.gillespie_mean_sd(3, 0.0, 1.0, 3).unwrap();
     assert_eq!((m.nr, m.nc, sd.data.len()), (3, 3, 9));
 }
+
+#[test]
+fn selection_id_lists() {
+    let r = load("compartment C = 1; S1 in C; $B in C; J1: S1 -> B; k*S1; S1 = 1; B = 0; k = 1", |s| s);
+    assert_eq!(r.floating_concentration_ids(), ["[S1]"]);
+    assert_eq!(r.boundary_concentration_ids(), ["[B]"]);
+    assert_eq!(r.floating_init_ids(), ["init([S1])"]);
+    assert_eq!(r.floating_rate_ids(), ["S1'"]);
+}

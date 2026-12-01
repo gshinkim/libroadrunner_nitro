@@ -777,7 +777,11 @@ impl RoadRunner {
         rr.iter().filter(|r| !fs.contains(r)).cloned().chain(fs.iter().filter(|s| !skip.contains(s)).cloned())
             .map(|s| format!("{s}'")).collect()
     }
-    pub fn floating_init_ids(&self) -> Vec<String> { self.floating_ids().iter().map(|s| format!("init([{s}])")).collect() }
+    /// Selections of libroadrunner's id lists: `[S]`, `init([S])`, `S'` per floating species, `[B]` per boundary species.
+    pub fn floating_concentration_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "[{}]") }
+    pub fn boundary_concentration_ids(&self) -> Vec<String> { Self::fmt(&self.boundary_ids(), "[{}]") }
+    pub fn floating_init_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "init([{}])") }
+    pub fn floating_rate_ids(&self) -> Vec<String> { Self::fmt(&self.floating_ids(), "{}'") }
     fn ids(&self, k: usize) -> Vec<String> { self.c.as_ref().map_or(vec![], |c| c.info.ids[k].clone()) }
 
     /// Time-course symbol groups as the C API lists them (elasticities: `ec_ids`).
@@ -790,8 +794,8 @@ impl RoadRunner {
         let (fs, bs) = (self.floating_ids(), self.boundary_ids());
         let mut v = vec![];
         if !steady { v.push(("Time", Ids(vec!["time".into()]))); }
-        v.push(("Floating Species", Ids(Self::fmt(&fs, "[{}]"))));
-        v.push(("Boundary Species", Ids(Self::fmt(&bs, "[{}]"))));
+        v.push(("Floating Species", Ids(self.floating_concentration_ids())));
+        v.push(("Boundary Species", Ids(self.boundary_concentration_ids())));
         v.push(("Floating Species (amount)", Ids(fs)));
         v.push(("Boundary Species (amount)", Ids(bs)));
         v.push(("Global Parameters", Ids(self.global_parameter_ids())));
@@ -1068,9 +1072,9 @@ impl RoadRunner {
         sels.iter().zip(v).try_for_each(|(s, &x)| self.set_value(s, x))
     }
     fn fmt(ids: &[String], f: &str) -> Vec<String> { ids.iter().map(|s| f.replace("{}", s)).collect() }
-    pub fn floating_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = Self::fmt(&self.floating_ids(), "[{}]"); self.values(&s) }
+    pub fn floating_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = self.floating_concentration_ids(); self.values(&s) }
     pub fn floating_amounts(&mut self) -> Result<Vec<f64>, String> { let s = self.floating_ids(); self.values(&s) }
-    pub fn boundary_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = Self::fmt(&self.boundary_ids(), "[{}]"); self.values(&s) }
+    pub fn boundary_concentrations(&mut self) -> Result<Vec<f64>, String> { let s = self.boundary_concentration_ids(); self.values(&s) }
     pub fn boundary_amounts(&mut self) -> Result<Vec<f64>, String> { let s = self.boundary_ids(); self.values(&s) }
     pub fn global_parameter_values(&mut self) -> Result<Vec<f64>, String> { let s = self.global_parameter_ids(); self.values(&s) }
     pub fn compartment_volumes(&mut self) -> Result<Vec<f64>, String> { let s = self.compartment_ids(); self.values(&s) }
@@ -1115,10 +1119,11 @@ impl RoadRunner {
         let Some(c) = &self.c else { return };
         let fs = self.floating_ids();
         let mut sel = vec!["time".to_string()];
-        sel.extend(fs.iter().map(|s| format!("[{s}]")));
+        let conc = self.floating_concentration_ids();
+        sel.extend(conc.iter().cloned());
         sel.extend(c.info.rate_rule_ids.iter().filter(|r| !fs.contains(r)).cloned());
         self.sel = sel;
-        self.ssel = fs.iter().map(|s| format!("[{s}]")).collect();
+        self.ssel = conc;
     }
 
     pub fn selections(&self) -> &[String] { &self.sel }

@@ -264,8 +264,9 @@ class RoadRunner(object):
     def resetSelectionLists(self):
         """Selections back to the defaults: time, floating species concentrations, rate-rule values."""
         fs = self._rr.getFloatingSpeciesIds()
-        self.timeCourseSelections = ['time'] + ['[%s]' % s for s in fs] + [v for v in self._rr.getRateRuleIds() if v not in fs]
-        self.steadyStateSelections = ['[%s]' % s for s in fs]
+        conc = self._rr.getFloatingSpeciesConcentrationIds()
+        self.timeCourseSelections = ['time'] + conc + [v for v in self._rr.getRateRuleIds() if v not in fs]
+        self.steadyStateSelections = conc
 
     def getHasOnlySubstanceUnits(self, sid):
         m = re.search(r'<(?:\w+:)?species\b[^>]*?\bid\s*=\s*"%s"[^>]*' % re.escape(sid), self._rr.getSBML())
