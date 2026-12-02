@@ -183,6 +183,30 @@ fn conserved_total_amounts() {
     }
 }
 
+/// A constant species that is not a boundary species (as in BioModels' BIOMD0000000033) is a conserved total of
+/// its own in libroadrunner, and no state of the engine: that total is not offered, and the others can still be
+/// varied (before, all were offered and none could be: "conserved totals cannot be varied in this model").
+#[test]
+fn conserved_total_beside_a_constant_species() {
+    let ant = "const species E; J0: S1 -> S2; k1*S1*E\n J1: S2 -> S1; k2*S2\n k1 = 1; k2 = 3; S1 = 3; S2 = 1; E = 1";
+    let sbml = antimony::sbml::write_sbml(&antimony::parse(ant).document);
+    let (was, now) = ("boundaryCondition=\"true\" constant=\"false\"", "boundaryCondition=\"false\" constant=\"true\"");
+    assert!(sbml.contains(was));
+    let mut r = RoadRunner::new();
+    r.load_sbml(&sbml.replace(was, now), None).unwrap();
+    let ids = r.bifurcation_parameter_ids().unwrap();
+    let totals: Vec<&String> = ids.iter().filter(|k| k.starts_with("_CSUM")).collect();
+    assert_eq!(totals.len(), 1, "one total can be varied: {ids:?}");
+    let d = r.bifurcation(totals[0], 1.0, 10.0, &BifOptions::default()).unwrap();
+    let n = d.state_ids.len();
+    let (i1, i2) = (d.state_ids.iter().position(|s| s == "S1").unwrap(), d.state_ids.iter().position(|s| s == "S2").unwrap());
+    for b in &d.branches {
+        for (p, t) in b.parameter.iter().enumerate() { close(b.states[p * n + i1] + b.states[p * n + i2], *t, 1e-9, "S1 + S2 = T"); }
+    }
+    r.set_conservation_laws(true).unwrap();
+    close(r.get_value(totals[0]).unwrap(), 4.0, 1e-12, "libroadrunner's total of the same name");
+}
+
 #[test]
 fn refusals() {
     let mut r = load(BRUSSELATOR);

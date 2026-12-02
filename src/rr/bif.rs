@@ -16,7 +16,7 @@ use bifurcata::run::{EquilibriumRun, RunResult};
 use bifurcata::serialise::{run_to_json_string, SerialiseOptions};
 use bifurcata::types::BifurcationKind;
 
-use super::RoadRunner;
+use super::{Core, RoadRunner};
 use crate::model::{Key, Model, Work};
 
 /// Settings of a run; `None` keeps bifurcata's default.
@@ -189,6 +189,18 @@ fn inverse(a: &[f64], n: usize) -> Option<Vec<f64>> {
     Some((0..n * n).map(|t| inv[(t / n, t % n)]).collect())
 }
 
+/// The conserved totals that can be varied: k of `_CSUMk` and the species of the total with their coefficients,
+/// for each total with a state of the engine among its species. (A species no reaction changes is a total of its
+/// own in libroadrunner and no state of the engine: such a total is left out.)
+fn totals(c: &Core) -> Vec<(usize, Vec<(String, f64)>)> {
+    let (ls, ni) = (c.ls(), c.ls().ni);
+    c.csum_dep().iter().enumerate().filter_map(|(q, &d)| {
+        let mut terms = vec![(c.ls_rows[ls.order[ni + d]].clone(), 1.0)];
+        terms.extend((0..ni).map(|b| (c.ls_rows[ls.order[b]].clone(), -ls.l0[d * ni + b])).filter(|t| t.1 != 0.0));
+        terms.iter().any(|t| c.m.state_ids.contains(&t.0)).then_some((q, terms))
+    }).collect()
+}
+
 impl RoadRunner {
     /// Names of the parameters a bifurcation analysis can vary: global parameters (not set by rules), boundary
     /// species and conserved moiety totals (`_CSUM0`, ... when the model has conservation laws).
@@ -198,7 +210,8 @@ impl RoadRunner {
             .filter(|k| c.kpos.contains_key(*k) && !c.m.state_ids.contains(k) && !c.info.rule_vars.contains(k)
                         && !c.info.changing.contains(*k))
             .cloned().collect();
-        v.extend((0..c.csum_dep().len()).map(|q| format!("_CSUM{q}")));
+        let t = totals(c);
+        if t.len() == c.m.dep.len() { v.extend(t.iter().map(|(q, _)| format!("_CSUM{q}"))); }
         Ok(v)
     }
 
@@ -259,17 +272,13 @@ impl RoadRunner {
         m.totals_of(&s0, &mut tc0);
 
         // libroadrunner's totals T = G a (amounts of libstruct's species) at the start, and d tc / d T
-        let (ls, ni_ls, dep_ls) = (c.ls().clone(), c.ls().ni, c.csum_dep().to_vec());
-        let nt = dep_ls.len();
+        let live = totals(c);
+        let nt = live.len();
         let mut g = vec![0.0; nt * nx]; // d T / d s over the engine states
         let mut t0 = vec![0.0; nt];
         let mut ok = true;
-        for (q, &d) in dep_ls.iter().enumerate() {
-            let mut terms = vec![(ls.order[ni_ls + d], 1.0)];
-            terms.extend((0..ni_ls).map(|b| (ls.order[b], -ls.l0[d * ni_ls + b])));
-            for (row, coef) in terms {
-                if coef == 0.0 { continue; }
-                let id = c.ls_rows[row].clone();
+        for (q, (_, terms)) in live.iter().enumerate() {
+            for (id, coef) in terms.clone() {
                 match c.m.state_ids.iter().position(|x| *x == id) {
                     Some(j) => { g[q * nx + j] += coef * amt[j]; t0[q] += coef * amt[j] * s0[j]; }
                     None => t0[q] += coef * c.species(&id, false)?, // a constant species
@@ -286,7 +295,7 @@ impl RoadRunner {
                 match inverse(&mmat, nd) { Some(v) => minv = v, None => ok = false }
             }
             if ok {
-                pars.extend((0..nt).map(|q| (format!("_CSUM{q}"), Par::Total(q))));
+                pars.extend(live.iter().enumerate().map(|(q, (k, _))| (format!("_CSUM{k}"), Par::Total(q))));
             }
         }
         let active = match pars.iter().position(|p| p.0 == parameter) {
