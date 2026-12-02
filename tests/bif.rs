@@ -195,6 +195,30 @@ fn refusals() {
     assert!(e.contains("events"), "{e}");
 }
 
+/// Values the continuation cannot run with are refused: before, a NaN or infinite step and an infinite range
+/// never returned, and a zero or negative step gave a curve of repeated or backward points.
+#[test]
+fn absurd_values_are_refused() {
+    let mut r = load(BRUSSELATOR);
+    let o = |f: fn(&mut BifOptions)| { let mut o = BifOptions::default(); f(&mut o); o };
+    for (o, what) in [
+        (o(|o| o.initial_step = Some(0.0)), "first step"),
+        (o(|o| o.initial_step = Some(-0.1)), "first step"),
+        (o(|o| o.max_step = Some(0.0)), "largest step"),
+        (o(|o| o.min_step = Some(f64::NAN)), "smallest step"),
+        (o(|o| o.max_points = Some(0)), "point limit"),
+        (o(|o| o.initial_step = Some(f64::NAN)), "first step"),
+        (o(|o| o.initial_step = Some(f64::INFINITY)), "first step"),
+    ] {
+        let e = r.bifurcation("B", 1.0, 4.0, &o).err().unwrap_or_else(|| panic!("{what}: accepted {o:?}"));
+        assert!(e.contains(what), "{e}");
+    }
+    for (lo, hi) in [(1.0, f64::INFINITY), (f64::NEG_INFINITY, 4.0)] {
+        let e = r.bifurcation("B", lo, hi, &BifOptions::default()).err().expect("an infinite range is refused");
+        assert!(e.contains("finite"), "{e}");
+    }
+}
+
 #[test]
 fn json_round_trip() {
     let mut r = load(BRUSSELATOR);

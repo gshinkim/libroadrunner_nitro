@@ -207,6 +207,14 @@ impl RoadRunner {
     /// branch points and Hopf points. The model's values are left unchanged.
     pub fn bifurcation(&mut self, parameter: &str, lo: f64, hi: f64, o: &BifOptions) -> Result<BifDiagram, String> {
         if !(lo < hi) { return Err(format!("bifurcation: the range needs lower < upper (got {lo}, {hi})")); }
+        // the continuation does not return on an infinite range or a NaN step, and walks nowhere on a step <= 0
+        if !(lo.is_finite() && hi.is_finite()) { return Err(format!("bifurcation: the range needs finite bounds (got {lo}, {hi})")); }
+        for (what, v) in [("first step", o.initial_step), ("smallest step", o.min_step), ("largest step", o.max_step)] {
+            if v.is_some_and(|v| !(v > 0.0 && v.is_finite())) {
+                return Err(format!("bifurcation: the {what} needs a positive finite number (got {})", v.unwrap()));
+            }
+        }
+        if o.max_points == Some(0) { return Err("bifurcation: the point limit needs to be at least 1".into()); }
         let c = self.core_mut()?;
         let m = &c.m;
         if m.has_events() { return Err("bifurcation analysis: the model has events (steady states are continued without them)".into()); }
