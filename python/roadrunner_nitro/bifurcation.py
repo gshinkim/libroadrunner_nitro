@@ -226,6 +226,8 @@ class Diagram:
             lines.append(f'  failed: {self.message}')
         for s in self.switch_failures:
             lines.append(f'  switching failed at {s}')
+        for s in self.declined:
+            lines.append(f'  not confirmed: {s}')
         return '\n'.join(lines)
 
     def __repr__(self):
