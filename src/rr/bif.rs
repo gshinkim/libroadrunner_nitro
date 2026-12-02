@@ -220,7 +220,8 @@ impl RoadRunner {
         if m.has_events() { return Err("bifurcation analysis: the model has events (steady states are continued without them)".into()); }
         if m.has_delays() { return Err("bifurcation analysis: the model has delays".into()); }
         if m.has_algebraic() { return Err("bifurcation analysis: the model has algebraic rules".into()); }
-        if m.time_dependent() { return Err("bifurcation analysis: the model's rates depend on time".into()); }
+        // c.nss: time anywhere in the model (a piecewise in time has no time derivative, so time_dependent misses it)
+        if m.time_dependent() || c.nss { return Err("bifurcation analysis: the model's rates depend on time".into()); }
         if m.ni() == 0 { return Err("bifurcation analysis: the model has no independent states".into()); }
         let fids = c.fids().to_vec();
         for s in m.state_ids.iter().filter(|s| c.info.comp_of.contains_key(*s)) {

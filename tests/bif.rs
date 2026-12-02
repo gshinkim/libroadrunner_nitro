@@ -219,6 +219,15 @@ fn absurd_values_are_refused() {
     }
 }
 
+/// A rate that switches at a time (a piecewise in time has no derivative in time, so the engine's
+/// `time_dependent` misses it) is refused like any other time dependence, as the steady-state solver refuses it.
+#[test]
+fn piecewise_in_time_is_refused() {
+    let mut r = load("J0: -> x; k*piecewise(1, time < 10, 3); J1: x -> ; x; k = 1; x = 0");
+    let e = r.bifurcation("k", 0.0, 4.0, &BifOptions::default()).err().expect("refused");
+    assert!(e.contains("depend on time"), "{e}");
+}
+
 #[test]
 fn json_round_trip() {
     let mut r = load(BRUSSELATOR);
