@@ -369,11 +369,19 @@ impl RoadRunner {
                 br.origin = bifurcations.iter().position(|x| x.branch == p && x.id == o);
             }
         }
+        // bifurcata's console wording names its own options
+        let mut message = r.meta.message.replace(" - raise maxPoints or --max-points", "; raise the point limit (max_points in Python, \"maxPoints\" in C)");
+        // a step is measured in the parameter and the states together: where the states are larger than all the
+        // steps of a branch, the point limit is reached near the start and more points are not the remedy
+        let big = branches.iter().filter(|b| b.termination == "maxPoints").flat_map(|b| &b.states).fold(0.0f64, |a, v| a.max(v.abs()));
+        if big > opts.max_points as f64 * opts.max_step {
+            message += &format!(", or rather the steps: the states reach {big:.0} and the largest step is {} (max_step and step in Python, \
+                                 \"maxStep\" and \"initialStep\" in C; about a hundredth and a thousandth of the states' size)", opts.max_step);
+        }
         Ok(BifDiagram {
             parameter: parameter.to_string(), state_ids: m.state_ids.clone(), independent_ids: names, branches, bifurcations,
             exit_code: r.meta.exit_code,
-            // bifurcata's console wording names its own options
-            message: r.meta.message.replace(" - raise maxPoints or --max-points", "; raise the point limit (max_points in Python, \"maxPoints\" in C)"),
+            message,
             declined: r.declined.iter().map(|d| format!("{} at {} = {}: {}", d.kind.abbreviation(), parameter, d.parameter, d.detail)).collect(),
             switch_failures: r.switch_failures.clone(), json,
         })

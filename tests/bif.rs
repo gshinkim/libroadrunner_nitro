@@ -243,6 +243,21 @@ fn absurd_values_are_refused() {
     }
 }
 
+/// The Brusselator with its species counted in thousandths (X = 1000, Y = 1200): a step is measured in the
+/// parameter and the states together, so the default steps cover B = 1.1 to 1.3 in 1000 points and no Hopf point.
+/// The message names the remedy (before, only "raise the point limit", which would take 30 times the points), and
+/// the remedy finds the Hopf point at B = 2.
+#[test]
+fn large_states_message_names_the_step() {
+    let mut r = load("J0: -> X; 1000*A\n J1: X -> Y; B*X\n J2: 2X + Y -> 3X; X^2*Y/1e6\n J3: X -> ; X\n A = 1; B = 1.2; X = 1000; Y = 1200");
+    let d = r.bifurcation("B", 1.0, 4.0, &BifOptions::default()).unwrap();
+    assert!(found(&d, "Hopf").is_empty() && d.branches.iter().all(|b| b.termination == "maxPoints"));
+    assert!(d.message.contains("max_step") && d.message.contains("the states reach 1"), "{}", d.message);
+    let o = BifOptions { initial_step: Some(10.0), max_step: Some(100.0), ..Default::default() };
+    let d = r.bifurcation("B", 1.0, 4.0, &o).unwrap();
+    close(found(&d, "Hopf")[0].parameter, 2.0, 1e-7, "Hopf at B = 2");
+}
+
 /// A conversion factor is compiled into the model (setValue refuses it), so varying it changed nothing: it is
 /// not offered and not accepted.
 #[test]
