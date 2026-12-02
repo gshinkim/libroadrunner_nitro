@@ -10,9 +10,12 @@ const IND: i64 = 0x80000;
 const DEP: i64 = 0x40000;
 
 /// A species reference of the SBML: (species, reaction index, reactant, position in its list, id, stoichiometry).
+/// `rx` is the reaction's place in `reaction_ids`; `doc_rx` its place in the SBML, which differs after a fast
+/// reaction (no reaction of the engine: its references are not listed).
 struct SRef {
     species: String,
     rx: usize,
+    doc_rx: usize,
     reactant: bool,
     pos: usize,
     id: Option<String>,
@@ -73,9 +76,10 @@ impl RoadRunner {
     fn srefs(&self) -> Result<Vec<SRef>, String> {
         let doc = self.doc()?;
         let Some(m) = doc.model else { return Ok(vec![]) };
-        Ok(m.reactions.iter().enumerate().flat_map(|(rx, r)| {
+        let place: HashMap<String, usize> = self.reaction_ids().into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+        Ok(m.reactions.iter().enumerate().filter_map(|(doc_rx, r)| Some((doc_rx, *place.get(&r.id)?, r))).flat_map(|(doc_rx, rx, r)| {
             let side = |l: &Vec<sbml_io::SpeciesReference>, reactant: bool| l.iter().enumerate().map(move |(pos, s)|
-                SRef { species: s.species.clone(), rx, reactant, pos, id: s.id.clone(), value: s.stoichiometry.unwrap_or(1.0), math: s.stoichiometry_math.clone() }).collect::<Vec<_>>();
+                SRef { species: s.species.clone(), rx, doc_rx, reactant, pos, id: s.id.clone(), value: s.stoichiometry.unwrap_or(1.0), math: s.stoichiometry_math.clone() }).collect::<Vec<_>>();
             side(&r.reactants, true).into_iter().chain(side(&r.products, false))
         }).collect())
     }
@@ -271,7 +275,7 @@ impl RoadRunner {
         }
         let initial = self.sref_value(s, true)?;
         let mut doc = self.doc()?;
-        let reaction = &mut doc.model.as_mut().ok_or("no model")?.reactions[s.rx];
+        let reaction = &mut doc.model.as_mut().ok_or("no model")?.reactions[s.doc_rx];
         let sr = &mut (if s.reactant { &mut reaction.reactants } else { &mut reaction.products })[s.pos];
         if sr.stoichiometry_math.is_some() { return Err("stoichiometry is governed by stoichiometryMath".into()); }
         sr.stoichiometry = Some(value);
