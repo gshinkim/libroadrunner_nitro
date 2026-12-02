@@ -208,7 +208,7 @@ impl RoadRunner {
         let c = self.core()?;
         let mut v: Vec<String> = c.info.ids[2].iter().chain(&c.info.ids[1])
             .filter(|k| c.kpos.contains_key(*k) && !c.m.state_ids.contains(k) && !c.info.rule_vars.contains(k)
-                        && !c.info.changing.contains(*k))
+                        && !c.info.changing.contains(*k) && !c.info.conversion_factors.contains(k))
             .cloned().collect();
         let t = totals(c);
         if t.len() == c.m.dep.len() { v.extend(t.iter().map(|(q, _)| format!("_CSUM{q}"))); }
@@ -255,6 +255,7 @@ impl RoadRunner {
         for k in ids {
             let Some(&q) = c.kpos.get(&k) else { continue };
             if c.m.state_ids.contains(&k) || c.info.rule_vars.contains(&k) || c.info.changing.contains(&k) { continue; }
+            if c.info.conversion_factors.contains(&k) { continue; } // compiled into the model: its value is not read
             // a boundary species held as an amount is given as a concentration
             let f = if c.info.amount_params.contains(&k) && c.info.comp_of.contains_key(&k) { c.species_raw(&k)?.1 } else { 1.0 };
             pars.push((k, Par::Key(q, f)));

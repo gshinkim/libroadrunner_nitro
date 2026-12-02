@@ -243,6 +243,20 @@ fn absurd_values_are_refused() {
     }
 }
 
+/// A conversion factor is compiled into the model (setValue refuses it), so varying it changed nothing: it is
+/// not offered and not accepted.
+#[test]
+fn conversion_factor_is_not_a_parameter() {
+    let sbml = antimony::sbml::write_sbml(&antimony::parse("J0: -> x; k; J1: x -> ; x; k = 1; cf = 2; x = 0").document);
+    assert!(sbml.contains("<model>"));
+    let mut r = RoadRunner::new();
+    r.load_sbml(&sbml.replace("<model>", "<model conversionFactor=\"cf\">"), None).unwrap();
+    assert!(r.set_value("cf", 3.0).is_err(), "the engine holds cf as a conversion factor");
+    assert_eq!(r.bifurcation_parameter_ids().unwrap(), ["k"]);
+    let e = r.bifurcation("cf", 1.0, 4.0, &BifOptions::default()).err().expect("refused");
+    assert!(e.contains("choose one of: k"), "{e}");
+}
+
 /// A rate that switches at a time (a piecewise in time has no derivative in time, so the engine's
 /// `time_dependent` misses it) is refused like any other time dependence, as the steady-state solver refuses it.
 #[test]
