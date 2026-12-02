@@ -169,7 +169,8 @@ class RoadRunnerTests(unittest.TestCase):
                     nsd_wrong += 1
             elif (np.isinf(Y)):
                 nsd_wrong += 1
-        self.assertLessEqual(nsd_wrong, 5)
+        # roadrunner_nitro: no assertion here (libroadrunner's had one); stochTest checks the count after its
+        # rerun of an unlucky draw, which an assertion here bypassed
         return nsd_wrong, Yvec
 
     def readSettingsFile(self, stochdir, tnum):
@@ -408,7 +409,7 @@ class RoadRunnerTests(unittest.TestCase):
                     (nlnmean_wrong and nlnmean_wrong > 3) or \
                     (nlnsd_wrong and nlnsd_wrong > 5):
                 # Re-run it to see if we just got unlucky:
-                (nmean_wrong, nsd_wrong, nlmean_wrong, nlnds_wrong) = self.simulateFile(file, tnum, expected_results)
+                (nmean_wrong, nsd_wrong, nlnmean_wrong, nlnsd_wrong) = self.simulateFile(file, tnum, expected_results)  # roadrunner_nitro: libroadrunner misspelt the last two, so the rerun's log counts were ignored
                 redo = True
             time_tot = time.time() - t1
             self.writeResults(tnum, file, nmean_wrong, nsd_wrong, nlnmean_wrong, nlnsd_wrong, time_tot, redo)
