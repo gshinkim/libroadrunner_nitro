@@ -946,15 +946,55 @@ impl PyRR {
 
     /// Parameters a bifurcation analysis can vary (roadrunner_nitro.bifurcation wraps these two).
     fn _bifurcation_parameter_ids(&mut self) -> PyResult<Vec<String>> { self.rr().bifurcation_parameter_ids().map_err(rerr) }
-    /// The continuation as a dict of plain values and arrays (crate::rr::bif::BifDiagram).
+    /// One analysis (`analysis`: "steady", "curve", "cycles", "cycle_curve" or "diagram"; `kind` for the curves)
+    /// with its settings in `opts` (the names of crate::rr::BifOptions, CycleSettings and DiagramSettings), as a dict
+    /// of plain values and arrays (crate::rr::BifDiagram).
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (parameter, lo, hi, direction=0, switch=false, max_points=None, initial_step=None, min_step=None,
-                        max_step=None, detect=None, normal_forms=None))]
-    fn _bifurcation<'py>(&mut self, py: Python<'py>, parameter: &str, lo: f64, hi: f64, direction: i32, switch: bool,
-                         max_points: Option<usize>, initial_step: Option<f64>, min_step: Option<f64>, max_step: Option<f64>,
-                         detect: Option<bool>, normal_forms: Option<bool>) -> PyResult<Bound<'py, PyDict>> {
-        let o = crate::rr::BifOptions { direction, switch, max_points, initial_step, min_step, max_step, detect, normal_forms };
-        let r = self.rr().bifurcation(parameter, lo, hi, &o).map_err(rerr)?;
+    #[pyo3(signature = (analysis, parameter, lo, hi, second=None, kind=None, opts=None))]
+    fn _bifurcation_run<'py>(&mut self, py: Python<'py>, analysis: &str, parameter: &str, lo: f64, hi: f64, second: Option<&str>,
+                             kind: Option<&str>, opts: Option<Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyDict>> {
+        use crate::rr::{BifOptions, CycleSettings, DiagramSettings};
+        let (mut o, mut c, mut g) = (BifOptions::default(), CycleSettings::default(), DiagramSettings::default());
+        if let Some(opts) = opts {
+            for (k, v) in opts.iter() {
+                let k: String = k.extract()?;
+                if v.is_none() { continue; }
+                match k.as_str() {
+                    "direction" => o.direction = v.extract()?,
+                    "switch" => o.switch = v.extract()?,
+                    "max_points" => o.max_points = Some(v.extract()?),
+                    "initial_step" => o.initial_step = Some(v.extract()?),
+                    "min_step" => o.min_step = Some(v.extract()?),
+                    "max_step" => o.max_step = Some(v.extract()?),
+                    "detect" => o.detect = Some(v.extract()?),
+                    "normal_forms" => o.normal_forms = Some(v.extract()?),
+                    "from_simulation" => c.from_simulation = v.extract()?,
+                    "intervals" => { c.intervals = v.extract()?; g.cycle.intervals = c.intervals; }
+                    "coll_points" => { c.coll_points = v.extract()?; g.cycle.coll_points = c.coll_points; }
+                    "settle" => c.settle = v.extract()?,
+                    "search" => c.search = v.extract()?,
+                    "step" => c.step = v.extract()?,
+                    "max_depth" => g.max_depth = v.extract()?,
+                    "max_branches" => g.max_branches = Some(v.extract()?),
+                    "max_total_points" => g.max_total_points = Some(v.extract()?),
+                    "cycles" => g.cycles = v.extract()?,
+                    "max_cycle_branches" => g.max_cycle_branches = Some(v.extract()?),
+                    "max_cycle_points" => g.max_cycle_points = Some(v.extract()?),
+                    "cycle_points_per_branch" => g.cycle_points_per_branch = v.extract()?,
+                    "time_limit" => g.time_limit = Some(v.extract()?),
+                    _ => return Err(verr(format!("unknown bifurcation option '{k}'"))),
+                }
+            }
+        }
+        fn need<'a>(x: Option<&'a str>, what: &str) -> PyResult<&'a str> { x.ok_or_else(|| verr(format!("this analysis needs {what}"))) }
+        let r = match analysis {
+            "steady" => self.rr().bifurcation(parameter, lo, hi, &o),
+            "curve" => self.rr().bifurcation_curve(parameter, need(second, "a second parameter")?, lo, hi, need(kind, "a kind")?, &o),
+            "cycles" => self.rr().bifurcation_cycles(parameter, lo, hi, &o, &c),
+            "cycle_curve" => self.rr().bifurcation_cycle_curve(parameter, need(second, "a second parameter")?, lo, hi, need(kind, "a kind")?, &o, &c),
+            "diagram" => self.rr().bifurcation_diagram(parameter, lo, hi, &o, &g),
+            _ => return Err(verr(format!("unknown bifurcation analysis '{analysis}'"))),
+        }.map_err(rerr)?;
         let (n, ni) = (r.state_ids.len(), r.independent_ids.len());
         let d = PyDict::new(py);
         let branches = pyo3::types::PyList::empty(py);
@@ -962,13 +1002,21 @@ impl PyRR {
             let e = PyDict::new(py);
             let np = b.parameter.len();
             e.set_item("id", b.id)?;
+            e.set_item("kind", &b.kind)?;
             e.set_item("parent", b.parent)?;
             e.set_item("origin", b.origin)?;
             e.set_item("parameter", arr(py, b.parameter.clone(), &[np])?)?;
+            e.set_item("parameter2", if b.parameter2.is_empty() { py.None().into_bound(py) } else { arr(py, b.parameter2.clone(), &[np])? })?;
             e.set_item("states", arr(py, b.states.clone(), &[np, n])?)?;
             e.set_item("unstable", b.unstable.clone())?;
             let ev: Vec<numpy::Complex64> = b.eigenvalues.iter().map(|&(re, im)| numpy::Complex64::new(re, im)).collect();
-            e.set_item("eigenvalues", numpy::PyArray1::from_vec(py, ev).reshape([np, ni])?)?;
+            let rows = if ni > 0 && ev.len() == np * ni { np } else { 0 };
+            e.set_item("eigenvalues", numpy::PyArray1::from_vec(py, if rows > 0 { ev } else { vec![] }).reshape([rows, ni])?)?;
+            if b.kind == "cycle" {
+                e.set_item("period", arr(py, b.period.clone(), &[np])?)?;
+                e.set_item("state_min", arr(py, b.state_min.clone(), &[np, ni])?)?;
+                e.set_item("state_max", arr(py, b.state_max.clone(), &[np, ni])?)?;
+            }
             e.set_item("termination", &b.termination)?;
             e.set_item("termination_detail", &b.termination_detail)?;
             branches.append(e)?;
@@ -981,6 +1029,8 @@ impl PyRR {
             e.set_item("kind", &x.kind)?;
             e.set_item("abbreviation", &x.abbreviation)?;
             e.set_item("parameter", x.parameter)?;
+            e.set_item("parameter2", x.parameter2)?;
+            e.set_item("period", x.period)?;
             e.set_item("states", x.states.clone())?;
             let c = PyDict::new(py);
             for (k, v) in &x.coefficients { c.set_item(k, v)?; }
@@ -990,6 +1040,7 @@ impl PyRR {
             points.append(e)?;
         }
         d.set_item("parameter", &r.parameter)?;
+        d.set_item("parameters", r.parameters.clone())?;
         d.set_item("state_ids", r.state_ids.clone())?;
         d.set_item("independent_ids", r.independent_ids.clone())?;
         d.set_item("branches", branches)?;

@@ -124,3 +124,107 @@ def test_refusals():
         bifurcation.diagram("J0: -> S; k*S - S^2\n k = 1; S = 1\n E1: at time > 5: k = 2", 'k', (0, 2))
     with pytest.raises(ValueError, match='direction'):
         bifurcation.diagram(BRUSSELATOR, 'B', (1, 4), direction='sideways')
+
+
+# ---------------------------------------------------------------- curves, periodic orbits, automatic diagrams
+# (the numbers are checked against MatCont and closed forms in tests/bif.rs; these check the Python layer)
+
+ADAPTIVE = """
+    J0: -> x; y
+    J1: -> y; z
+    J2: -> z; -alpha*z - beta*y - x + x^2
+    alpha = -10; beta = 1; x = 0; y = 0; z = 0
+"""
+
+
+def test_hopf_curve_in_two_parameters():
+    d = bifurcation.curve(BRUSSELATOR, ('B', 'A'), (1, 4), kind='hopf', max_points=60)
+    assert d.parameters == ['B', 'A'] and d.parameter == 'B'
+    for b in d.branches:
+        assert b.kind == 'equilibrium' and b.values2 is not None
+        assert np.allclose(b.values, 1 + b.values2 ** 2, atol=1e-7)      # B = 1 + A^2
+        assert np.array_equal(b['A'], b.values2)
+    with pytest.raises(ValueError, match='pair'):
+        bifurcation.curve(BRUSSELATOR, 'B', (1, 4))
+    with pytest.raises(ValueError, match="'fold' or 'hopf'"):
+        bifurcation.curve(BRUSSELATOR, ('B', 'A'), (1, 4), kind='cusp')
+
+
+def test_fold_curve_cusp():
+    # the switch's two folds meet at a cusp
+    d = bifurcation.curve(SWITCH.replace('$S -> x; S*(', '-> x; (').replace('S = 1; ', ''), ('k2', 'k0'), (0.2, 3))
+    cp = d['Cusp']
+    assert len(cp) == 1 and cp[0].label == 'CP' and cp[0].value2 is not None
+    assert 'cusp' in str(d)
+
+
+def test_cycles_from_a_hopf_point():
+    d = bifurcation.cycles(ADAPTIVE, 'alpha', (-12, 1.5))
+    b = d.branches[0]
+    assert b.kind == 'cycle' and b.stable is None and b.unstable is None
+    assert b.values[0] == pytest.approx(1, abs=1e-6) and b.period[0] == pytest.approx(2 * np.pi, rel=1e-4)
+    assert np.all(b.max('x') >= b.min('x')) and np.array_equal(b['period'], b.period)
+    pd = d['PD']
+    assert len(pd) == 2 and all(abs(abs(p.value) - 0.6303020) < 1e-7 for p in pd)
+    assert all(p.period == pytest.approx(6.364071, rel=1e-6) for p in pd)
+    assert 'T = 6.36407' in str(d)
+    with pytest.raises(ValueError, match='steady states'):
+        bifurcation.diagram(ADAPTIVE, 'alpha', (-12, 1.5)).branches[0].min('x')
+
+
+def test_cycles_from_a_simulation():
+    r = rr(BRUSSELATOR)
+    r.B = 3
+    d = bifurcation.cycles(r, 'B', (2.5, 3.5), from_simulation=True, max_points=20)
+    assert len(d.branches) == 2 and all(b.kind == 'cycle' for b in d.branches)
+    b = d.branches[0]
+    assert b.values[0] == pytest.approx(3) and b.period[0] == pytest.approx(7.1569, rel=1e-3)
+    assert r.B == 3                                                      # the model is left as it was
+
+
+def test_cycle_curve():
+    bautin = """
+        r2 := x^2 + y^2
+        J0: -> x; (m1 + m2*r2 - r2^2)*x - (1.3 + 0.4*r2)*y
+        J1: -> y; (1.3 + 0.4*r2)*x + (m1 + m2*r2 - r2^2)*y
+        m1 = 0.3; m2 = 1; x = 0; y = 0
+    """
+    d = bifurcation.cycle_curve(bautin, ('m1', 'm2'), (-2.25, 0.5), kind='lpc', step=0.05, max_step=0.2, max_points=25)
+    assert d.parameters == ['m1', 'm2']
+    for b in d.branches:
+        keep = b.values2 > 0.05
+        assert np.allclose(b.values[keep], -b.values2[keep] ** 2 / 4, atol=1e-8)       # m1 = -m2^2/4
+        assert np.allclose((b.max('x') - b.min('x'))[keep] / 2, np.sqrt(b.values2[keep] / 2), atol=1e-7)
+
+
+def test_explore():
+    d = bifurcation.explore(PP2, 'p1', (0, 1), cycles=True, step=0.01, max_step=0.02, max_points=600)
+    assert d.ok
+    assert any(abs(b.value - 0.671593847479) < 1e-8 for b in d['Hopf'])
+    assert any(abs(b.value - 0.832929322234) < 1e-8 for b in d['Fold'])
+    kinds = {b.kind for b in d.branches}
+    assert kinds == {'equilibrium', 'cycle'}
+    for b in d.branches:
+        if b.parent is not None:
+            assert d.bifurcations[b.origin].branch == b.parent
+    quick = bifurcation.explore(PP2, 'p1', (0, 1), time_limit=1e-9)
+    assert quick.exit_code == 1 and quick.ok
+
+
+def test_new_plots(tmp_path):
+    pytest.importorskip('matplotlib')
+    import matplotlib
+    matplotlib.use('Agg')
+    ax = bifurcation.curve(BRUSSELATOR, ('B', 'A'), (1, 4), kind='hopf', max_points=60).plot()
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ('B', 'A')
+    d = bifurcation.cycles(ADAPTIVE, 'alpha', (-12, 1.5))
+    ax = d.plot('x')
+    assert ':' in {line.get_linestyle() for line in ax.get_lines()}       # the orbits' range, dotted
+    ax = d.plot('period')
+    assert ax.get_ylabel() == 'period'
+    ax.figure.savefig(tmp_path / 'cycles.png')
+
+
+def test_unknown_option():
+    with pytest.raises(ValueError, match="unknown bifurcation option 'nope'"):
+        bifurcation._core(BRUSSELATOR)._bifurcation_run('steady', 'B', 1, 4, None, None, {'nope': 1})
