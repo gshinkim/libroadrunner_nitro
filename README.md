@@ -179,7 +179,10 @@ refused with a clear error until then.
 ### Bifurcation analysis
 
 `roadrunner_nitro.bifurcation` follows a model's steady states as one parameter varies, round folds, with the
-stability of each, and locates and classifies folds, branch points and Hopf points (supercritical or subcritical):
+stability of each, and locates and classifies folds, branch points and Hopf points (supercritical or subcritical).
+It also follows folds and Hopf points in two parameters (`curve`), the periodic orbits born at Hopf points
+(`cycles`), their bifurcations in two parameters (`cycle_curve`), and builds a whole diagram automatically
+(`explore`):
 
 ```python
 from roadrunner_nitro import bifurcation

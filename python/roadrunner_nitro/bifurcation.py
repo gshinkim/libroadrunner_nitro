@@ -412,7 +412,7 @@ class Diagram:
     def __repr__(self):
         return self.__str__()
 
-    def plot(self, y=None, ax=None, labels=True, title=None, show=None):
+    def plot(self, y=None, ax=None, labels=True, title=None, show=None, color=None, label=None):
         """Plot the diagram; returns the matplotlib Axes.
 
         - One parameter: the states against the parameter. Steady states solid where stable, dashed where unstable;
@@ -421,7 +421,8 @@ class Diagram:
         - Two parameters: the curves in the parameter plane (the first parameter across), `y` unused.
 
         Each bifurcation is marked and labelled (LP fold, H Hopf, BP branch point, CP cusp, BT Bogdanov-Takens, GH
-        Bautin, LPC fold of cycles, PD period doubling, NS Neimark-Sacker, ...)."""
+        Bautin, LPC fold of cycles, PD period doubling, NS Neimark-Sacker, ...). `color`: one colour for every curve
+        (to tell two diagrams apart on the same `ax`); `label`: the legend entry for this diagram's curves."""
         import matplotlib.pyplot as plt
         if ax is None:
             _, ax = plt.subplots()
@@ -429,7 +430,10 @@ class Diagram:
         mark = lambda b: 'red' if b.kind in ('Hopf', 'Bautin', 'HopfHopf') else 'black'  # noqa: E731
         if len(self.parameters) > 1:
             for i, br in enumerate(self.branches):
-                ax.plot(br.values, br.values2, color=colors[i % len(colors)] if br.parent is not None else colors[0])
+                col = color or (colors[i % len(colors)] if br.parent is not None else colors[0])
+                ax.plot(br.values, br.values2, color=col, label=label if i == 0 else None)
+            if label:
+                ax.legend()
             for b in self.bifurcations:
                 ax.plot(b.value, b.value2, 'o', color=mark(b), markersize=5)
                 if labels:
@@ -440,7 +444,7 @@ class Diagram:
             ys = self.state_ids if y is None else [y] if isinstance(y, str) else list(y)
             ys = [s.strip('[]') for s in ys]
             for k, s in enumerate(ys):
-                col = colors[k % len(colors)]
+                col = color or colors[k % len(colors)]
                 first = True
                 for br in self.branches:
                     v = br.values
@@ -462,7 +466,7 @@ class Diagram:
                         if i == len(v) or st[i] != st[start]:
                             end = min(i + 1, len(v))
                             ax.plot(v[start:end], x[start:end], color=col, linestyle='-' if st[start] else '--',
-                                    label=s if first else None)
+                                    label=(label or s) if first else None)
                             first = False
                             start = i
                 for b in self.bifurcations:

@@ -5,6 +5,7 @@ tables)."""
 import os
 import re
 
+import numpy as np
 import pytest
 
 RECIPES = os.path.join(os.path.dirname(__file__), '..', 'docs', 'python', 'src', 'recipes.md')
@@ -78,3 +79,16 @@ def test_bifurcation_recipes(tmp_path, monkeypatch):
     assert (ns['lo'], ns['hi']) == pytest.approx((0.36951369, 1.2165882), abs=1e-7)
     assert ns['late'].max() - ns['late'].min() > 1         # the Brusselator oscillates past its Hopf point
     assert (tmp_path / 'switch.json').exists()
+    # beyond one parameter: the cusp of the switch's folds; the Brusselator's Hopf curve B = 1 + A^2 and its orbits
+    # from the Hopf point (period 2 pi there); the Morris-Lecar fold of cycles (MatCont: 0.08456948); the catalytic
+    # oscillator's codimension-2 points (MatCont: CP at q2 = 1.006408, BT at 1.161199 and 1.417627, GH at 0.891319
+    # and 0.924255); PP2's diagram with its orbits
+    assert [b.label for b in ns['c'].bifurcations] == ['CP']
+    assert all(np.allclose(b.values, 1 + b.values2 ** 2, atol=1e-7) for b in ns['hc'].branches)
+    assert ns['orbits'].period[0] == pytest.approx(2 * np.pi, rel=1e-6)
+    assert ns['spikes']['LPC'][0].value == pytest.approx(0.08456948, abs=5e-9)
+    labels = sorted((b.label, round(b.value, 6)) for b in ns['folds'].bifurcations + ns['hopfs'].bifurcations)
+    assert labels == [('BT', 1.161199), ('BT', 1.161199), ('BT', 1.417628), ('BT', 1.417628), ('CP', 1.006408),
+                      ('GH', 0.891319), ('GH', 0.924255)]
+    assert any(abs(b.value - 0.671593847479) < 1e-8 for b in ns['x']['Hopf'])
+    assert {b.kind for b in ns['x'].branches} == {'equilibrium', 'cycle'}
