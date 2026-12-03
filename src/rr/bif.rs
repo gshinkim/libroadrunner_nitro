@@ -453,9 +453,11 @@ impl RoadRunner {
         let mut w = m.work();
         m.load(&mut w, &c.kres, &c.x);
         if start == Start::Steady && !m.steady_state(&mut w) {
-            // Newton's convergence test judges the residual against the reaction rates, which vanish at the steady
-            // state of a model written as one net-rate reaction per species; the state integrated towards it (left in
-            // w.s) is accepted when every rate there has converged, and bifurcata's corrector refines it
+            // Newton measures the rates of change, but accepts them only below a fraction of the largest single
+            // reaction term (src/model/steady.rs); in a model written as one net-rate reaction per species those
+            // terms vanish with the rates of change at the steady state, so it is never confirmed. The state
+            // integrated towards it (left in w.s) is accepted when every rate of change there has converged, and
+            // bifurcata's corrector refines it
             let s = w.s.clone();
             if !m.rates_converged(&mut w, &s, 0.0, 1e-9, 1e-12) {
                 return Err("bifurcation analysis: no steady state found at the current values (set values nearer one)".into());
