@@ -131,7 +131,14 @@ fn point_json(p: &CurvePoint, active: &[usize], so: &SerialiseOptions) -> Value 
     o.insert("s".into(), num(p.s));
     o.insert("u".into(), nums(&p.u));
     o.insert("lambda".into(), active_lambda(&p.lambda, active));
-    o.insert("unstableDim".into(), p.unstable_dim.into());
+    // A cycle's unstable dimension is not F_u's at one point of the orbit;
+    // until it is known from the Floquet multipliers it is written as
+    // Delphi writes it, -1 ("not known").
+    if p.period != 0.0 {
+        o.insert("unstableDim".into(), (-1).into());
+    } else {
+        o.insert("unstableDim".into(), p.unstable_dim.into());
+    }
     if so.include_spectrum {
         o.insert("eigenvalues".into(), eigenvalues_json(&p.eigenvalues));
     }

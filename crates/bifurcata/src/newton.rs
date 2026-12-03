@@ -26,7 +26,8 @@
 //! direct Levenberg–Marquardt step when the line search stalls, and
 //! [`NonlinearSystem::admissible`].
 
-use crate::linalg::Lu;
+use crate::condensation::{BlockShape, Factorization};
+use crate::linalg::solve_spd;
 use crate::matrix::Matrix;
 use crate::problem::BifurcationProblem;
 use crate::types::{SolveCode, SolveStatus};
@@ -47,6 +48,12 @@ pub trait NonlinearSystem {
     fn admissible(&self, _x: &[f64]) -> bool {
         true
     }
+
+    /// The almost-block-diagonal shape of the Jacobian, for a collocation
+    /// system (section 7.4); `None` (the default) factors it densely.
+    fn block_shape(&self) -> Option<BlockShape> {
+        None
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +71,10 @@ pub struct NewtonOptions {
     pub use_levenberg_fallback: bool,
     /// Below this reciprocal condition number, take a Levenberg–Marquardt step.
     pub rcond_threshold: f64,
+    /// Factor a block-structured Jacobian by condensation (exact; falls back
+    /// to the dense LU when a block is singular). On by default; the switch
+    /// exists so the two can be compared.
+    pub use_condensation: bool,
     pub lm_initial_mu: f64,
     pub lm_increase: f64,
     pub lm_decrease: f64,
@@ -85,6 +96,7 @@ impl Default for NewtonOptions {
             max_backtrack: 0.5,
             use_levenberg_fallback: true,
             rcond_threshold: 1e-12,
+            use_condensation: true,
             lm_initial_mu: 1e-3,
             lm_increase: 10.0,
             lm_decrease: 0.1,
@@ -243,13 +255,14 @@ impl NewtonSolver {
             // function and its gradient stay consistent.
             system.jacobian(x, &mut j);
             for col in 0..n {
-                for row in 0..n {
-                    j[(row, col)] /= typical_f[row];
+                for (a, t) in j.col_slice_mut(col).iter_mut().zip(&typical_f) {
+                    *a /= t;
                 }
             }
 
             // The Newton step, unless J is singular or too ill-conditioned to trust.
-            let lu = Lu::factor(&j);
+            let shape = if o.use_condensation { system.block_shape() } else { None };
+            let (lu, _declined) = Factorization::new(&j, shape);
             let well_conditioned = !lu.singular() && (!o.use_levenberg_fallback || lu.reciprocal_condition() >= o.rcond_threshold);
             let mut lm_step_taken = false;
             let mut step = if well_conditioned {
@@ -411,7 +424,8 @@ fn levenberg_marquardt_step(j: &Matrix, rs: &[f64], mu: f64) -> Result<Vec<f64>,
     let damping = mu * if largest_diagonal > 0.0 && largest_diagonal.is_finite() { largest_diagonal } else { 1.0 };
     normal.add_scaled_identity(damping);
     let rhs: Vec<f64> = j.mul_transpose_vec(rs).iter().map(|v| -v).collect();
-    Lu::new(&normal)?.solve(&rhs)
+    // Symmetric positive definite (the damping sees to that): Cholesky.
+    solve_spd(&normal, &rhs)
 }
 
 /// A model at fixed parameters, `F(u) = F(u, λ)`, as a [`NonlinearSystem`]:

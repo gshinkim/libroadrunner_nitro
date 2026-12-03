@@ -370,3 +370,151 @@ fn step_size_adaptation() {
     assert!(points.iter().all(|p| p.step_size <= max_step + 1e-12), "the step size never exceeded max_step");
     assert_eq!(engine.branch().termination, TerminationReason::MaxPoints, "the branch stopped at its point budget");
 }
+
+// ---- The start is checked (an M8 follow-up) ----
+
+/// du/dt = 1 + u^2 + lambda^2: no equilibrium anywhere.
+struct NoEquilibrium;
+
+impl bifurcata::problem::BifurcationProblem for NoEquilibrium {
+    fn state_dim(&self) -> usize {
+        1
+    }
+    fn parameter_count(&self) -> usize {
+        1
+    }
+    fn residual(&self, u: &[f64], l: &[f64], r: &mut [f64]) {
+        r[0] = 1.0 + u[0] * u[0] + l[0] * l[0];
+    }
+    fn jacobian(&self, u: &[f64], _l: &[f64], j: &mut Matrix) {
+        j.resize_zeroed(1, 1);
+        j[(0, 0)] = 2.0 * u[0];
+    }
+}
+
+#[test]
+fn a_start_that_cannot_be_corrected_is_refused() {
+    // Until the M8 follow-up the correction's outcome was ignored and the
+    // start judged by its tangent alone: this "started" a branch whose one
+    // point is not an equilibrium, which failed at its first step.
+    let options = fold_options();
+    let curve = EquilibriumCurve::new(NoEquilibrium, &[0.0], 0, &options).unwrap();
+    let x0 = curve.pack(&[0.0], 0.0);
+    let mut engine = ContinuationEngine::new(curve, options.clone());
+    let e = engine.initialise(&x0, 1).expect_err("no equilibrium near the start, so no branch");
+    assert!(e.detail.contains("could not be corrected onto the curve"), "{}", e.detail);
+    assert!(engine.branch().points.is_empty(), "nothing is recorded");
+    // A run reports it as no start (the harness's exit 3), not as a branch
+    // of one point that failed (exit 2).
+    let run = bifurcata::run::EquilibriumRun {
+        problem: &NoEquilibrium,
+        model_name: "none".to_owned(),
+        model_source: "test".to_owned(),
+        lambda0: vec![0.0],
+        active: 0,
+        u0: vec![0.0],
+        direction: 0,
+        options,
+    };
+    assert!(run.run().is_err());
+}
+
+#[test]
+fn a_start_near_the_curve_is_still_corrected() {
+    // The safety net still works: λ = u² from u = 1.05 at λ = 1 (5% off),
+    // corrected onto the curve before the first point is recorded.
+    let options = fold_options();
+    let curve = EquilibriumCurve::new(FoldProblem, &[1.0], 0, &options).unwrap();
+    let x0 = curve.pack(&[1.05], 1.0);
+    let mut engine = ContinuationEngine::new(curve, options);
+    engine.initialise(&x0, 1).unwrap();
+    let p = &engine.branch().points[0];
+    close(p.lambda[0] - p.u[0] * p.u[0], 0.0, 1e-9, "the first point is on λ = u²");
+}
+
+// ---- Steps through shallow crossings (an M8 follow-up) ----
+
+/// u' = u (k lambda - u), and with `extra` a decoupled v' = -v: u = 0 and
+/// u = k lambda cross at the origin at atan(k).
+struct Crossing {
+    k: f64,
+    extra: bool,
+}
+
+impl bifurcata::problem::BifurcationProblem for Crossing {
+    fn state_dim(&self) -> usize {
+        if self.extra { 2 } else { 1 }
+    }
+    fn parameter_count(&self) -> usize {
+        1
+    }
+    fn residual(&self, u: &[f64], l: &[f64], r: &mut [f64]) {
+        r[0] = u[0] * (self.k * l[0] - u[0]);
+        if self.extra {
+            r[1] = -u[1];
+        }
+    }
+    fn jacobian(&self, u: &[f64], l: &[f64], j: &mut Matrix) {
+        let n = self.state_dim();
+        j.resize_zeroed(n, n);
+        j[(0, 0)] = self.k * l[0] - 2.0 * u[0];
+        if self.extra {
+            j[(1, 1)] = -1.0;
+        }
+    }
+}
+
+/// Of `count` starts on u = k lambda just above the crossing, each with its
+/// first step landing within 3e-8 of the crossing (where the residual is
+/// quadratic and the tangent solve ill-conditioned), slightly off the line
+/// and with a slightly perturbed tangent, how many end off their line.
+fn jumps(k: f64, extra: bool) -> (usize, usize) {
+    let options = ContinuationOptions { parameter_min: -1.0, parameter_max: 1.5, max_points: 400, ..ContinuationOptions::default() };
+    let curve = EquilibriumCurve::new(Crossing { k, extra }, &[0.0], 0, &options).unwrap();
+    let (mut off, mut total) = (0, 0);
+    for i in 0..30 {
+        for (j, delta) in [-1e-9, -1e-11, 1e-11, 1e-9].iter().enumerate() {
+            let land = -3e-8 + 2e-9 * i as f64;
+            let l0 = land + options.initial_step / (1.0 + k * k).sqrt();
+            let u: Vec<f64> = if extra { vec![k * l0 + delta, 0.0] } else { vec![k * l0 + delta] };
+            let x0 = curve.pack(&u, l0);
+            let eps = 1e-7 * (j as f64 - 1.5);
+            let mut tau = if extra { vec![-k - eps, 0.0, -1.0] } else { vec![-k - eps, -1.0] };
+            let norm = tau.iter().map(|v| v * v).sum::<f64>().sqrt();
+            tau.iter_mut().for_each(|v| *v /= norm);
+            let mut engine = ContinuationEngine::new(&curve, options.clone());
+            engine.initialise_with_tangent(&x0, &tau).unwrap();
+            engine.run();
+            let last = engine.branch().points.last().unwrap();
+            total += 1;
+            if (last.u[0] - k * last.lambda[0]).abs() > 1e-6 || last.lambda[0] > -0.9 {
+                off += 1;
+            }
+        }
+    }
+    (off, total)
+}
+
+#[test]
+fn steps_through_a_shallow_crossing_stay_on_their_branch() {
+    // A step that lands ON a branch point computes its tangent from an
+    // ill-conditioned solve, which can swing towards the crossing branch;
+    // within the 30-degree acceptance the next step then leaves along it.
+    // The engine's branch-point rule (tangent continuity through the point)
+    // never fired for a one-state problem (its two-dimensional null space
+    // test compared DG's only singular value with itself) nor for a turn
+    // under 10 degrees, which is every swing at a crossing under 10
+    // degrees. Before the M8 follow-up, of 120 starts each: 2 jumped at 45
+    // degrees (one state), 6 and 4 at 16.7 (one and two states), 20 and 16
+    // at 5.7.
+    let mut report = Vec::new();
+    for k in [1.0, 0.3, 0.1] {
+        for extra in [false, true] {
+            let (off, total) = jumps(k, extra);
+            if off > 0 {
+                report.push(format!("{:.1} degrees, {} state(s): {off} of {total}", k.atan().to_degrees(), if extra { 2 } else { 1 }));
+            }
+        }
+    }
+    assert!(report.is_empty(), "starts that ended on the other branch: {}", report.join("; "));
+}

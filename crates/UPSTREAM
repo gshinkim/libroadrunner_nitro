@@ -28,8 +28,10 @@ upstream now has it. Each line: commit, files, what it does, the test that guard
 - "comp: an external model source must be a regular file" (fix/build-ci)  comp.rs (`find`), now src/sbml/comp.rs
   outside the crate (see 86b73d2): nothing to carry over. Guard: `tests::external_source_must_be_a_file`.
 
-b9bcbb2 (M3: normal forms and branch switching)
+346f088 (M8 and follow-ups: two-parameter curves, periodic orbits, cycle curves, automatic diagrams), synced
+per bifurcata-rs docs/nitro-sync.md (1a797a8); previously b9bcbb2 (M3)
 https://github.com/sys-bio/bifurcata-rs crates/bifurcata
   left out: src/antimony.rs and the antimony feature (websim git dependency), src/bin (console program),
-  tests/baselines.rs, tests/lab2.rs, tests/pp2.rs (need the antimony feature; their closed forms are
-  checked through roadrunner_nitro models in tests/bif.rs); LICENSE (MIT) added here.
+  examples/, tests/baselines.rs, tests/lab2.rs, tests/pp2.rs (need the antimony feature; their closed forms are
+  checked through roadrunner_nitro models in tests/bif.rs); LICENSE (MIT) added here; Cargo.toml is ours
+  (no antimony feature, example or profiles: the dev-build opt-level is in the root Cargo.toml).

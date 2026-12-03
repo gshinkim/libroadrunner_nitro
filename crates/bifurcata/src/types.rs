@@ -152,10 +152,13 @@ pub enum BifurcationKind {
     FlipNeimarkSacker,
     /// NSNS
     DoubleNeimarkSacker,
+    /// CH, the Chenciner point: the real part of the Neimark-Sacker
+    /// coefficient d vanishes (M7; not in Delphi, which deferred it).
+    Chenciner,
 }
 
 impl BifurcationKind {
-    pub const ALL: [BifurcationKind; 24] = [
+    pub const ALL: [BifurcationKind; 25] = [
         BifurcationKind::None,
         BifurcationKind::Fold,
         BifurcationKind::BranchPoint,
@@ -180,6 +183,7 @@ impl BifurcationKind {
         BifurcationKind::FoldNeimarkSacker,
         BifurcationKind::FlipNeimarkSacker,
         BifurcationKind::DoubleNeimarkSacker,
+        BifurcationKind::Chenciner,
     ];
 
     /// The wire name.
@@ -209,6 +213,7 @@ impl BifurcationKind {
             BifurcationKind::FoldNeimarkSacker => "FoldNeimarkSacker",
             BifurcationKind::FlipNeimarkSacker => "FlipNeimarkSacker",
             BifurcationKind::DoubleNeimarkSacker => "DoubleNeimarkSacker",
+            BifurcationKind::Chenciner => "Chenciner",
         }
     }
 
@@ -248,6 +253,7 @@ impl BifurcationKind {
             BifurcationKind::FoldNeimarkSacker => "LPNS",
             BifurcationKind::FlipNeimarkSacker => "PDNS",
             BifurcationKind::DoubleNeimarkSacker => "NSNS",
+            BifurcationKind::Chenciner => "CH",
         }
     }
 }
@@ -404,6 +410,12 @@ impl NormalForm {
         }
     }
 
+    /// Remove a coefficient; its value, if it was there.
+    pub fn remove(&mut self, name: &str) -> Option<f64> {
+        let k = self.entries.iter().position(|(n, _)| n == name)?;
+        Some(self.entries.remove(k).1)
+    }
+
     pub fn get(&self, name: &str) -> Option<f64> {
         self.entries.iter().find(|(n, _)| n == name).map(|(_, v)| *v)
     }
@@ -462,6 +474,10 @@ pub struct CurvePoint {
     /// the same points as `tangent`: anything that continues from a located
     /// bifurcation needs it.
     pub raw_x: Vec<f64>,
+    /// A periodic orbit's mesh (nint + 1 points from 0 to 1) that `raw_x` is
+    /// discretised on. Set on located cycle bifurcations only: the mesh
+    /// adapts along a cycle branch, so `raw_x` alone cannot be read back.
+    pub mesh: Vec<f64>,
 }
 
 impl CurvePoint {

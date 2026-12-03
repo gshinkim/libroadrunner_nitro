@@ -31,7 +31,8 @@
 
 use crate::complex::{self, Complex, cx};
 use crate::derivatives::FdDirectional;
-use crate::linalg::{Lu, eigen, normalise_adjoint};
+use crate::bordered::{BorderedSolver, DirectBordered};
+use crate::linalg::{Lu, eigen, normalise_adjoint, null_vector};
 use crate::matrix::{Matrix, dot, norm_inf, norm2};
 use crate::problem::BifurcationProblem;
 
@@ -212,4 +213,136 @@ fn solve_shifted(a: &Matrix, omega: f64, b: &[Complex]) -> Option<Vec<Complex>> 
     let rhs: Vec<f64> = b.iter().map(|z| z.re).chain(b.iter().map(|z| z.im)).collect();
     let x = Lu::new(&m).ok()?.solve(&rhs).ok()?;
     Some((0..n).map(|i| cx(x[i], x[n + i])).collect())
+}
+
+// ---- Codimension-2 normal forms (M4; Kuznetsov, Elements, section 8.7) -------------
+
+/// The cusp coefficient at a located cusp.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CuspCoefficients {
+    /// c in the normal form w' = c w^3 (with |q| = 1, <p,q> = 1). Its sign
+    /// does not depend on the null vector's orientation (cubic in q, linear
+    /// in p). c != 0: a non-degenerate cusp; c < 0 and c > 0 differ in which
+    /// side of the wedge is bistable.
+    pub c: f64,
+    /// The null vector, unit length, its largest-magnitude component positive.
+    pub q: Vec<f64>,
+    pub detail: String,
+}
+
+/// The Bogdanov-Takens coefficients at a located BT point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BogdanovTakensCoefficients {
+    /// The normal form w0' = w1, w1' = a w0^2 + b w0 w1 (Kuznetsov 8.7.2,
+    /// MatCont's (a,b)). Both scale with |q0| (taken as 1) and both flip sign
+    /// with q0's orientation (fixed by the usual convention, its largest
+    /// component positive); a b, and so the picture, does not.
+    pub a: f64,
+    pub b: f64,
+    /// The generalised null vectors: A q0 = 0, A q1 = q0, |q0| = 1, <q0,q1> = 0.
+    pub q0: Vec<f64>,
+    pub q1: Vec<f64>,
+    pub detail: String,
+}
+
+/// Unit, with the largest-magnitude component positive (lowest index on a tie).
+fn oriented_unit(v: &[f64]) -> Option<Vec<f64>> {
+    let norm = norm2(v);
+    if norm == 0.0 || !norm.is_finite() {
+        return None;
+    }
+    let mut q: Vec<f64> = v.iter().map(|x| x / norm).collect();
+    let largest = (1..q.len()).fold(0, |best, k| if q[k].abs() > q[best].abs() { k } else { best });
+    if q[largest] < 0.0 {
+        q.iter_mut().for_each(|x| *x = -*x);
+    }
+    Some(q)
+}
+
+/// Solve [M b; c^T 0] (x, s) = (f, 0) and return x.
+fn bordered_solve(m: &Matrix, b: &[f64], c: &[f64], f: &[f64]) -> Result<Vec<f64>, String> {
+    DirectBordered::new().solve(m, b, c, 0.0, f, 0.0).map(|r| r.x).map_err(|e| format!("a bordered solve failed: {}", e.detail))
+}
+
+impl<'a, P: BifurcationProblem + ?Sized> NormalFormCalculator<'a, P> {
+    /// The null vectors of A and A^T from the SVD (robust at a double zero,
+    /// where eigenvectors are not): q unit and oriented, p as computed.
+    fn null_pair(&self, a: &Matrix) -> Result<(Vec<f64>, Vec<f64>), String> {
+        let (q, _) = null_vector(a).map_err(|e| format!("the null vector: {}", e.detail))?;
+        let (p, _) = null_vector(&a.transpose()).map_err(|e| format!("the adjoint null vector: {}", e.detail))?;
+        Ok((oriented_unit(&q).ok_or("the null vector is zero")?, p))
+    }
+
+    /// The cusp coefficient (Kuznetsov 8.7.1):
+    ///
+    /// ```text
+    /// c = 1/6 <p, C(q,q,q) + 3 B(q, h2)>,   A h2 = -B(q,q) + <p,B(q,q)> q,  <p, h2> = 0
+    /// ```
+    ///
+    /// with A q = 0, A^T p = 0, |q| = 1, <p,q> = 1. At a cusp <p,B(q,q)> = 2a
+    /// is zero, so the projection only removes what location error leaves.
+    pub fn cusp(&self, u: &[f64], lambda: &[f64]) -> Result<CuspCoefficients, String> {
+        let a = self.jacobian(u, lambda);
+        let (q, mut p) = self.null_pair(&a)?;
+        let ip = dot(&p, &q);
+        if ip.abs() < 1e-12 {
+            return Err(format!("the adjoint vector is orthogonal to the null vector (<p,q> = {ip:.3e}): a Bogdanov-Takens point, not a cusp"));
+        }
+        p.iter_mut().for_each(|v| *v /= ip);
+        let bqq = self.derivatives.b(u, lambda, &q, &q);
+        // h2 from [A q; p^T 0](h2, s) = (-B(q,q), 0): A h2 + s q = -B(q,q)
+        // with <p, h2> = 0, so s = -<p, B(q,q)> takes out the q component.
+        let rhs: Vec<f64> = bqq.iter().map(|v| -v).collect();
+        let h2 = bordered_solve(&a, &q, &p, &rhs)?;
+        let cqqq = self.derivatives.d3(u, lambda, &q);
+        let bqh = self.derivatives.b(u, lambda, &q, &h2);
+        let c = (dot(&p, &cqqq) + 3.0 * dot(&p, &bqh)) / 6.0;
+        Ok(CuspCoefficients { c, q, detail: format!("cusp: c = {c:.6}") })
+    }
+
+    /// The Bogdanov-Takens coefficients (Kuznetsov 8.7.2):
+    ///
+    /// ```text
+    /// a = 1/2 <p1, B(q0,q0)>,    b = <p0, B(q0,q0)> + <p1, B(q0,q1)>
+    /// ```
+    ///
+    /// with A q0 = 0, A q1 = q0, A^T p1 = 0, A^T p0 = p1, |q0| = 1,
+    /// <q0,q1> = 0, and <p0,q0> = <p1,q1> = 1, <p0,q1> = <p1,q0> = 0. The
+    /// Jordan chain comes from bordered solves, not eigenvectors (which are
+    /// ill-conditioned at a double zero). Adding t q0 to q1 forces p0 -> p0 -
+    /// t p1 and leaves a and b alone, so <q0,q1> = 0 is only a tidy choice;
+    /// the scale |q0| = 1 is the real normalisation (a, b scale with it).
+    pub fn bogdanov_takens(&self, u: &[f64], lambda: &[f64]) -> Result<BogdanovTakensCoefficients, String> {
+        let a = self.jacobian(u, lambda);
+        let (q0, p1) = self.null_pair(&a)?;
+        // A q1 = q0 (consistent at a BT, where q0 is in the range of A),
+        // <q0, q1> = 0; bordered by p1, the left null vector.
+        let q1 = bordered_solve(&a, &p1, &q0, &q0)?;
+        // A^T p0 = p1, <p1, p0> = 0; bordered by q0.
+        let mut p0 = bordered_solve(&a.transpose(), &q0, &p1, &p1)?;
+        let mut p1 = p1;
+        // <p1, q1> = <A^T p0, q1> = <p0, A q1> = <p0, q0>: one factor sets both
+        // to 1 and keeps A^T p0 = p1.
+        let s = dot(&p1, &q1);
+        if s.abs() < 1e-12 {
+            return Err(format!("<p1, q1> = {s:.3e}: the zero eigenvalue is not a 2x2 Jordan block here"));
+        }
+        p1.iter_mut().for_each(|v| *v /= s);
+        p0.iter_mut().for_each(|v| *v /= s);
+        // <p0, q1> = 0 by p0 -> p0 - <p0,q1> p1 (A^T p1 = 0 keeps A^T p0 = p1).
+        let t = dot(&p0, &q1);
+        p0.iter_mut().zip(&p1).for_each(|(x, y)| *x -= t * y);
+
+        let b00 = self.derivatives.b(u, lambda, &q0, &q0);
+        let b01 = self.derivatives.b(u, lambda, &q0, &q1);
+        let a_coef = 0.5 * dot(&p1, &b00);
+        let b_coef = dot(&p0, &b00) + dot(&p1, &b01);
+        Ok(BogdanovTakensCoefficients {
+            a: a_coef,
+            b: b_coef,
+            q0,
+            q1,
+            detail: format!("Bogdanov-Takens: (a, b) = ({a_coef:.6}, {b_coef:.6})"),
+        })
+    }
 }
