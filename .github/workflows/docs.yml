@@ -48,8 +48,8 @@ jobs:
       - name: Build the user manual (LaTeX; its figures are committed PDFs, so no Python or Rust is needed)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends latexmk texlive-latex-base texlive-latex-recommended \
-            texlive-latex-extra texlive-fonts-recommended texlive-pictures
+          sudo apt-get install -y --no-install-recommends latexmk lmodern texlive-latex-base \
+            texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texlive-pictures
           cd docs/manual
           latexmk -pdf -interaction=nonstopmode -halt-on-error manual.tex
       - name: Assemble the site
