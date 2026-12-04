@@ -18,7 +18,8 @@
 
 use std::cell::Cell;
 
-use crate::linalg::{Lu, null_vector};
+use crate::condensation::{BlockShape, Factorization};
+use crate::linalg::{Lu, null_vector, svd_full};
 use crate::matrix::{Matrix, dot, norm2, norm_inf};
 use crate::newton::{NewtonOptions, NewtonSolver, NonlinearSystem};
 use crate::types::*;
@@ -62,6 +63,16 @@ pub struct ContinuationOptions {
     /// branch — something the iteration count alone will not reveal.
     pub max_tangent_angle_deg: f64,
 
+    /// Re-mesh every this many accepted points, for a defining system that
+    /// has a mesh (a cycle branch; section 7.3); 0 switches it off. Default 3,
+    /// AUTO's NADAPT. Other systems ignore it.
+    pub adapt_mesh_every: usize,
+
+    /// Factor a collocation Jacobian by condensation (section 7.4): exact,
+    /// falling back to the dense LU by itself when a block goes singular. On
+    /// by default; the switch exists so the two can be compared.
+    pub use_condensation: bool,
+
     pub predictor: PredictorKind,
     pub corrector: CorrectorKind,
 }
@@ -89,6 +100,8 @@ impl Default for ContinuationOptions {
             eigenvalue_zero_tol: 1e-8,
             compute_normal_forms: true,
             max_tangent_angle_deg: 30.0,
+            adapt_mesh_every: 3,
+            use_condensation: true,
             predictor: PredictorKind::Tangent,
             corrector: CorrectorKind::Palc,
         }
@@ -129,6 +142,45 @@ pub trait DefiningSystem {
 
     /// Unpack x for reporting.
     fn decode(&self, x: &[f64]) -> CurvePoint;
+
+    /// Called once per recorded point (the start, then each accepted step),
+    /// after it is decoded and before detection runs: never inside a
+    /// corrector or a bisection. A system whose residual depends on internal
+    /// state that should follow the curve - the borders of a codimension-2
+    /// functional - updates it here. Default: nothing.
+    fn point_accepted(&self, _x: &[f64]) {}
+
+    /// Re-represent the accepted point on a better discretisation (a cycle
+    /// branch re-meshing its orbit, section 7.3): the new x and a reference
+    /// tangent interpolated onto it, or `Err(reason)` to leave everything as
+    /// it is. The engine then drops the secant, recomputes the tangent from
+    /// the reference and re-evaluates the test functions, so the next sign
+    /// comparison has both sides in one representation. Called every
+    /// `adapt_mesh_every` accepted points, after detection. Default: no mesh.
+    fn adapt(&self, _x: &[f64], _tau: &[f64]) -> Result<(Vec<f64>, Vec<f64>), String> {
+        Err(String::new())
+    }
+
+    /// Whether the engine may apply its branch-point tangent rule
+    /// (`tangent_through_branch_point`) to this system. Default false: the
+    /// rule is for equilibrium branches crossing at simple branch points,
+    /// where it was designed and tested. On a cycle branch near its Hopf
+    /// point the small orbit sits beside the family of constant solutions,
+    /// DG has a second small singular value and the early tangents turn
+    /// sharply, so the rule fired with no branch being crossed and sent the
+    /// corrector the wrong way (Tyson's cycles stalled after 14 points; with
+    /// the rule off they run 150 at two Newton iterations a step, as in
+    /// Delphi). Found in M6 step 6.
+    fn branch_point_tangent_rule(&self) -> bool {
+        false
+    }
+
+    /// The block shape of the PALC-augmented Jacobian [DG; tau^T], for a
+    /// collocation system (two border columns: period and parameter; the
+    /// arclength row last). `None` (the default) factors densely.
+    fn block_shape(&self) -> Option<BlockShape> {
+        None
+    }
 }
 
 impl<T: DefiningSystem + ?Sized> DefiningSystem for &T {
@@ -158,6 +210,63 @@ impl<T: DefiningSystem + ?Sized> DefiningSystem for &T {
     }
     fn decode(&self, x: &[f64]) -> CurvePoint {
         (**self).decode(x)
+    }
+    fn point_accepted(&self, x: &[f64]) {
+        (**self).point_accepted(x)
+    }
+    fn adapt(&self, x: &[f64], tau: &[f64]) -> Result<(Vec<f64>, Vec<f64>), String> {
+        (**self).adapt(x, tau)
+    }
+    fn block_shape(&self) -> Option<BlockShape> {
+        (**self).block_shape()
+    }
+    fn branch_point_tangent_rule(&self) -> bool {
+        (**self).branch_point_tangent_rule()
+    }
+}
+
+/// A shared system is a system: an automatic diagram's engines share one
+/// equilibrium curve and own their cycle systems across calls (M8). Every
+/// method forwards, overrides included.
+impl<T: DefiningSystem + ?Sized> DefiningSystem for std::rc::Rc<T> {
+    fn system_dim(&self) -> usize {
+        (**self).system_dim()
+    }
+    fn active_parameter_index(&self) -> usize {
+        (**self).active_parameter_index()
+    }
+    fn residual(&self, x: &[f64], g: &mut [f64]) {
+        (**self).residual(x, g)
+    }
+    fn jacobian(&self, x: &[f64], dg: &mut Matrix) {
+        (**self).jacobian(x, dg)
+    }
+    fn test_function_count(&self) -> usize {
+        (**self).test_function_count()
+    }
+    fn test_functions(&self, x: &[f64], tau: &[f64], psi: &mut [f64]) {
+        (**self).test_functions(x, tau, psi)
+    }
+    fn test_function_kind(&self, i: usize) -> BifurcationKind {
+        (**self).test_function_kind(i)
+    }
+    fn process_singularity(&self, i: usize, x: &[f64], tau: &[f64]) -> Result<BifurcationInfo, String> {
+        (**self).process_singularity(i, x, tau)
+    }
+    fn decode(&self, x: &[f64]) -> CurvePoint {
+        (**self).decode(x)
+    }
+    fn point_accepted(&self, x: &[f64]) {
+        (**self).point_accepted(x)
+    }
+    fn adapt(&self, x: &[f64], tau: &[f64]) -> Result<(Vec<f64>, Vec<f64>), String> {
+        (**self).adapt(x, tau)
+    }
+    fn block_shape(&self) -> Option<BlockShape> {
+        (**self).block_shape()
+    }
+    fn branch_point_tangent_rule(&self) -> bool {
+        (**self).branch_point_tangent_rule()
     }
 }
 
@@ -193,11 +302,27 @@ impl NonlinearSystem for PalcSystem<'_> {
     fn jacobian(&self, x: &[f64], j: &mut Matrix) {
         *j = bordered_jacobian(self.system, x, self.tau);
     }
+
+    fn block_shape(&self) -> Option<BlockShape> {
+        self.system.block_shape()
+    }
 }
 
 /// `[DG(x); borderᵀ]`, N × N. The bordering row keeps it nonsingular at a
 /// fold — the whole reason pseudo-arclength is used rather than natural
 /// parameter continuation (§5.1).
+/// Below this reciprocal condition of [DG; tau^T], check for a branch point.
+const BRANCH_POINT_RCOND: f64 = 1e-4;
+/// DG's smallest singular value below this fraction of its largest (with two
+/// or more rows): a two-dimensional null space, so a branch point.
+const BRANCH_POINT_SIGMA: f64 = 1e-4;
+/// ... and below this fraction of its value at the previous point: it has
+/// collapsed there, which a badly scaled model's never does.
+const BRANCH_POINT_COLLAPSE: f64 = 1e-2;
+/// The tangent must have turned by more than this (degrees) for the
+/// branch-point rule to replace it.
+const BRANCH_POINT_TURN_DEG: f64 = 1.0;
+
 fn bordered_jacobian(system: &dyn DefiningSystem, x: &[f64], border: &[f64]) -> Matrix {
     let n = system.system_dim();
     let mut dg = Matrix::zeros(n - 1, n);
@@ -260,6 +385,9 @@ pub struct ContinuationEngine<S: DefiningSystem> {
     terminated: bool,
     last_status: SolveStatus,
     next_bifurcation_id: usize,
+    since_mesh_adapt: usize,
+    mesh_adaptations: usize,
+    last_mesh_detail: String,
     last_predictor: Cell<PredictorKind>,
     last_corrector: Cell<CorrectorKind>,
 
@@ -303,6 +431,7 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
             tol_residual: options.tol_residual,
             tol_step: options.tol_step,
             use_line_search: options.use_line_search,
+            use_condensation: options.use_condensation,
             ..NewtonOptions::default()
         });
         let ds = options.initial_step;
@@ -322,6 +451,9 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
             terminated: false,
             last_status: SolveStatus::ok(),
             next_bifurcation_id: 0,
+            since_mesh_adapt: 0,
+            mesh_adaptations: 0,
+            last_mesh_detail: String::new(),
             last_predictor: Cell::new(PredictorKind::Tangent),
             last_corrector: Cell::new(CorrectorKind::Palc),
             on_point: None,
@@ -380,6 +512,50 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
 
     /// Bifurcation ids are allocated per engine; a caller building a tree of
     /// branches seeds this with a running total to keep them unique.
+    /// How many times the system re-meshed during this run.
+    pub fn mesh_adaptations(&self) -> usize {
+        self.mesh_adaptations
+    }
+
+    /// Why the last re-mesh happened or was declined.
+    pub fn last_mesh_detail(&self) -> &str {
+        &self.last_mesh_detail
+    }
+
+    /// Every `adapt_mesh_every` accepted points, offer the system a re-mesh.
+    /// The point is recorded and searched for bifurcations by now, so the old
+    /// representation has done all it is needed for. What cannot cross a
+    /// change of mesh is discarded, not reinterpreted: the secant is dropped,
+    /// the tangent recomputed (from the interpolated reference, which keeps
+    /// the direction of travel), and the test functions re-evaluated.
+    fn maybe_adapt_mesh(&mut self) {
+        let every = self.options.adapt_mesh_every;
+        if every == 0 {
+            return;
+        }
+        self.since_mesh_adapt += 1;
+        if self.since_mesh_adapt < every {
+            return;
+        }
+        self.since_mesh_adapt = 0;
+        match self.system.adapt(&self.x, &self.tau) {
+            Err(detail) => self.last_mesh_detail = detail,
+            Ok((x, tau_ref)) => {
+                self.x = x;
+                self.secant = None;
+                // A failed solve keeps the interpolated tangent: a worse
+                // tangent, but a real direction; the next corrector fixes the
+                // point regardless.
+                self.tau = self.compute_tangent(&self.x, &tau_ref).unwrap_or(tau_ref);
+                if self.options.detect_bifurcations {
+                    self.system.test_functions(&self.x, &self.tau, &mut self.psi);
+                }
+                self.mesh_adaptations += 1;
+                self.last_mesh_detail = "re-meshed".to_owned();
+            }
+        }
+    }
+
     pub fn next_bifurcation_id(&self) -> usize {
         self.next_bifurcation_id
     }
@@ -412,14 +588,108 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
     /// travel, which prevents the reversal that plagues naive implementations
     /// at folds (§5.1).
     fn compute_tangent(&self, x: &[f64], tau_ref: &[f64]) -> Result<Vec<f64>, SolveStatus> {
-        let lu = Lu::new(&bordered_jacobian(self.sys(), x, tau_ref))?;
+        self.compute_tangent_with(x, tau_ref, true)
+    }
+
+    /// `through_branch_points`: whether the branch-point rule below may
+    /// replace the solve's tangent. Not in location trials: there the
+    /// solve's own tangent turning is what reveals a trial that converged
+    /// onto the crossing branch (`correct_on_branch`), and the rule's
+    /// tangent continuity would hide it (an M8 follow-up: with the rule
+    /// firing there, PP2's branch point at 0.6 was located 7.5e-8 off).
+    fn compute_tangent_with(&self, x: &[f64], tau_ref: &[f64], through_branch_points: bool) -> Result<Vec<f64>, SolveStatus> {
+        let m = bordered_jacobian(self.sys(), x, tau_ref);
+        let shape = if self.options.use_condensation { self.system.block_shape() } else { None };
+        let (lu, _declined) = Factorization::new(&m, shape);
+        if lu.singular() {
+            return Err(SolveStatus::fail(SolveCode::SingularJacobian, "the tangent system is singular"));
+        }
         let mut e = vec![0.0; self.n];
         e[self.n - 1] = 1.0;
         let mut tau = lu.solve(&e)?;
         if normalise(&mut tau) == 0.0 {
             return Err(SolveStatus::fail(SolveCode::SingularJacobian, "the tangent computation produced a zero vector"));
         }
+        // Near a branch point the solve's tangent can swing towards the
+        // crossing branch. Step in when the solve is ill-conditioned, the
+        // tangent turned, AND DG has a two-dimensional near-null space (see
+        // `tangent_through_branch_point`, which is what keeps badly scaled
+        // models out: Morris-Lecar and Tyson 2001 are routinely
+        // ill-conditioned). At PP2's crossing the turn was 29.6 degrees, just
+        // inside the 30-degree acceptance limit. The turn bar was a third of
+        // that limit until an M8 follow-up: at a crossing of angle theta the
+        // swing towards the other branch is at most about theta, so below 10
+        // degrees the rule could never fire while the limit let the swing
+        // through (u = 0.1 lambda against u = 0: 182 of 480 starts ended on
+        // the wrong branch; with a 1-degree bar, none).
+        let turn = dot(&tau, tau_ref).clamp(-1.0, 1.0).acos().to_degrees();
+        if through_branch_points
+            && self.system.branch_point_tangent_rule()
+            && lu.reciprocal_condition() < BRANCH_POINT_RCOND
+            && turn > BRANCH_POINT_TURN_DEG
+            && let Some(through) = self.tangent_through_branch_point(&m, tau_ref)
+        {
+            return Ok(through);
+        }
         Ok(tau)
+    }
+
+    /// At (or within rounding of) a simple branch point DG has a TWO-
+    /// dimensional null space, the bordered matrix [DG; tau_ref^T] is
+    /// singular, and the solve's tangent is whatever rounding makes it -
+    /// often the crossing branch's. Tangent continuity is the remedy: the
+    /// previous tangent projected onto that null space, so the curve goes
+    /// straight through on the branch it was on. Applied only when DG's
+    /// smallest singular value (its (N-1)-th) is tiny AND has collapsed
+    /// against its value one step back, so a fold (one-dimensional null
+    /// space) or a merely badly scaled problem is left to the ordinary solve.
+    ///
+    /// Found in M4: a child branch started `initial_step` from its branch
+    /// point and stepping back by `initial_step` lands ON the point, and
+    /// PP2's fish-only branch then left along the trivial one - the jump the
+    /// Delphi baseline `ant_pp2_switch` records. A step that lands within
+    /// about a hundredth of a step of the branch point is then accepted
+    /// there, a point that satisfies the equations to tolerance (the residual
+    /// is quadratic at a crossing) without lying on either curve to more
+    /// than that distance.
+    fn tangent_through_branch_point(&self, m: &Matrix, tau_ref: &[f64]) -> Option<Vec<f64>> {
+        let n = self.n;
+        if n < 2 {
+            return None;
+        }
+        let dg = Matrix::from_fn(n - 1, n, |i, j| m[(i, j)]);
+        let (_, s, vt) = svd_full(&dg).ok()?;
+        if s.len() < n - 1 {
+            return None;
+        }
+        // A two-dimensional null space, by two tests. (1) DG's smallest
+        // singular value has COLLAPSED against its value at the point the
+        // step came from: a badly scaled model (Morris-Lecar's voltage ~60
+        // against a gating variable ~0.01) has a small one all along the
+        // branch, with no branch point anywhere, which (2) alone let through
+        // once the turn threshold was lowered. The collapse scales as the
+        // landing's distance from the branch point over the step (PP2's
+        // crossing: 7.1e-6 against 0.049, 1.5e-4), so its bar is looser.
+        // (2) M4's: tiny against DG's largest at x. With ONE row (a
+        // one-state problem) DG has a single singular value, and (2) compared
+        // it with itself and never fired (an M8 follow-up found a
+        // transcritical-type child jumping branches): there (1) decides.
+        // Equilibrating DG instead of (1) hides a branch point: there a ROW
+        // of DG vanishes, and row scaling restores it.
+        let mut prev = Matrix::zeros(n - 1, n);
+        self.system.jacobian(&self.x, &mut prev);
+        let (_, sp, _) = svd_full(&prev).ok()?;
+        let collapsed = sp.len() >= n - 1 && s[n - 2] <= BRANCH_POINT_COLLAPSE * sp[n - 2];
+        let tiny = n - 1 < 2 || s[n - 2] <= BRANCH_POINT_SIGMA * s[0];
+        let two_dimensional = collapsed && tiny;
+        if !two_dimensional {
+            return None;
+        }
+        // Rows n-2 and n-1 of V^T span the near-null space.
+        let (a, b) = (vt.row(n - 2), vt.row(n - 1));
+        let (ca, cb) = (dot(&a, tau_ref), dot(&b, tau_ref));
+        let mut tau: Vec<f64> = (0..n).map(|k| ca * a[k] + cb * b[k]).collect();
+        (normalise(&mut tau) > 0.0).then_some(tau)
     }
 
     /// With no previous tangent to border with: the null vector of the
@@ -609,9 +879,29 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
         // and step): the augmented matrix is then singular, and the
         // Levenberg–Marquardt fallback solves G = 0 in the least-squares sense.
         // In practice x0 comes from a steady-state solve and is already on the
-        // curve; this is a safety net, and its outcome is judged by the tangent.
+        // curve; this is a safety net. If x is still well off the curve there
+        // is nothing to continue: an error, not a branch of one point that is
+        // not a solution (which this once started, judging the start by its
+        // tangent alone; M8 found a diagram calling that "complete"). "Well
+        // off" is the looser acceptance the corrector uses when its step
+        // collapses, sqrt(tol_residual) scaled, so only a start clearly off
+        // the curve is refused. Unscaled, the two cycle-curve baselines'
+        // starts (located points handed on) read 4e-10 and 8e-6 against
+        // 1e-10 and needed it; scaled, both now pass the full tolerance and
+        // no test here needs the margin. Kept as a guard for a start that is
+        // close but not correctable to the full tolerance by the
+        // least-squares fallback in the iterations allowed.
+        // Scaled as every later step is (by DG's row norms): unscaled, a start
+        // on the curve to rounding in a model with rates of 1e12 reads 4e-4.
+        self.set_typical_from_jacobian(x0);
         let zero = vec![0.0; self.n];
-        let _ = self.newton.solve(&PalcSystem { system: self.sys(), x_prev: x0, tau: &zero, ds: 0.0 }, &mut x);
+        if let Err(e) = self.newton.solve(&PalcSystem { system: self.sys(), x_prev: x0, tau: &zero, ds: 0.0 }, &mut x)
+            && !(e.residual_norm.is_finite() && e.residual_norm <= self.options.tol_residual.sqrt())
+        {
+            let status = SolveStatus { detail: format!("the starting point could not be corrected onto the curve: {}", e.detail), ..e };
+            self.last_status = status.clone();
+            return Err(status);
+        }
 
         let tau = match self.initial_tangent(&x, direction) {
             Ok(t) => t,
@@ -620,6 +910,40 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
                 return Err(e);
             }
         };
+        self.start_at(x, tau);
+        Ok(())
+    }
+
+    /// Start at `x0`, which must already lie on the curve, with a KNOWN
+    /// tangent `tau0` (normalised here): no correction and no null-vector
+    /// tangent. For a start where both of those are unreliable. A cycle branch
+    /// grown from a Hopf point is the case: there a small cycle sits beside
+    /// the family of constant orbits, DG has two small singular values, the
+    /// null-vector tangent can be the constant family's (pure period), and the
+    /// least-squares correction of a predicted circle can land beside it -
+    /// the catalytic oscillator's branch then never left its first point.
+    /// Started AT the Hopf point (the constant orbit, exactly on the curve)
+    /// with the predicted orbit's shape as the tangent, the first arclength
+    /// hyperplane excludes every constant orbit (AUTO's start).
+    pub fn initialise_with_tangent(&mut self, x0: &[f64], tau0: &[f64]) -> Result<(), SolveStatus> {
+        if x0.len() != self.n || tau0.len() != self.n {
+            let status = SolveStatus::fail(SolveCode::InvalidInput, format!("initialise: x0 and tau0 have lengths {} and {}, the system dimension is {}", x0.len(), tau0.len(), self.n));
+            self.last_status = status.clone();
+            return Err(status);
+        }
+        let mut tau = tau0.to_vec();
+        if normalise(&mut tau) == 0.0 {
+            let status = SolveStatus::fail(SolveCode::InvalidInput, "initialise: the given tangent is zero");
+            self.last_status = status.clone();
+            return Err(status);
+        }
+        self.start_at(x0.to_vec(), tau);
+        Ok(())
+    }
+
+    /// Adopt a starting point and tangent: scaling, step, test functions and
+    /// the first recorded point.
+    fn start_at(&mut self, x: Vec<f64>, tau: Vec<f64>) {
         self.set_typical_from_jacobian(&x);
 
         self.x = x;
@@ -639,7 +963,6 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
         if self.record_point(0.0, 0) {
             self.terminate(TerminationReason::UserAborted, "");
         }
-        Ok(())
     }
 
     fn terminate(&mut self, reason: TerminationReason, detail: &str) {
@@ -741,6 +1064,8 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
             return StepResult::Boundary;
         }
 
+        self.maybe_adapt_mesh();
+
         // Step adaptation (§5.1).
         if iterations <= self.options.target_newton_iterations {
             self.ds = (self.ds.abs() * self.options.step_increase_factor).min(self.options.max_step) * self.ds.signum();
@@ -780,6 +1105,7 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
         }
         let abort = self.on_point.as_mut().is_some_and(|f| f(&p));
         self.branch.add_point(p);
+        self.system.point_accepted(&self.x);
         abort
     }
 
@@ -865,7 +1191,7 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
     /// and reported the branch point at 0.5961 — a point on the trivial branch.
     fn correct_on_branch(&self, x_a: &[f64], tau_a: &[f64], ds: f64) -> Option<(Vec<f64>, Vec<f64>)> {
         let (x, _) = self.correct_palc(x_a, tau_a, ds).ok()?;
-        let tau = self.compute_tangent(&x, tau_a).ok()?;
+        let tau = self.compute_tangent_with(&x, tau_a, false).ok()?;
         (dot(&tau, tau_a) >= self.options.max_tangent_angle_deg.to_radians().cos()).then_some((x, tau))
     }
 
@@ -917,8 +1243,13 @@ impl<S: DefiningSystem> ContinuationEngine<S> {
             Ok(mut info) => {
                 // The tangent we arrived on: at a branch point two curves cross,
                 // and which one to switch onto is defined by which one we came
-                // in along. Only the engine knows it.
-                info.point.tangent = best_tau;
+                // in along. Only the engine knows it. The trials' tangents are
+                // the plain solve's (see `compute_tangent_with`), which AT a
+                // branch point is whatever rounding makes it: the arrival is
+                // recorded through the branch-point rule (tangent continuity),
+                // so the switcher and the diagram's retrace check read the
+                // branch's own direction.
+                info.point.tangent = self.compute_tangent(&best_x, tau_a).unwrap_or(best_tau);
                 info.point.raw_x = best_x;
                 info.id = self.next_bifurcation_id;
                 self.next_bifurcation_id += 1;

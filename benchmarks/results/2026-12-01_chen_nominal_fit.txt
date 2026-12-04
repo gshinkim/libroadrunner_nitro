@@ -1,0 +1,15 @@
+start from nominal: objective 130591.753009
+chunk 0: objective 1132.636884 in 6805 s (200 evaluations, maximum number of function evaluations reached)
+chunk 1: objective 304.838038 in 7338 s (200 evaluations, maximum number of function evaluations reached)
+chunk 2: objective 215.025713 in 10996 s (200 evaluations, maximum number of function evaluations reached)
+chunk 3: objective 202.275948 in 13164 s (200 evaluations, maximum number of function evaluations reached)
+chunk 4: objective 194.672158 in 13478 s (200 evaluations, maximum number of function evaluations reached)
+chunk 5: objective 189.850995 in 13505 s (200 evaluations, maximum number of function evaluations reached)
+chunk 6: objective 187.652277 in 13523 s (200 evaluations, maximum number of function evaluations reached)
+chunk 7: objective 186.548689 in 13539 s (200 evaluations, maximum number of function evaluations reached)
+chunk 8: objective 185.687894 in 13586 s (200 evaluations, maximum number of function evaluations reached)
+chunk 9: objective 184.821245 in 13541 s (200 evaluations, maximum number of function evaluations reached)
+chunk 10: objective 184.425393 in 13507 s (200 evaluations, maximum number of function evaluations reached)
+chunk 11: objective 172.731611 in 13503 s (200 evaluations, maximum number of function evaluations reached)
+chunk 12: objective 169.287836 in 11475 s (169 evaluations, step small enough (xtol))
+converged

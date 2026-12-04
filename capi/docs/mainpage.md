@@ -23,7 +23,7 @@ before, and use roadrunner_nitro where the extensions are needed.
 |-----|---------|--------------|--------|
 | libroadrunner's C API | `rrc_api.h`, `rrc_types.h`, `rrc_utilities.h` | Load SBML, simulate, steady states, metabolic control analysis, stochastic simulation: the functions of libroadrunner's C wrapper, so programs written for libroadrunner work unchanged | Stable |
 | Parameter estimation | `rrc_fit.h` (functions prefixed `fit`) | Fit models to data: PEtab problems or problems built in C, exact gradients, local and global optimizers, Fisher and profile-likelihood intervals, the bootstrap, prediction bands | Provisional in 1.0: may still change in 1.x |
-| Bifurcation analysis | `rrc_bif.h` (functions prefixed `bif`) | Follow steady states in a parameter, with their stability; locate and classify folds, branch points and Hopf points; switch branches | Provisional in 1.0: may still change in 1.x |
+| Bifurcation analysis | `rrc_bif.h` (functions prefixed `bif`) | Follow steady states in a parameter, with their stability; locate and classify folds, branch points and Hopf points; switch branches; fold and Hopf curves in two parameters; periodic orbits and their bifurcations; automatic diagrams | Provisional in 1.0: may still change in 1.x |
 
 The libroadrunner headers are verbatim copies of libroadrunner's (Apache License 2.0, (C) University of Washington)
 and their descriptions are libroadrunner's; where those are wrong or need a warning, a note is added on the
@@ -169,9 +169,34 @@ int main(void) {
 ~~~
 
 Settings (branch switching, direction, step sizes, point limit) go in a BifOptionsHandle (bifCreateOptions,
-bifSetOption). The complete, tested program, on the Brusselator, is `capi/examples/bif.c` in the repository.
+bifSetOption).
 
-- \ref bif_run "Running an analysis": parameters, settings, bifRun
+The other analyses take the same settings handle and return the same kind of result:
+
+- bifRunCurve: a curve of folds or Hopf points in two parameters, with the cusp, Bogdanov-Takens, zero-Hopf, Bautin
+  and double Hopf points on it;
+- bifRunCycles: the branch of periodic orbits from a Hopf point (or from a simulation, option "fromSimulation"),
+  with each orbit's period and range, and its folds of cycles, period doublings and Neimark-Sacker points;
+- bifRunCycleCurve: a curve of folds of cycles, period doublings or Neimark-Sacker points in two parameters;
+- bifRunDiagram: the automatic diagram, every branch point switched at, optionally with the periodic orbits from
+  every Hopf point, within budgets and a time limit.
+
+A branch's matrix (bifGetBranch) has columns that depend on the run, named by bifGetBranchColumnIds: for orbits the
+parameter, the period and each state's minimum and maximum over the orbit:
+
+~~~{.c}
+BifResultHandle r = bifRunCycles(rr, "B", 1.0, 4.0, NULL);      /* the orbits from the Hopf point */
+RRStringArrayPtr cols = bifGetBranchColumnIds(r, 0);            /* "B", "period", "min(X)", ..., "max(X)", ... */
+RRDoubleMatrixPtr m = bifGetBranch(r, 0);                       /* one row per orbit */
+printf("first orbit: B = %g, period %g\n", m->Data[0], m->Data[1]);
+freeMatrix(m); freeStringArray(cols); bifFreeResult(r);
+~~~
+
+The complete, tested program, on the Brusselator (its steady states, its Hopf curve and its periodic orbits), is
+`capi/examples/bif.c` in the repository.
+
+- \ref bif_run "Running an analysis": parameters, settings, bifRun, bifRunCurve, bifRunCycles, bifRunCycleCurve,
+  bifRunDiagram
 - \ref bif_result "Results": branches, bifurcations, normal-form coefficients, JSON
 
 ## Conventions

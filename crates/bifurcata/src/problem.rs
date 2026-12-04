@@ -32,6 +32,24 @@ pub trait BifurcationProblem {
         fd_parameter_derivative(self, u, lambda, k, out);
     }
 
+    /// The derivative of the Jacobian along a state direction v,
+    /// `D(F_u)[v]`: entry (i, p) is the sum over k of d2F_i/du_p du_k v_k,
+    /// which (the second derivative being symmetric) is also d/du_p of
+    /// (F_u v)_i. The cycle codimension-2 systems need it at every
+    /// collocation point (M7). Default: ONE central difference of
+    /// [`jacobian`](BifurcationProblem::jacobian) along v, accurate to the
+    /// square of the step on an exact Jacobian. Override with a real second
+    /// derivative where one is available.
+    fn jacobian_directional_derivative(&self, u: &[f64], lambda: &[f64], v: &[f64], out: &mut Matrix) {
+        fd_jacobian_directional_derivative(self, u, lambda, v, out);
+    }
+
+    /// `d(F_u)/d lambda_k`. Default: a central difference of
+    /// [`jacobian`](BifurcationProblem::jacobian) in lambda_k.
+    fn jacobian_parameter_derivative(&self, u: &[f64], lambda: &[f64], k: usize, out: &mut Matrix) {
+        fd_jacobian_parameter_derivative(self, u, lambda, k, out);
+    }
+
     fn state_name(&self, i: usize) -> String {
         format!("u{i}")
     }
@@ -59,6 +77,12 @@ impl<T: BifurcationProblem + ?Sized> BifurcationProblem for &T {
     fn parameter_derivative(&self, u: &[f64], lambda: &[f64], k: usize, out: &mut [f64]) {
         (**self).parameter_derivative(u, lambda, k, out)
     }
+    fn jacobian_directional_derivative(&self, u: &[f64], lambda: &[f64], v: &[f64], out: &mut Matrix) {
+        (**self).jacobian_directional_derivative(u, lambda, v, out)
+    }
+    fn jacobian_parameter_derivative(&self, u: &[f64], lambda: &[f64], k: usize, out: &mut Matrix) {
+        (**self).jacobian_parameter_derivative(u, lambda, k, out)
+    }
     fn state_name(&self, i: usize) -> String {
         (**self).state_name(i)
     }
@@ -82,6 +106,12 @@ impl<T: BifurcationProblem + ?Sized> BifurcationProblem for Box<T> {
     }
     fn parameter_derivative(&self, u: &[f64], lambda: &[f64], k: usize, out: &mut [f64]) {
         (**self).parameter_derivative(u, lambda, k, out)
+    }
+    fn jacobian_directional_derivative(&self, u: &[f64], lambda: &[f64], v: &[f64], out: &mut Matrix) {
+        (**self).jacobian_directional_derivative(u, lambda, v, out)
+    }
+    fn jacobian_parameter_derivative(&self, u: &[f64], lambda: &[f64], k: usize, out: &mut Matrix) {
+        (**self).jacobian_parameter_derivative(u, lambda, k, out)
     }
     fn state_name(&self, i: usize) -> String {
         (**self).state_name(i)
@@ -108,6 +138,53 @@ pub fn fd_parameter_derivative<P: BifurcationProblem + ?Sized>(problem: &P, u: &
     problem.residual(u, &minus, &mut rm);
     for i in 0..n {
         out[i] = (rp[i] - rm[i]) / (2.0 * h);
+    }
+}
+
+/// `D(F_u)[v]` by one central difference of the Jacobian along v. The step
+/// is relative to the size of u and scaled by v's, so it perturbs u by about
+/// 6e-6 of its magnitude whatever v's normalisation (the cube root of the
+/// machine epsilon: a central difference's truncation and rounding errors
+/// balance there). A zero v gives zero.
+pub fn fd_jacobian_directional_derivative<P: BifurcationProblem + ?Sized>(problem: &P, u: &[f64], lambda: &[f64], v: &[f64], out: &mut Matrix) {
+    let n = problem.state_dim();
+    out.resize_zeroed(n, n);
+    out.fill(0.0);
+    let vmax = v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    if vmax == 0.0 {
+        return;
+    }
+    let umax = u.iter().fold(1.0f64, |m, x| m.max(x.abs()));
+    let eps = 6e-6 * umax / vmax;
+    let plus: Vec<f64> = u.iter().zip(v).map(|(a, b)| a + eps * b).collect();
+    let minus: Vec<f64> = u.iter().zip(v).map(|(a, b)| a - eps * b).collect();
+    let (mut jp, mut jm) = (Matrix::zeros(n, n), Matrix::zeros(n, n));
+    problem.jacobian(&plus, lambda, &mut jp);
+    problem.jacobian(&minus, lambda, &mut jm);
+    for i in 0..n {
+        for p in 0..n {
+            out[(i, p)] = (jp[(i, p)] - jm[(i, p)]) / (2.0 * eps);
+        }
+    }
+}
+
+/// `d(F_u)/d lambda_k` by a central difference of the Jacobian, with a step
+/// relative to lambda_k (6e-6, absolute below 1).
+pub fn fd_jacobian_parameter_derivative<P: BifurcationProblem + ?Sized>(problem: &P, u: &[f64], lambda: &[f64], k: usize, out: &mut Matrix) {
+    let n = problem.state_dim();
+    let h = 6e-6 * lambda[k].abs().max(1.0);
+    let (mut plus, mut minus) = (lambda.to_vec(), lambda.to_vec());
+    plus[k] += h;
+    minus[k] -= h;
+    let h = (plus[k] - minus[k]) / 2.0;
+    let (mut jp, mut jm) = (Matrix::zeros(n, n), Matrix::zeros(n, n));
+    problem.jacobian(u, &plus, &mut jp);
+    problem.jacobian(u, &minus, &mut jm);
+    out.resize_zeroed(n, n);
+    for i in 0..n {
+        for p in 0..n {
+            out[(i, p)] = (jp[(i, p)] - jm[(i, p)]) / (2.0 * h);
+        }
     }
 }
 

@@ -41,6 +41,12 @@ cranelift-native = "0.137"
 default = []
 python = ["dep:pyo3", "dep:numpy"]
 
+# bifurcata optimised in debug builds too: its periodic-orbit code factors matrices of a few hundred rows
+# thousands of times (its tests take 80-90 s unoptimised, under a second optimised). A member's own
+# [profile] is ignored in a workspace, so it is set here (crates/bifurcata/README, docs/nitro-sync.md upstream).
+[profile.dev.package.bifurcata]
+opt-level = 2
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

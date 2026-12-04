@@ -256,6 +256,12 @@ impl<P: BifurcationProblem> DefiningSystem for EquilibriumCurve<P> {
     /// The point, with the spectrum of F_u (§6.2): verbose but cheap at these
     /// dimensions, and what lets the comparator say why a run diverged from a
     /// baseline rather than only that it did.
+    /// Equilibrium branches cross at simple branch points: the engine's
+    /// tangent rule there keeps a branch on itself (PP2's fish-only branch).
+    fn branch_point_tangent_rule(&self) -> bool {
+        true
+    }
+
     fn decode(&self, x: &[f64]) -> CurvePoint {
         let mut p = CurvePoint { u: x[..self.n].to_vec(), lambda: self.lambda_at(x), ..Default::default() };
         if let Ok(values) = eigenvalues(&self.state_jacobian(x)) {

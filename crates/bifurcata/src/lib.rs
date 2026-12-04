@@ -9,18 +9,26 @@
 //! what the library does) and checked against its tests and baselines. Pure
 //! Rust, so that it runs in the browser as well as on the desktop.
 //!
-//! Milestones M1–M2: the foundations (types, complex arithmetic, dense linear
+//! Milestones M1–M4: the foundations (types, complex arithmetic, dense linear
 //! algebra, the bordered solver, the problem contract, test problems), then
 //! Newton, pseudo-arclength continuation of equilibria with fold, branch-point
 //! and Hopf detection, the `bifurcata/1` output schema and its comparator, and
-//! (feature `antimony`) Antimony models through websim's model crate.
+//! (feature `antimony`) Antimony models through websim's model crate; normal
+//! forms and branch switching (M3); and two-parameter fold and Hopf curves
+//! with their codimension-2 points, cusp and Bogdanov-Takens normal forms, and
+//! switching between the curves ([`codim2`], [`run::CurveRun`]; M4).
 
 pub mod bialternate;
 pub mod bordered;
 pub mod branch_switch;
+pub mod codim2;
+pub mod collocation;
 pub mod complex;
+pub mod condensation;
 pub mod continuation;
+pub mod cycle_codim2;
 pub mod derivatives;
+pub mod diagram;
 pub mod equilibrium;
 pub mod linalg;
 pub mod matrix;
@@ -33,3 +41,9 @@ pub mod runspec;
 pub mod serialise;
 pub mod test_problems;
 pub mod types;
+
+/// The README's Rust code, compiled and run as doctests, so what it shows
+/// cannot drift from the library. Exists only under `cargo test`.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

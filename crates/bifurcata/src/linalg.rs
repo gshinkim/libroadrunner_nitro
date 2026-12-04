@@ -24,7 +24,10 @@ use crate::types::{SolveCode, SolveStatus};
 /// Newton factorisation for the new tangent (§5.1).
 #[derive(Clone, Debug)]
 pub struct Lu {
-    lu: Matrix,
+    /// L (unit, below the diagonal) and U, column-major: entry (i, j) is
+    /// `lu[j * n + i]`.
+    lu: Vec<f64>,
+    n: usize,
     /// `perm[i]` is the row of A that ended up in row i.
     perm: Vec<usize>,
     /// +1 or −1: the parity of the row interchanges.
@@ -40,38 +43,56 @@ impl Lu {
     pub fn factor(a: &Matrix) -> Lu {
         assert!(a.is_square(), "LU of a {}×{} matrix", a.rows(), a.cols());
         let n = a.rows();
-        let mut lu = a.clone();
+        // Column-major, on a plain buffer: the elimination updates whole
+        // columns at a time (contiguous), where indexing the matrix element by
+        // element strided across it with a bounds check each time. Each entry
+        // still receives the same subtractions, with the same factors, in the
+        // same order of k, so the factors are bit for bit the same; a dense
+        // 1290 x 1290 matrix went from 5 s to a fraction of that (M6).
+        let mut lu: Vec<f64> = (0..n * n).map(|t| a[(t % n, t / n)]).collect();
         let mut perm: Vec<usize> = (0..n).collect();
         let mut parity = 1;
         let mut zero_pivot = None;
+        let mut nonzero: Vec<usize> = Vec::with_capacity(n);
         for k in 0..n {
-            let p = (k..n).max_by(|&i, &j| lu[(i, k)].abs().total_cmp(&lu[(j, k)].abs())).unwrap();
+            let col = &lu[k * n..(k + 1) * n];
+            let p = (k..n).max_by(|&i, &j| col[i].abs().total_cmp(&col[j].abs())).unwrap();
             if p != k {
                 for j in 0..n {
-                    let t = lu[(k, j)];
-                    lu[(k, j)] = lu[(p, j)];
-                    lu[(p, j)] = t;
+                    lu.swap(j * n + k, j * n + p);
                 }
                 perm.swap(k, p);
                 parity = -parity;
             }
-            let pivot = lu[(k, k)];
+            let pivot = lu[k * n + k];
             if pivot == 0.0 {
                 // Nothing to eliminate with; carry on, as dgetrf does.
                 zero_pivot.get_or_insert(k);
                 continue;
             }
+            // The multipliers, and which of them are nonzero (rows with a zero
+            // multiplier are left untouched, as they always were).
+            nonzero.clear();
             for i in k + 1..n {
-                let factor = lu[(i, k)] / pivot;
-                lu[(i, k)] = factor;
-                if factor != 0.0 {
-                    for j in k + 1..n {
-                        lu[(i, j)] -= factor * lu[(k, j)];
-                    }
+                let f = lu[k * n + i] / pivot;
+                lu[k * n + i] = f;
+                if f != 0.0 {
+                    nonzero.push(i);
+                }
+            }
+            if nonzero.is_empty() {
+                continue;
+            }
+            let (left, right) = lu.split_at_mut((k + 1) * n);
+            let lcol = &left[k * n..];
+            for col in right.chunks_exact_mut(n) {
+                let akj = col[k];
+                for &i in &nonzero {
+                    col[i] -= lcol[i] * akj;
                 }
             }
         }
-        Lu { lu, perm, parity, norm_one: a.norm_one(), zero_pivot }
+        Lu { lu, n, perm, parity, norm_one: a.norm_one(), zero_pivot }
     }
 
     /// Factor, treating an exactly singular matrix as an error.
@@ -112,14 +133,14 @@ impl Lu {
         let mut x: Vec<f64> = self.perm.iter().map(|&p| b[p]).collect();
         for i in 0..n {
             for j in 0..i {
-                x[i] -= self.lu[(i, j)] * x[j];
+                x[i] -= self.lu[j * self.n + i] * x[j];
             }
         }
         for i in (0..n).rev() {
             for j in i + 1..n {
-                x[i] -= self.lu[(i, j)] * x[j];
+                x[i] -= self.lu[j * self.n + i] * x[j];
             }
-            x[i] /= self.lu[(i, i)];
+            x[i] /= self.lu[i * self.n + i];
         }
         Ok(x)
     }
@@ -132,13 +153,13 @@ impl Lu {
         let mut z = b.to_vec();
         for i in 0..n {
             for j in 0..i {
-                z[i] -= self.lu[(j, i)] * z[j];
+                z[i] -= self.lu[i * self.n + j] * z[j];
             }
-            z[i] /= self.lu[(i, i)];
+            z[i] /= self.lu[i * self.n + i];
         }
         for i in (0..n).rev() {
             for j in i + 1..n {
-                z[i] -= self.lu[(j, i)] * z[j];
+                z[i] -= self.lu[i * self.n + j] * z[j];
             }
         }
         let mut x = vec![0.0; n];
@@ -156,7 +177,7 @@ impl Lu {
         let mut sign = self.parity;
         let mut log_abs = 0.0;
         for k in 0..self.n() {
-            let p = self.lu[(k, k)];
+            let p = self.lu[k * self.n + k];
             if p == 0.0 {
                 return (0, f64::NEG_INFINITY);
             }
@@ -390,6 +411,32 @@ pub fn normalise_adjoint(p: &mut [Complex], q: &[Complex]) -> bool {
     // ⟨p, q⟩ is conjugate-linear in p, so dividing p by conj(⟨p, q⟩) makes it exactly 1.
     complex::scale(p, ONE / ip.conjugate());
     true
+}
+
+/// Solve `A x = b` for a symmetric positive definite A by faer's (blocked)
+/// Cholesky factorisation, falling back to the LU when A is not numerically
+/// positive definite. For the Levenberg-Marquardt normal equations, which are
+/// dense even when J is sparse: our LU took 5 s on a 1290 x 1290 one (a
+/// cycle branch's start), and the correction can take ten of them.
+pub fn solve_spd(a: &Matrix, b: &[f64]) -> Result<Vec<f64>, SolveStatus> {
+    faer::set_global_parallelism(faer::Par::Seq);
+    let n = a.rows();
+    if !a.is_square() || b.len() != n {
+        return Err(SolveStatus::fail(SolveCode::InvalidInput, format!("solve_spd: a {}x{} matrix and a right-hand side of length {}", a.rows(), a.cols(), b.len())));
+    }
+    match a.faer().llt(faer::Side::Lower) {
+        Ok(llt) => {
+            use faer::linalg::solvers::Solve;
+            let mut x = faer::Mat::<f64>::from_fn(n, 1, |i, _| b[i]);
+            llt.solve_in_place(x.as_mut());
+            let x: Vec<f64> = (0..n).map(|i| x[(i, 0)]).collect();
+            if x.iter().all(|v| v.is_finite()) {
+                return Ok(x);
+            }
+            Lu::new(a)?.solve(b)
+        }
+        Err(_) => Lu::new(a)?.solve(b),
+    }
 }
 
 // ---- SVD and null vectors ---------------------------------------------------------------

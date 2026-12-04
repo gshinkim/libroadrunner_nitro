@@ -53,9 +53,9 @@ starts.
 
 ## Bifurcation analysis
 
-`roadrunner_nitro.bifurcation`, also roadrunner_nitro's own, shows how a model's steady states and their stability
-change as one parameter varies: it follows the curve of steady states round folds, and locates and classifies folds,
-branch points and Hopf points (where oscillations begin).
+`roadrunner_nitro.bifurcation`, also roadrunner_nitro's own, shows how a model's steady states and periodic orbits,
+and their stability, change with its parameters: it follows the curve of steady states round folds, and locates and
+classifies folds, branch points and Hopf points (where oscillations begin).
 
 ```python
 from roadrunner_nitro import bifurcation
@@ -65,7 +65,11 @@ print(d)          # the bifurcations found
 d.plot('S1')      # steady states of S1: solid stable, dashed unstable
 ```
 
-See the [bifurcation recipes](bifurcation.md) and the [API reference](api/bifurcation.md).
+It also follows folds and Hopf points in two parameters (`curve`: the boundaries between regions of different
+behaviour, with cusp, Bogdanov-Takens and Bautin points on them), the periodic orbits born at a Hopf point or found
+by simulation (`cycles`: period and amplitude, folds of cycles, period doublings), their bifurcations in two
+parameters (`cycle_curve`), and builds a whole diagram automatically (`explore`). See the
+[bifurcation recipes](bifurcation.md) and the [API reference](api/bifurcation.md).
 
 ## Also
 

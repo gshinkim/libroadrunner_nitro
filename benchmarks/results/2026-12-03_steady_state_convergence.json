@@ -1,0 +1,1901 @@
+{
+ "what": "BioModels steady states from initial values whose result changed with the new Newton stopping test (develop bc300f9 vs 0a637cd), each judged against libroadrunner 2.11.0 (agrees: within 1e-6 of the largest concentration); simulated_drift: largest change over a simulation to t = 100 started at the new state, relative to the largest concentration (new states libroadrunner cannot confirm)",
+ "models_compared": 1075,
+ "unchanged": 812,
+ "changed": 263,
+ "table": [
+  {
+   "before": "agrees",
+   "after": "agrees",
+   "models": 87
+  },
+  {
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "models": 48
+  },
+  {
+   "before": "fails",
+   "after": "agrees",
+   "models": 42
+  },
+  {
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "models": 38
+  },
+  {
+   "before": "differs",
+   "after": "differs",
+   "models": 20
+  },
+  {
+   "before": "fails",
+   "after": "fails",
+   "models": 15
+  },
+  {
+   "before": "fails",
+   "after": "differs",
+   "models": 8
+  },
+  {
+   "before": "differs",
+   "after": "agrees",
+   "models": 3
+  },
+  {
+   "before": "agrees",
+   "after": "differs",
+   "models": 1
+  },
+  {
+   "before": "differs",
+   "after": "fails",
+   "models": 1
+  }
+ ],
+ "models": [
+  {
+   "model": "BIOMD0000000002",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.1991127566240465,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000003",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.1483612227319365e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000004",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.7620646819998926e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000006",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000012",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 9.134704895707964e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000013",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.07967759422561e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000014",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.1864234792995207e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000020",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000025",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000026",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.7557195781564938e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000027",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.752941005119523e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000028",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.960672322886261e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000030",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.6384197443428053e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000033",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000035",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.1787064559273113,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000039",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.400365701822364e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000042",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.1848221444899131e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000044",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000045",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.507415019604501e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000050",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000052",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000054",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 9.303551519260855e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000057",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.3133540908634453e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000060",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.180124454616092e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000063",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 5.4393919821134734e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000064",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000069",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000070",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.944859642453874e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000071",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000076",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.918424163852864e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000080",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.34189275180884e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000082",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000085",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.0813556625615397e-10,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000086",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 4.6558645817507456e-20
+  },
+  {
+   "model": "BIOMD0000000092",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.8650000000000004,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000093",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.1711411179355836e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000094",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.256374373211679e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000119",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.7582296714830078,
+   "simulated_drift": 3.676359109979031e-12
+  },
+  {
+   "model": "BIOMD0000000123",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000138",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 8.482793103021859e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000145",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000146",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.3415046851150691e-14
+  },
+  {
+   "model": "BIOMD0000000147",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.056327015876457,
+   "simulated_drift": 3.6886858803541965e-14
+  },
+  {
+   "model": "BIOMD0000000150",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.10052792311518366,
+   "simulated_drift": 1.4714064106157835e-16
+  },
+  {
+   "model": "BIOMD0000000151",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000155",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000166",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.0894104330096425e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000172",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.752762607948446e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000176",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.8939984680984934e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000177",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.0041292016998185e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000183",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.009116369578980502,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000192",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000197",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.186596956145289e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000198",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000200",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 5.456145092924426e-09,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000211",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000216",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.0284404589694072e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000218",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.3827568622653085e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000220",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.629278115928173e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000221",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.5169013029531014e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000223",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000230",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.5328704785389274e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000232",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.439552515438772e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000240",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000243",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 2.761986664268096e-26
+  },
+  {
+   "model": "BIOMD0000000245",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 9.289626019882636e-28,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000247",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.827353395246466e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000249",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.1102230246251565e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000252",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000254",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.1021486753551432e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000259",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.4210854715202004e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000260",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.4210854715202004e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000261",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.55116686665403e-31,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000266",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000272",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000274",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000278",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.4707022785183043e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000279",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.3398122314101547e-16
+  },
+  {
+   "model": "BIOMD0000000282",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000288",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000291",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000298",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.2446064347226222e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000299",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.7190791472240342e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000303",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.77516092460917e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000304",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.063207835415422e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000314",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 5.0414041198212055e-30
+  },
+  {
+   "model": "BIOMD0000000315",
+   "before": "differs",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.8876984641360833e-27,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000319",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.2114357209236868e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000328",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.9523449907734316,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000330",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.6216566490367128e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000332",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 7.749056346170082e-08
+  },
+  {
+   "model": "BIOMD0000000333",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 3.298742064336484e-15
+  },
+  {
+   "model": "BIOMD0000000335",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000343",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 0.0
+  },
+  {
+   "model": "BIOMD0000000345",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000346",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.061613045727423e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000347",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.5479167762235998e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000348",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.40264036693366e-18,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000349",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 8.347600314398987e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000356",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.1316358745790623e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000357",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.3286602882813984e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000358",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000359",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.8573899669103e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000360",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.399739365040189e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000361",
+   "before": "agrees",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.9917494815038402,
+   "simulated_drift": 6.033916334086458e-17
+  },
+  {
+   "model": "BIOMD0000000362",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.2650997601462275e-17
+  },
+  {
+   "model": "BIOMD0000000364",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000365",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000366",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000368",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 7.2091494025206385e-28
+  },
+  {
+   "model": "BIOMD0000000369",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000370",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000372",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 8.118952122080731e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000376",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 9.210331035771368e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000377",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.0664445349943554e-17,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000378",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.400785187376229e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000379",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.767429155616992e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000382",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.296956192964679e-18,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000389",
+   "before": "differs",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.068528597405501e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000390",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.1788877773544334e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000391",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 6.160867718063532e-10
+  },
+  {
+   "model": "BIOMD0000000395",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 5.356094527747222e-16
+  },
+  {
+   "model": "BIOMD0000000396",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 4.890970648159795e-15
+  },
+  {
+   "model": "BIOMD0000000397",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.1622062826478391e-16
+  },
+  {
+   "model": "BIOMD0000000398",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 4.440892098500626e-18
+  },
+  {
+   "model": "BIOMD0000000401",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.3398122314101547e-16
+  },
+  {
+   "model": "BIOMD0000000405",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 8.283337367103572e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000407",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.3968288348653897e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000409",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.2263043633223558,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000416",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000418",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000419",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000426",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.8464125113637423e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000427",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.9964645616710187e-11,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000428",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.47005239832948e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000430",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000431",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.974020678360594e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000438",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 5.358937903352148e-16
+  },
+  {
+   "model": "BIOMD0000000440",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.391520098637914e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000446",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000452",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000453",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000457",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 6.1261408184016475e-15
+  },
+  {
+   "model": "BIOMD0000000461",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.978098099352791e-17,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000463",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.189261644880024e-25
+  },
+  {
+   "model": "BIOMD0000000467",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 5.646232310059225e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000470",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000472",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 9.298769167254388e-10,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000475",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000477",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 5.400112530887477e-18
+  },
+  {
+   "model": "BIOMD0000000491",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.004487498470279e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000492",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.8160601793537005e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000499",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 0.0
+  },
+  {
+   "model": "BIOMD0000000500",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.010682879558205034,
+   "simulated_drift": 9.246990126320754e-16
+  },
+  {
+   "model": "BIOMD0000000501",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.00636093604656817,
+   "simulated_drift": 2.602310485669686e-16
+  },
+  {
+   "model": "BIOMD0000000505",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.14293599091486e-08,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000507",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000508",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000509",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000510",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 5.320108660246883e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000511",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000513",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.405329632315958e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000516",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000522",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000523",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000524",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000525",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000526",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000533",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000545",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.125537857427844e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000569",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.003999310502915826,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000574",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.2993014538178795e-08,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000576",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.676404852011684e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000581",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.972127526546254e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000583",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 2.6145571900078558e-20
+  },
+  {
+   "model": "BIOMD0000000584",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.280049419407989e-19,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000585",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000590",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.1388900611992443e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000595",
+   "before": "fails",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000599",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.005963348494796944,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000608",
+   "before": "differs",
+   "after": "fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000619",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 6.234737651702558e-45
+  },
+  {
+   "model": "BIOMD0000000624",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000626",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.0282592076816097e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000629",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.368477406998565e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000633",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.936020366950214e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000637",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.4011694498905763e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000638",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000643",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000644",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000645",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000651",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 3.307228952216423e-17
+  },
+  {
+   "model": "BIOMD0000000661",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000670",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000679",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000680",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 0.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000688",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.008477345692927792,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000690",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000692",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.02013200926570488,
+   "simulated_drift": 1.1331639812748335e-17
+  },
+  {
+   "model": "BIOMD0000000697",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 3.5007188605847677e-17
+  },
+  {
+   "model": "BIOMD0000000708",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.5172796944777173e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000713",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 155.7771059932016,
+   "simulated_drift": 6.74607018895384e-32
+  },
+  {
+   "model": "BIOMD0000000721",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 6.888801771110414e-19
+  },
+  {
+   "model": "BIOMD0000000724",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.1369775660798968e-16
+  },
+  {
+   "model": "BIOMD0000000729",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.6760837382164033e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000740",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 0.0
+  },
+  {
+   "model": "BIOMD0000000747",
+   "before": "fails",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.008721481367879131,
+   "simulated_drift": 9.443922437317787e-18
+  },
+  {
+   "model": "BIOMD0000000750",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000753",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.695179484620554e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000762",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.37894039887649e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000765",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000766",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.0651141613283995,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000771",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 2139258000000000.8,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000775",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.215946298197769e-18,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000776",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000784",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.411981673884304e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000790",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000792",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000796",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.134759106021516e-18,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000797",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 8.091107991322476e-25,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000807",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.876721414523491e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000809",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.428405892737442e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000826",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000827",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.8683245284376365,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000847",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.985294076611301e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000850",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 3.6521596204367904e-19,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000851",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.776338728187354e-11,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000852",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.562893590065036,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000861",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.5479167762235998e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000869",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.637972660340311e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000870",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.243287943653529e-15,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000878",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.2252683281520664e-13,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000884",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000887",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.3642420526593922e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000890",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 1.8380655353849997e-11,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000897",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 5.4038303652444734e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000899",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.2204460492846137e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000907",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.3552227093052298e-21
+  },
+  {
+   "model": "BIOMD0000000911",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.643161775734406e-18,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000916",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 2.491898196678197e-60
+  },
+  {
+   "model": "BIOMD0000000921",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.0,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000931",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.830943706315324e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000932",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 1.1181606033598899e-37
+  },
+  {
+   "model": "BIOMD0000000942",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 5.206269347448194e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000946",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000953",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 4.414014979120825e-14,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000954",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 1.6123292761033723,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000958",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000962",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000964",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000968",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 0.40140940819887533,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000970",
+   "before": "differs",
+   "after": "agrees",
+   "after_vs_libroadrunner": 7.291095094669246e-08,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000974",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000977",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 2.1386773017589285e-32
+  },
+  {
+   "model": "BIOMD0000000979",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 6.82008747119948e-28,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000000981",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 8.283221346963606e-30
+  },
+  {
+   "model": "BIOMD0000000991",
+   "before": "fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": 8.429729459133389e-36
+  },
+  {
+   "model": "BIOMD0000001021",
+   "before": "fails",
+   "after": "agrees",
+   "after_vs_libroadrunner": 8.161294526903359e-09,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000001023",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.7858218446588494e-16,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000001037",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 4.400041485291999,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000001041",
+   "before": "libroadrunner fails",
+   "after": "libroadrunner fails",
+   "after_vs_libroadrunner": null,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000001054",
+   "before": "agrees",
+   "after": "agrees",
+   "after_vs_libroadrunner": 2.3936634270572374e-12,
+   "simulated_drift": null
+  },
+  {
+   "model": "BIOMD0000001057",
+   "before": "differs",
+   "after": "differs",
+   "after_vs_libroadrunner": 2197.8200743871475,
+   "simulated_drift": null
+  }
+ ]
+}

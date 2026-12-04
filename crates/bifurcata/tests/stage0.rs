@@ -346,3 +346,25 @@ fn types_and_wire_names() {
     assert_eq!(branch.points[1].u[0], 99.0, "the second stored point took the new value");
     assert_eq!(branch.parameter_range(0), Some((0.5, 0.5)));
 }
+
+#[test]
+fn solve_spd_matches_the_lu_and_falls_back_when_not_positive_definite() {
+    // M6: the Levenberg-Marquardt normal equations are solved by Cholesky.
+    // On an SPD matrix it must agree with the LU; on one that is not positive
+    // definite (but nonsingular) it must still solve, by the LU.
+    use bifurcata::linalg::solve_spd;
+    let n = 30;
+    let b_mat = Matrix::from_fn(n, n, |i, j| ((i * 7 + j * 3) % 11) as f64 - 5.0 + if i == j { 1.0 } else { 0.0 });
+    let spd = {
+        let mut m = b_mat.transpose().mul(&b_mat);
+        m.add_scaled_identity(1.0);
+        m
+    };
+    let rhs: Vec<f64> = (0..n).map(|i| (i as f64).sin()).collect();
+    let (x, y) = (solve_spd(&spd, &rhs).unwrap(), Lu::new(&spd).unwrap().solve(&rhs).unwrap());
+    let d = x.iter().zip(&y).map(|(p, q)| (p - q).abs()).fold(0.0, f64::max);
+    assert!(d < 1e-9, "Cholesky and LU agree on an SPD matrix (max |diff| = {d:.3e})");
+    let indefinite = Matrix::from_row_major(2, 2, &[1.0, 0.0, 0.0, -2.0]);
+    let x = solve_spd(&indefinite, &[1.0, 4.0]).expect("an indefinite matrix falls back to the LU");
+    assert!((x[0] - 1.0).abs() < 1e-14 && (x[1] + 2.0).abs() < 1e-14, "and is solved: {x:?}");
+}

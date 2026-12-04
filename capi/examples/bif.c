@@ -1,5 +1,6 @@
-/* Bifurcation analysis with roadrunner_nitro's C API (rrc_bif.h), from C. Exits 1 if the Hopf point of the
- * Brusselator is not where theory puts it, so it doubles as an end-to-end test of the library.
+/* Bifurcation analysis with roadrunner_nitro's C API (rrc_bif.h), from C: the Brusselator's steady states, its
+ * Hopf curve in two parameters and its periodic orbits. Exits 1 if the Hopf point, the Hopf curve or the first orbit
+ * is not where theory puts it, so it doubles as an end-to-end test of the library.
  * Build and run from the repository folder:
  *
  *   cargo build --release -p roadrunner_nitro_c_api
@@ -10,7 +11,8 @@
  *
  * The model, the Brusselator: dX/dt = A - (B + 1) X + X^2 Y, dY/dt = B X - X^2 Y. Its steady state is X = A,
  * Y = B / A, stable for B < 1 + A^2 and unstable above: a supercritical Hopf point at B = 1 + A^2 (= 2 for A = 1)
- * with omega = A and first Lyapunov coefficient l1 = -1/2.
+ * with omega = A and first Lyapunov coefficient l1 = -1/2. In (B, A) the Hopf points lie on B = 1 + A^2, and the
+ * periodic orbits born at B = 2 start with period 2 pi / omega = 2 pi.
  */
 #include <math.h>
 #include <stdio.h>
@@ -100,9 +102,45 @@ int main(void) {
     freeStringArray(states);
 
     bifFreeResult(r);
+
+    /* the Hopf curve in (B, A): every point on B = 1 + A^2 */
+    if (!bifSetOption(o, "maxPoints", 40)) return fail("bifSetOption");
+    r = bifRunCurve(rr, "B", "A", 1.0, 4.0, "hopf", o);
+    if (!r) return fail("bifRunCurve");
+    double worst = 0.0;
+    int points = 0;
+    for (int b = 0; b < bifGetNumBranches(r); b++) {
+        RRDoubleMatrixPtr m = bifGetBranch(r, b);                /* columns: B, A, X, Y, unstable */
+        for (int p = 0; p < m->RSize; p++) {
+            const double *row = m->Data + p * m->CSize;
+            worst = fmax(worst, fabs(row[0] - 1.0 - row[1] * row[1]));
+            points++;
+        }
+        freeMatrix(m);
+    }
+    printf("Hopf curve: %d points, largest distance from B = 1 + A^2: %.2e\n", points, worst);
+    ok = ok && points > 20 && worst < 1e-7;
+    bifFreeResult(r);
+
+    /* the periodic orbits from the Hopf point: period and range of X along the branch */
+    r = bifRunCycles(rr, "B", 1.0, 4.0, NULL);
+    if (!r) return fail("bifRunCycles");
+    RRStringArrayPtr cols = bifGetBranchColumnIds(r, 0);         /* B, period, min(X), min(Y), max(X), max(Y) */
+    RRDoubleMatrixPtr m = bifGetBranch(r, 0);
+    printf("periodic orbits: %d, columns", m->RSize);
+    for (int c = 0; c < cols->Count; c++) printf(" %s", cols->String[c]);
+    printf("\n   %10s %10s %10s %10s\n", "B", "period", "min(X)", "max(X)");
+    for (int p = 0; p < m->RSize; p += 40) {
+        const double *row = m->Data + p * m->CSize;
+        printf("   %10.4f %10.4f %10.4f %10.4f\n", row[0], row[1], row[2], row[4]);
+    }
+    ok = ok && fabs(m->Data[0] - 2.0) < 1e-6 && fabs(m->Data[1] - 2 * PI) < 1e-4;
+    freeMatrix(m); freeStringArray(cols);
+    bifFreeResult(r);
+
     bifFreeOptions(o);
     freeRRInstance(rr);
-    if (!ok) { fprintf(stderr, "the Hopf point is not at B = 2 with l1 = -1/2\n"); return 1; }
+    if (!ok) { fprintf(stderr, "the Hopf point, the Hopf curve or the first orbit is not where theory puts it\n"); return 1; }
     printf("OK\n");
     return 0;
 }
