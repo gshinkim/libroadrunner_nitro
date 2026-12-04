@@ -1,0 +1,29 @@
+models: 1034 with references in every file, 964 run by all
+run                            ran  panic  tmout    time s    median       90%   >1e-3   >1e-2    >0.1
+nitro_f3c7621                 1004      0      0      2.02   2.7e-06   7.5e-05      31      13       9
+nitro_e3398e0_before_lu_fix   1004      0      0      1.95   2.7e-06   7.3e-05      32      13       9
+libroadrunner_2.11.0           997      0      0      4.76   5.5e-06   1.2e-04      36      18       9
+diffsol_0.20_bdf               975      6      3      9.08   2.4e-06   9.0e-05      37      22      15
+diffsol_0.20_tr_bdf2           974      6      3     12.61   1.5e-05   4.1e-04      74      31      18
+diffsol_0.20_esdirk34          972      6      3     11.52   3.8e-06   1.1e-04      38      24      18
+nitro_f3c7621 > 1e-2 where diffsol_0.20_bdf < 1e-3: BIOMD0000000435 (5.5e+00 / 2.1e-04)
+nitro_f3c7621 > 1e-2 where diffsol_0.20_tr_bdf2 < 1e-3: BIOMD0000000609 (1.7e-02 / 5.1e-05)
+nitro_e3398e0_before_lu_fix > 1e-2 where diffsol_0.20_bdf < 1e-3: BIOMD0000000435 (5.5e+00 / 2.1e-04)
+nitro_e3398e0_before_lu_fix > 1e-2 where diffsol_0.20_tr_bdf2 < 1e-3: BIOMD0000000609 (1.7e-02 / 5.1e-05)
+libroadrunner_2.11.0 > 1e-2 where diffsol_0.20_bdf < 1e-3: BIOMD0000000435 (5.5e+00 / 2.1e-04)
+libroadrunner_2.11.0 > 1e-2 where diffsol_0.20_tr_bdf2 < 1e-3: BIOMD0000000609 (1.4e-02 / 5.1e-05)
+libroadrunner_2.11.0 > 1e-2 where diffsol_0.20_esdirk34 < 1e-3: BIOMD0000000113 (1.1e-02 / 1.7e-04)
+diffsol_0.20_bdf > 1e-2 where nitro_f3c7621 < 1e-3: BIOMD0000000570 (1.1e+00 / 5.7e-06), BIOMD0000000613 (1.0e+00 / 5.8e-06), BIOMD0000000814 (1.0e+00 / 1.1e-06), BIOMD0000000816 (1.3e+08 / 4.0e-05), BIOMD0000000817 (1.0e+00 / 1.9e-04), BIOMD0000000928 (6.0e-01 / 6.9e-05), BIOMD0000001043 (1.0e+00 / 5.5e-05)
+diffsol_0.20_bdf > 1e-2 where nitro_e3398e0_before_lu_fix < 1e-3: BIOMD0000000570 (1.1e+00 / 5.7e-06), BIOMD0000000613 (1.0e+00 / 5.8e-06), BIOMD0000000814 (1.0e+00 / 1.1e-06), BIOMD0000000816 (1.3e+08 / 4.0e-05), BIOMD0000000817 (1.0e+00 / 1.9e-04), BIOMD0000000928 (6.0e-01 / 6.9e-05), BIOMD0000001043 (1.0e+00 / 5.5e-05)
+diffsol_0.20_bdf > 1e-2 where libroadrunner_2.11.0 < 1e-3: BIOMD0000000570 (1.1e+00 / 3.8e-05), BIOMD0000000613 (1.0e+00 / 3.5e-06), BIOMD0000000814 (1.0e+00 / 5.8e-06), BIOMD0000000816 (1.3e+08 / 7.3e-06), BIOMD0000000817 (1.0e+00 / 6.1e-05), BIOMD0000000928 (6.0e-01 / 1.2e-04), BIOMD0000001043 (1.0e+00 / 8.4e-05)
+diffsol_0.20_bdf > 1e-2 where diffsol_0.20_esdirk34 < 1e-3: BIOMD0000000113 (1.2e-02 / 1.7e-04), BIOMD0000000166 (1.1e-02 / 5.2e-04)
+diffsol_0.20_tr_bdf2 > 1e-2 where nitro_f3c7621 < 1e-3: BIOMD0000000162 (4.8e-01 / 8.5e-07), BIOMD0000000265 (5.0e-01 / 5.3e-04), BIOMD0000000508 (3.5e-02 / 4.8e-04), BIOMD0000000570 (1.1e+00 / 5.7e-06), BIOMD0000000613 (1.0e+00 / 5.8e-06), BIOMD0000000814 (1.0e+00 / 1.1e-06), BIOMD0000000816 (1.3e+08 / 4.0e-05), BIOMD0000000817 (1.0e+00 / 1.9e-04), BIOMD0000000928 (6.0e-01 / 6.9e-05), BIOMD0000001043 (1.0e+00 / 5.5e-05)
+diffsol_0.20_tr_bdf2 > 1e-2 where nitro_e3398e0_before_lu_fix < 1e-3: BIOMD0000000162 (4.8e-01 / 8.5e-07), BIOMD0000000265 (5.0e-01 / 5.3e-04), BIOMD0000000570 (1.1e+00 / 5.7e-06), BIOMD0000000613 (1.0e+00 / 5.8e-06), BIOMD0000000814 (1.0e+00 / 1.1e-06), BIOMD0000000816 (1.3e+08 / 4.0e-05), BIOMD0000000817 (1.0e+00 / 1.9e-04), BIOMD0000000928 (6.0e-01 / 6.9e-05), BIOMD0000001043 (1.0e+00 / 5.5e-05)
+diffsol_0.20_tr_bdf2 > 1e-2 where libroadrunner_2.11.0 < 1e-3: BIOMD0000000162 (4.8e-01 / 1.7e-06), BIOMD0000000265 (5.0e-01 / 4.7e-04), BIOMD0000000570 (1.1e+00 / 3.8e-05), BIOMD0000000613 (1.0e+00 / 3.5e-06), BIOMD0000000814 (1.0e+00 / 5.8e-06), BIOMD0000000816 (1.3e+08 / 7.3e-06), BIOMD0000000817 (1.0e+00 / 6.1e-05), BIOMD0000000928 (6.0e-01 / 1.2e-04), BIOMD0000001043 (1.0e+00 / 8.4e-05)
+diffsol_0.20_tr_bdf2 > 1e-2 where diffsol_0.20_bdf < 1e-3: BIOMD0000000043 (2.2e-02 / 9.0e-04), BIOMD0000000162 (4.8e-01 / 1.3e-06), BIOMD0000000265 (5.0e-01 / 2.5e-04)
+diffsol_0.20_tr_bdf2 > 1e-2 where diffsol_0.20_esdirk34 < 1e-3: BIOMD0000000113 (1.6e-02 / 1.7e-04), BIOMD0000000166 (2.0e-02 / 5.2e-04), BIOMD0000000265 (5.0e-01 / 1.2e-04), BIOMD0000000509 (1.3e-02 / 2.9e-04)
+diffsol_0.20_esdirk34 > 1e-2 where nitro_f3c7621 < 1e-3: BIOMD0000000162 (4.8e-01 / 8.5e-07), BIOMD0000000570 (1.1e+00 / 5.7e-06), BIOMD0000000613 (1.0e+00 / 5.8e-06), BIOMD0000000814 (1.0e+00 / 1.1e-06), BIOMD0000000816 (1.3e+08 / 4.0e-05), BIOMD0000000817 (1.0e+00 / 1.9e-04), BIOMD0000000928 (6.0e-01 / 6.9e-05), BIOMD0000001043 (1.0e+00 / 5.5e-05)
+diffsol_0.20_esdirk34 > 1e-2 where nitro_e3398e0_before_lu_fix < 1e-3: BIOMD0000000162 (4.8e-01 / 8.5e-07), BIOMD0000000570 (1.1e+00 / 5.7e-06), BIOMD0000000613 (1.0e+00 / 5.8e-06), BIOMD0000000814 (1.0e+00 / 1.1e-06), BIOMD0000000816 (1.3e+08 / 4.0e-05), BIOMD0000000817 (1.0e+00 / 1.9e-04), BIOMD0000000928 (6.0e-01 / 6.9e-05), BIOMD0000001043 (1.0e+00 / 5.5e-05)
+diffsol_0.20_esdirk34 > 1e-2 where libroadrunner_2.11.0 < 1e-3: BIOMD0000000162 (4.8e-01 / 1.7e-06), BIOMD0000000570 (1.1e+00 / 3.8e-05), BIOMD0000000613 (1.0e+00 / 3.5e-06), BIOMD0000000814 (1.0e+00 / 5.8e-06), BIOMD0000000816 (1.3e+08 / 7.3e-06), BIOMD0000000817 (1.0e+00 / 6.1e-05), BIOMD0000000928 (6.0e-01 / 1.2e-04), BIOMD0000001043 (1.0e+00 / 8.4e-05)
+diffsol_0.20_esdirk34 > 1e-2 where diffsol_0.20_bdf < 1e-3: BIOMD0000000043 (3.8e-02 / 9.0e-04), BIOMD0000000162 (4.8e-01 / 1.3e-06), BIOMD0000000435 (5.5e+00 / 2.1e-04)
+diffsol_0.20_esdirk34 > 1e-2 where diffsol_0.20_tr_bdf2 < 1e-3: BIOMD0000000609 (8.2e-02 / 5.1e-05)
