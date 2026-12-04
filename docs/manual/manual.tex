@@ -65,7 +65,9 @@
 \newcommand{\codeinner}[1]{\texttt{#1}\endgroup}
 \AtBeginDocument{\pdfstringdefDisableCommands{\def\code#1{#1}}}
 
-\title{\textbf{roadrunner\_nitro}\\[0.5em]\Large User manual\\[0.3em]\normalsize Simulation, steady states, sensitivity analysis, parameter estimation and bifurcation analysis for SBML
+% a shorter underscore for the title, where the font's own \_ is as wide as a letter m
+\newcommand{\titleus}{\kern0.03em\rule[-0.08ex]{0.38em}{0.07ex}\kern0.03em}
+\title{\textbf{libroadrunner\titleus nitro}\\[0.5em]\Large User manual\\[0.3em]\normalsize Simulation, steady states, sensitivity analysis, parameter estimation and bifurcation analysis for SBML
 models}
 \author{Herbert Sauro and Gio Kim}
 \date{Draft, \today}

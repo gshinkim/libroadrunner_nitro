@@ -3,7 +3,10 @@
 
 roadrunner\_nitro is an engine for simulating biochemical models written in SBML, the Systems Biology Markup
 Language. It does the same job as libroadrunner and is written in Rust. It needs neither libroadrunner nor libsbml:
-it reads SBML itself and compiles each model to native code when it loads.
+it reads SBML itself and compiles each model to native code when it loads. The names follow
+libroadrunner's: the project is libroadrunner\_nitro, its C library \code{libroadrunner\_nitro\_c\_api}, and its
+Python package \code{roadrunner\_nitro}, as libroadrunner's Python package is \code{roadrunner}. This manual
+calls the engine roadrunner\_nitro.
 
 It gives the same answers as libroadrunner on almost every model. Over the 1075 curated models of BioModels,
 time courses agree to a relative $10^{-5}$ on 959; where the two engines differ, the independent simulator
