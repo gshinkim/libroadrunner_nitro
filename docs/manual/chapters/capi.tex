@@ -255,3 +255,75 @@ its exact gradient, and for least-squares problems the residuals and their Jacob
 an optimizer of your own, such as MATLAB's \code{lsqnonlin} or \code{fmincon}, can drive the fit while the
 simulations and derivatives run in the library. \code{fitObjective} returns \code{false} where the model cannot
 be simulated; treat that point as rejected.
+
+\section{Bifurcation analysis}
+\label{sec:capibif}
+
+\code{rrc\_bif.h} has the bifurcation analyses of chapters~\ref{ch:bifone} and~\ref{ch:biftwo} as C functions,
+all prefixed \code{bif}. The API is provisional in version 1.0: it may still change in 1.x releases while it
+gains more use. Its conventions are those of \code{rrc\_fit.h}: two opaque handles, \code{BifOptionsHandle} and
+\code{BifResultHandle}, freed by \code{bifFreeOptions} and \code{bifFreeResult}; returned vectors, matrices and
+text are the caller's; errors return \code{false}, \code{NULL} or $-1$ with the message in
+\code{getLastError()}; indices start at 0.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Task & Functions \\
+\midrule
+Settings & \code{bifGetParameterIds}, \code{bifCreateOptions}, \code{bifSetOption}, \code{bifFreeOptions} \\
+Run & \code{bifRun} (\code{diagram}), \code{bifRunCurve} (\code{curve}), \code{bifRunCycles} (\code{cycles}),
+  \code{bifRunCycleCurve} (\code{cycle\_curve}), \code{bifRunDiagram} (\code{explore}) \\
+The run & \code{bifGetExitCode}, \code{bifGetMessage}, \code{bifGetActiveParameterIds}, \code{bifGetStateIds},
+  \code{bifGetSwitchFailures}, \code{bifGetJSON}, \code{bifFreeResult} \\
+Branches & \code{bifGetNumBranches}, \code{bifGetBranchType}, \code{bifGetBranchColumnIds}, \code{bifGetBranch},
+  \code{bifGetBranchInfo} \\
+Bifurcations & \code{bifGetNumBifurcations}, \code{bifGetBifurcation}, \code{bifGetBifurcationParameterValues},
+  \code{bifGetBifurcationState}, \code{bifGetBifurcationPeriod}, \code{bifGetBifurcationClassification},
+  \code{bifGetBifurcationCoefficient} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Each run takes the loaded model (an \code{RRHandle}), the parameter (or two), the range, and options, which may
+be \code{NULL} for the defaults. The model's values are not changed. The Hopf point of the Brusselator:
+
+\begin{lstlisting}[language=C]
+RRHandle rr = createRRInstance();
+loadSBMLFromFile(rr, "brusselator.xml");
+BifResultHandle r = bifRun(rr, "B", 1.0, 4.0, NULL);     /* NULL: default options */
+if (!r) { printf("%s\n", getLastError()); return 1; }
+for (int k = 0; k < bifGetNumBifurcations(r); k++) {
+    double value, l1;
+    int branch;
+    char* kind = bifGetBifurcation(r, k, &value, &branch);  /* "Fold", "Hopf", ... */
+    char* cls = bifGetBifurcationClassification(r, k);     /* "supercritical", ... */
+    printf("%s at B = %g, %s\n", kind, value, cls);
+    if (bifGetBifurcationCoefficient(r, k, "l1", &l1)) printf("  l1 = %g\n", l1);
+    freeText(kind); freeText(cls);
+}
+bifFreeResult(r);
+\end{lstlisting}
+
+\paragraph{Options.} \code{bifSetOption(o, name, value)} takes the settings of the Python functions under their C
+names: \code{"direction"} (0 both ways, 1 up, $-1$ down), \code{"maxPoints"}, \code{"initialStep"},
+\code{"maxStep"}, \code{"minStep"}, \code{"normalForms"}, \code{"detect"} (0 to follow the curve without looking
+for bifurcations) and \code{"switch"}; for orbits \code{"fromSimulation"}, \code{"intervals"},
+\code{"collPoints"}, \code{"settle"}, \code{"search"} and \code{"simulationStep"}; and for \code{bifRunDiagram}
+\code{"maxDepth"}, \code{"maxBranches"}, \code{"maxTotalPoints"}, \code{"cycles"}, \code{"maxCycleBranches"},
+\code{"maxCyclePoints"}, \code{"cyclePointsPerBranch"} and \code{"timeLimit"}. True and false are 1 and 0.
+
+\paragraph{Branches as matrices.} \code{bifGetBranch} returns one row per point, with the columns
+\code{bifGetBranchColumnIds} names. For steady states: the parameter (or two), every state, and last the number
+of unstable directions (0: stable). For orbits: the parameter (or two), the period, then the minimum of each
+independent state over the orbit, then the maximum of each. \code{bifGetBranchInfo} gives why the branch ended
+and, for a branch found by switching or grown from a Hopf point in a whole diagram, its parent branch and the
+bifurcation it starts at ($-1$ otherwise).
+
+\paragraph{Exit codes.} \code{bifGetExitCode} is 0 when the run finished, 1 when it stopped at the end of the
+range or at a budget (the normal end), and 2 when the continuation failed after the start; the run's result is
+returned in every case, with \code{bifGetMessage} saying how it ended. A run that cannot start (an unknown
+parameter, a current value outside the range, no steady state, a refused model) returns \code{NULL}.
+
+The complete, tested program \code{capi/examples/bif.c} finds the Brusselator's Hopf point, follows its Hopf
+curve and its periodic orbits, and checks each against theory.

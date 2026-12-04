@@ -1,0 +1,357 @@
+\chapter{Two parameters, periodic orbits and whole diagrams}
+\label{ch:biftwo}
+
+This chapter goes beyond the steady states in one parameter of chapter~\ref{ch:bifone}: curves of folds and
+Hopf points in two parameters, branches of periodic orbits and their bifurcations, curves of those bifurcations,
+and whole diagrams built automatically. The models \code{switch} and \code{brusselator} are those of
+chapter~\ref{ch:bifone}, and \code{numpy} is imported as \code{np}.
+
+\section{Fold curves}
+\label{sec:bifcurve}
+
+The switch is bistable between its two folds in $k_2$. How that range depends on a second parameter, the basal
+rate $k_0$, is the fold curve in the plane of $k_2$ and $k_0$ (section~\ref{sec:biftwo}). \code{curve} follows the
+steady states in the first parameter to the first point of the kind asked for, then follows that point with both
+parameters free:
+
+\begin{lstlisting}[language=Python]
+c = bifurcation.curve(switch, ('k2', 'k0'), (0.2, 3), kind='fold')
+print(c)
+ax = c.plot()
+ax.set_ylim(0, 1.3)
+\end{lstlisting}
+\begin{lstlisting}[style=outwide]
+Bifurcation diagram in k2 and k0 (k2 over [0.2, 3]): 2 branches, 1 bifurcation
+      kind                                k2            k0           x  period / classification
+  CP  cusp                         2.1304113         1.125    0.880112
+\end{lstlisting}
+
+The plot is figure~\ref{fig:bifcusp}: the two folds of the one-parameter diagram are the two arms of one curve,
+which meet at the cusp. Every point of the curve is a fold; \code{c.branches[0].values} and \code{.values2} are
+its $k_2$ and $k_0$. The range bounds the first parameter only. A curve that runs off in the second stops at
+\code{max\_points}; here the lower arm continues to negative $k_0$, which the plot leaves out. The cusp's
+normal-form coefficient is \code{c['CP'][0].coefficients['c']}.
+
+\section{Hopf curves}
+\label{sec:bifhopfcurve}
+
+The Brusselator's Hopf point moves with $A$. With \code{kind='hopf'}, \code{curve} follows it in $B$ and $A$:
+
+\begin{lstlisting}[language=Python]
+hc = bifurcation.curve(brusselator, ('B', 'A'), (1, 4), kind='hopf', max_points=60)
+for b in hc.branches:
+    print(b, np.max(np.abs(b.values - (1 + b.values2**2))))
+hc.plot()
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<Branch 0: 30 points, B 2 to 4.03655, A 1 to 1.74257> 1.6717560669121667e-10
+<Branch 1: 60 points, B 1.0245 to 2, A 0.156531 to 1> 1.6717560669121667e-10
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bif_hopf_curve}
+\caption{The Brusselator's Hopf curve in $B$ and $A$. Above it the steady state is stable; below it, it is
+unstable and the model oscillates.}
+\label{fig:bifhopfcurve}
+\end{figure}
+
+For the Brusselator the curve is known exactly, $B = 1 + A^2$, and the computed points lie on it to
+$2\times10^{-10}$ (figure~\ref{fig:bifhopfcurve}).
+
+\paragraph{Points on the curves.} Along a fold or Hopf curve the analysis locates the codimension-two points of
+section~\ref{sec:biftwo}: the cusp (CP), Bogdanov-Takens (BT), zero-Hopf (ZH), Bautin (GH) and double Hopf (HH)
+points, each with its normal-form coefficients (\code{c} at a cusp, \code{a} and \code{b} at a Bogdanov-Takens
+point). A fold curve and a Hopf curve meet at Bogdanov-Takens and zero-Hopf points; with \code{switch=True},
+\code{curve} also follows the curve of the other kind from each such point. The other arguments
+(\code{direction}, \code{max\_points}, \code{step}, \code{max\_step}, \code{min\_step}) are those of
+\code{diagram}, for the curve.
+
+\section{Codimension-two points}
+\label{sec:bifcatalytic}
+
+MatCont's catalytic oscillator (its manual, section~8.1.5) is a model of a surface reaction with three
+independent species. In its parameter $q_2$ it has two folds and two Hopf points, close together:
+
+\begin{lstlisting}[language=Python]
+catalytic = """
+J0: -> x; 2*q1*z^2 - 2*q5*x^2 - q3*x*y
+J1: -> y; q2*z - q6*y - q3*x*y
+J2: -> s; q4*z - k*q4*s
+z := 1 - x - y - s
+q1 = 2.5; q2 = 2.204678; q3 = 10; q4 = 0.0675; q5 = 1; q6 = 0.1; k = 0.4
+x = 0.001137; y = 0.891483; s = 0.062345
+"""
+print(bifurcation.diagram(catalytic, 'q2', (0.5, 2.5)))
+\end{lstlisting}
+\begin{lstlisting}[style=outwider]
+Bifurcation diagram in q2 (q2 over [0.5, 2.5]): 2 branches, 4 bifurcations
+      kind                                q2           x           y           s  period / classification
+  H   Hopf                         1.0409916   0.0779278    0.233065    0.492148  subcritical (l1 = 73.28)
+  LP  fold                         1.0420485   0.0247164     0.45026    0.375017
+  H   Hopf                         1.0515575   0.0163575    0.523971    0.328337  subcritical (l1 = 210.9)
+  LP  fold                         1.0522003   0.0540294    0.302241    0.459807
+\end{lstlisting}
+
+Followed in $q_2$ and $k$, the fold curve has a cusp and two Bogdanov-Takens points, where it meets the Hopf
+curve; the Hopf curve has the same two Bogdanov-Takens points and two Bautin points:
+
+\begin{lstlisting}[language=Python]
+folds = bifurcation.curve(catalytic, ('q2', 'k'), (0.8, 2.3), kind='fold', max_step=0.025, max_points=300)
+hopfs = bifurcation.curve(catalytic, ('q2', 'k'), (0.8, 2.3), kind='hopf', max_step=0.1, max_points=400)
+print(folds)
+print(hopfs)
+ax = folds.plot(label='folds')
+hopfs.plot(ax=ax, color='C1', label='Hopf points')
+ax.set_xlim(0.8, 1.8)
+ax.set_ylim(0, 2)
+\end{lstlisting}
+\begin{lstlisting}[style=outwider]
+Bifurcation diagram in q2 and k (q2 over [0.8, 2.3]): 2 branches, 3 bifurcations
+      kind                                q2             k           x           y           s  period / classification
+  CP  cusp                         1.0064083    0.35599127   0.0359406    0.352005     0.45137
+  BT  Bogdanov-Takens              1.1611987    0.72233908    0.016337     0.63841    0.200456
+  BT  Bogdanov-Takens              1.4176276    0.97139755    0.115909    0.315467    0.288437
+Bifurcation diagram in q2 and k (q2 over [0.8, 2.3]): 2 branches, 4 bifurcations
+      kind                                q2             k           x           y           s  period / classification
+  GH  Bautin                      0.89131898    0.23248735   0.0180224    0.368238    0.497968
+  GH  Bautin                      0.92425502    0.30587927   0.0643113    0.211095     0.55487
+  BT  Bogdanov-Takens              1.1611988    0.72233946    0.016337     0.63841    0.200456
+  BT  Bogdanov-Takens              1.4176275    0.97139723    0.115909    0.315467    0.288437
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{bif_catalytic}
+\caption{The catalytic oscillator's fold curve and Hopf curve in $q_2$ and $k$, with the cusp (CP), the two
+Bogdanov-Takens points (BT), where the curves meet, and the two Bautin points (GH) on the Hopf curve.}
+\label{fig:bifcatalytic}
+\end{figure}
+
+The values agree with those printed in MatCont's manual, and the two curves find the Bogdanov-Takens points
+independently, to six significant figures (figure~\ref{fig:bifcatalytic}). At a Bogdanov-Takens point a
+homoclinic orbit is also born, an orbit of infinite period that leaves a saddle and returns to it; at a Bautin
+point a curve of folds of cycles starts (section~\ref{sec:biflpc}). The two curves together take about a tenth
+of a second.
+
+\section{Periodic orbits from a Hopf point}
+\label{sec:bifcyc}
+
+Past its Hopf point the Brusselator oscillates. \code{cycles} grows the branch of periodic orbits out of the Hopf
+point and follows it: each point is a whole orbit, with its period and each state's range.
+
+\begin{lstlisting}[language=Python]
+o = bifurcation.cycles(brusselator, 'B', (1, 4), max_step=0.5)
+orbits = o.branches[0]
+print(orbits, orbits.values[0], orbits.period[0])
+k = np.argmin(np.abs(orbits.values - 3))
+print(f'B = {orbits.values[k]:.3f}: period {orbits.period[k]:.4f}, '
+      f'X from {orbits.min("X")[k]:.3f} to {orbits.max("X")[k]:.3f}')
+steady = bifurcation.diagram(brusselator, 'B', (1, 4))
+ax = steady.plot('X')                   # the steady states ...
+o.plot('X', ax=ax)                      # ... and the orbits' range, dotted
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+<Branch 0: 90 orbits, B 2 to 4.01586> 2.0000000020600135 6.283185307179586
+B = 3.010: period 7.1716, X from 0.369 to 3.777
+\end{lstlisting}
+
+The plot is the right of figure~\ref{fig:bifhopf}. The branch starts at the Hopf point with the period
+$2\pi/\omega$, and the orbits grow and slow down as $B$ rises. \code{o.plot('period')} plots the period.
+
+\paragraph{The mesh.} Each orbit is computed by collocation (section~\ref{sec:bifcycles}) on a mesh of
+\code{intervals} intervals (default 20) with \code{coll\_points} points each (default 4). The mesh adapts to the
+orbit's shape, but the range of a state is taken over the mesh points, so an orbit with sharp peaks, like this
+one, needs more intervals for an accurate maximum (\code{intervals=80}). The period is accurate on fewer.
+
+\paragraph{Steps.} On an orbit the arclength counts every value on the mesh, so the steps along the branch are
+small in the parameter: to cover a wide range raise \code{max\_step}, as here, or \code{max\_points} (default 200).
+
+\paragraph{Bifurcations of orbits.} Along the branch the analysis locates, from the Floquet multipliers, the
+folds of cycles (LPC), period doublings (PD), Neimark-Sacker points (NS) and branch points of cycles (BPC), with
+their periods (\code{b.period}) and normal-form coefficients. The Brusselator's orbits have none; the next
+section has a fold of cycles. The stability of each orbit is not reported point by point: \code{stable} and
+\code{unstable} are \code{None} on a branch of orbits.
+
+\section{A subcritical Hopf point}
+\label{sec:bifsubcritical}
+
+The Morris-Lecar model of an excitable cell \citep{morris1981}, in the form MatCont's manual uses: $v$ is the
+membrane potential, $w$ the potassium gating and $y$ the applied current. Its Hopf point is subcritical: the
+orbits born there are unstable, and grow towards higher current until they turn, at a fold of cycles, into the
+stable spiking orbit, which reaches back to lower current.
+
+\begin{lstlisting}[language=Python]
+ml = """
+minf := (1 + tanh((v + 0.01)/0.15))/2
+winf := (1 + tanh((v - z)/0.145))/2
+tauw := cosh((v - 0.1)/0.29)
+J0: -> v; y - 0.5*(v + 0.5) - 2*w*(v + 0.7) - minf*(v - 1)
+J1: -> w; 1.15*(winf - w)*tauw
+y = 0.11047; z = 0.1; v = 0.047222; w = 0.32564
+"""
+rest = bifurcation.diagram(ml, 'y', (-0.1, 0.15), max_step=0.01)
+spikes = bifurcation.cycles(ml, 'y', (-0.1, 0.15), intervals=30)
+print(rest)
+print(spikes)
+ax = rest.plot('v')
+spikes.plot('v', ax=ax)
+\end{lstlisting}
+\begin{lstlisting}[style=outwide]
+Bifurcation diagram in y (y over [-0.1, 0.15]): 2 branches, 4 bifurcations
+      kind                                 y           v           w  period / classification
+  LP  fold                      -0.020727166  -0.0337376    0.136501
+  NS0 neutral saddle             0.033207085   -0.119894    0.045956
+  H   Hopf                       0.075658786   0.0367563     0.29477  subcritical (l1 = 4.349)
+  LP  fold                       0.083256569   -0.244915   0.0085144
+Bifurcation diagram in y (y over [-0.1, 0.15]): 1 orbit branch, 1 bifurcation
+      kind                                 y           v           w  period / classification
+  LPC fold of cycles             0.084569483   0.0437512    0.395978  T = 4.22201
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{bif_morris_lecar}
+\caption{The Morris-Lecar model: steady states against the applied current $y$ (stable solid, unstable dashed)
+and the range of $v$ over each periodic orbit (dotted). Right: the region between the Hopf point (H) and the fold
+of cycles (LPC), where a stable resting state and a stable spiking orbit coexist.}
+\label{fig:bifml}
+\end{figure}
+
+Between the Hopf point ($y = 0.0757$) and the fold of cycles ($y = 0.0846$) a stable resting state and a stable
+spiking orbit coexist (figure~\ref{fig:bifml}). Lowering the current below the Hopf point makes the resting state
+unstable, and the cell starts to spike; raising it again, the cell keeps spiking until the fold of cycles, where
+the spiking orbit disappears and the cell returns to rest. The plot shows each orbit's range of $v$, not its
+stability: the unstable orbits are the inner ones, between the Hopf point and the fold of cycles. The orbit
+branch stops at its 200 orbits (its \code{termination} is \code{'maxPoints'}) at $y = 0.073$, on the way back to
+lower current; a larger \code{max\_points} follows the spiking orbits further. The fold of cycles' coefficient is
+\code{spikes['LPC'][0].coefficients['b']}, $-0.2335$, as in MatCont's manual. The neutral saddle (NS0) is not a
+bifurcation (section~\ref{sec:bifterms}).
+
+\section{Orbits found by simulation}
+\label{sec:bifsimorbit}
+
+\code{cycles} normally starts at a Hopf point. With \code{from\_simulation=True} it instead simulates the model
+from its current state, at the parameter's current value, until it settles onto an orbit, and follows that orbit
+both ways. This is for an oscillation with no Hopf point in the range, or one not born at a Hopf point at all:
+
+\begin{lstlisting}[language=Python]
+r = rn.RoadRunner(rn.antimony_to_sbml(brusselator))
+r.B = 3                                  # oscillating
+sim = bifurcation.cycles(r, 'B', (2.5, 3.5), from_simulation=True, max_points=30)
+print(sim.branches, sim.branches[0].period[0])
+\end{lstlisting}
+\begin{lstlisting}[style=outwide]
+[<Branch 0: 30 orbits, B 3 to 3.13259>, <Branch 1: 30 orbits, B 2.86689 to 3>] 7.156957455231126
+\end{lstlisting}
+
+The simulation must reach an attracting orbit: an unstable orbit, or a model that settles to a steady state,
+cannot be found this way. \code{settle} (default 400) is the time allowed for the transient, \code{search}
+(default 60) the time searched for one period, and \code{simulation\_step} (default 0.001) the simulation's fixed
+step; an oscillation that is slow on these scales needs larger values.
+
+\section{A curve of folds of cycles}
+\label{sec:biflpc}
+
+\code{cycle\_curve} follows a bifurcation of periodic orbits in two parameters: \code{kind='lpc'} a fold of
+cycles, \code{'pd'} a period doubling, \code{'ns'} a Neimark-Sacker point. It follows the orbits in the first
+parameter, as \code{cycles} does, to the first point of that kind, then follows that point with both parameters
+free. Here the fold of cycles of the Morris-Lecar model, followed in $y$ and $z$, the potassium gating's
+half-activation voltage:
+
+\begin{lstlisting}[language=Python]
+lpc = bifurcation.cycle_curve(ml, ('y', 'z'), (-0.1, 0.15), kind='lpc', intervals=30, max_points=60)
+print(lpc.branches)
+lpc.plot()
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+[<Branch 0: 36 orbits, y 0.0845695 to 0.150471, z 0.0789102 to 0.1>, <Branch 1: 60 orbits, y 0.0311535 to 0.0845695, z 0.1 to 0.119878>]
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bif_lpc}
+\caption{The Morris-Lecar model in $y$ and $z$: the Hopf curve and the curve of folds of cycles. Between them a
+resting state and a spiking orbit coexist. The two meet at the Bautin point (GH), where the Hopf point changes
+from subcritical to supercritical. The dotted line is $z = 0.1$, with the Hopf point and the fold of cycles of
+figure~\ref{fig:bifml}.}
+\label{fig:biflpc}
+\end{figure}
+
+Each point of the curve is an orbit, with its period and range (\code{lpc.branches[0].period}). Together with the
+Hopf curve (figure~\ref{fig:biflpc}) it bounds the region in which the cell can either rest or spike. As $z$
+falls the region narrows, and it closes at the Bautin point ($y = 0.1667$, $z = 0.0743$): there the Hopf point
+turns supercritical, the fold of cycles disappears, and spiking starts and stops at the same current, without
+hysteresis. The figure follows both curves past the range above, to $y = 0.2$. Along a curve of bifurcations of
+cycles the codimension-two points of cycles are located too, such as the cusp of cycles, the strong resonances
+and the Chenciner point \citep{kuznetsov2004}.
+
+\section{Automatic diagrams}
+\label{sec:bifexplore}
+
+\code{explore} builds a diagram automatically. It follows the steady states from the start both ways, switches at
+every branch point it finds, follows the new branches, and so on to \code{depth} levels (default 3); with
+\code{cycles=True} it also follows the periodic orbits from every Hopf point. For the predator-prey model PP2 of
+AUTO's demonstrations, started at the state with no fish and no sharks, one call finds the branch with fish only,
+the branch with both, with its fold and Hopf point, and the orbits from the Hopf point:
+
+\begin{lstlisting}[language=Python]
+pp2 = """
+J0: -> fish;   p2*fish*(1 - fish) - fish*sharks - p1*(1 - exp(-p3*fish))
+J1: -> sharks; -sharks + p4*fish*sharks
+p1 = 0; p2 = 3; p3 = 5; p4 = 3; fish = 0; sharks = 0
+"""
+x = bifurcation.explore(pp2, 'p1', (0, 1), cycles=True, max_step=0.02)
+print(x)
+print(x.message)
+for b in x.branches:
+    start = x.bifurcations[b.origin] if b.origin is not None else None
+    print(b, '' if start is None else f'from the {start.label} at p1 = {start.value:.4f}')
+ax = x.plot('fish')
+ax.set_ylim(-0.1, 1.1)
+\end{lstlisting}
+\begin{lstlisting}[style=outwide]
+Bifurcation diagram in p1 (p1 over [0, 1]): 7 branches, 9 bifurcations
+      kind                                p1        fish      sharks  period / classification
+  NS0 neutral saddle                     0.4           0           0
+  BP  branch point                       0.6           0           0
+  BP  branch point                0.60000002  1.50025e-08  -1.17057e-115
+  H   Hopf                        0.67159385    0.333333    0.365762  supercritical (l1 = -0.7098)
+  NS0 neutral saddle              0.75257749    0.606093  3.37316e-143
+  NS0 neutral saddle              0.75861119    0.198846  4.98278e-25
+  BP  branch point                0.82190434    0.333333  5.58135e-09
+  BP  branch point                0.82190435    0.333333  -1.17801e-22
+  LP  fold                        0.83292932    0.411162  2.03729e-25
+complete: the diagram is closed: nothing further emanates from it
+<Branch 0: 53 points, p1 0 to 1.0199>
+<Branch 1: 2 points, p1 -0.01 to 0>
+<Branch 2: 80 points, p1 -0.0133554 to 0.832826> from the BP at p1 = 0.6000
+<Branch 3: 1000 points, p1 5.12916e-10 to 0.606682> from the BP at p1 = 0.6000
+<Branch 4: 25 points, p1 0.825705 to 1.00052> from the BP at p1 = 0.8219
+<Branch 5: 111 points, p1 -0.00289009 to 0.825705> from the BP at p1 = 0.8219
+<Branch 6: 200 orbits, p1 0.671594 to 0.689506> from the H at p1 = 0.6716
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{bif_pp2}
+\caption{The automatic diagram of PP2: the fish against $p_1$. The state with no fish, the branch with fish only
+(through the branch points at 0.6 and 0.822 and the fold at 0.833) and the branch with both species (fish at
+1/3, with its Hopf point and the range of the orbits born there, dotted).}
+\label{fig:bifpp2}
+\end{figure}
+
+Each branch point appears once from each of the two curves that cross there. The branches form a tree:
+\code{b.parent} is the branch a branch started from and \code{b.origin} the bifurcation it started at; \code{b.kind}
+is \code{'equilibrium'} for steady states and \code{'cycle'} for orbits. A curve reached again from another point
+is not traced twice. The diagram (figure~\ref{fig:bifpp2}) was built in under half a second.
+
+The orbits from the Hopf point stop at their point budget (\code{cycle\_points\_per\_branch}, default 200): their
+period grows without bound as they approach an orbit of infinite period, so no bound of the range ends them. The branch with fish only runs on below $p_1 = 0.6$ to negative fish, mathematically a branch
+and biologically meaningless, until its \code{max\_points}; the plot's limits leave it out.
+
+\paragraph{Budgets.} \code{depth}, \code{max\_branches} (default 32) and \code{max\_total\_points} (20\,000)
+limit the steady-state branches; \code{max\_cycle\_branches} (4), \code{max\_cycle\_points} (4000) and
+\code{cycle\_points\_per\_branch} (200) the orbits; and \code{time\_limit} the time, in seconds. They keep a
+diagram of a large model within bounds. Stopping at one is a normal end: \code{x.ok} stays true, everything found
+is kept, and \code{x.message} says why it stopped.

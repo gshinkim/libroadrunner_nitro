@@ -1,0 +1,293 @@
+\chapter{Introduction to bifurcation analysis}
+\label{ch:bifintro}
+
+A simulation answers the question: what does this model do with these parameter values? Bifurcation analysis
+asks a broader one: how does the model's long-term behaviour change as a parameter changes? How many steady
+states are there, which of them are stable, and does the model settle down or oscillate? Usually a small change
+in a parameter makes a small change in the behaviour. At a few values, though, a small change makes a qualitative
+one: a steady state appears or disappears, or loses its stability, and oscillations begin. Such a value is a
+\emph{bifurcation}, and the analysis finds them.
+
+In biology these are the points where a cell's behaviour switches: a protein switched fully on or off by a small
+change in a signal, a memory of a past signal kept after the signal has gone, a pathway that starts to oscillate.
+This chapter introduces the ideas with two small models and no more mathematics than they need. The two chapters
+after it show how to run the analyses in roadrunner\_nitro. For more, \citet{strogatz2015} is a readable
+introduction to the subject, and \citet{kuznetsov2004} the standard reference for its theory and numerical
+methods.
+
+\section{Steady states and their stability}
+\label{sec:bifstability}
+
+A protein $x$ is made at a small basal rate and, in addition, activates its own synthesis, and it is degraded:
+\[
+  \rxnarrow{v_1} x \rxnarrow{k_2 x}
+  \qquad
+  v_1 = k_0 + \frac{k_1 x^4}{K^4 + x^4}
+\]
+so that
+\[
+  \frac{dx}{dt} = k_0 + \frac{k_1 x^4}{K^4 + x^4} - k_2 x .
+\]
+In Antimony, with $k_0 = 0.1$, $k_1 = 2$, $K = 1$:
+\begin{lstlisting}[language=Python]
+switch = """
+J0: -> x; k0 + k1*x^4/(K^4 + x^4)
+J1: x -> ; k2*x
+k0 = 0.1; k1 = 2; K = 1; k2 = 1; x = 0.1
+"""
+\end{lstlisting}
+
+A \emph{steady state} is a state in which nothing changes: here, a value of $x$ at which synthesis and
+degradation are equal. Plotting both rates against $x$ (figure~\ref{fig:ratebalance}) shows the steady states as
+the points where the curves cross. The synthesis rate is S-shaped, because of the self-activation; the
+degradation rate is a straight line of slope $k_2$. With fast degradation ($k_2 = 1.6$) the line crosses the
+curve once, at a low $x$ of 0.063. With slow degradation ($k_2 = 0.3$) it crosses once, at a high $x$ of 7.0.
+In between ($k_2 = 0.8$) it crosses three times, at 0.126, 0.766 and 2.569.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{bif_rate_balance}
+\caption{The rates of synthesis and degradation of the switch for three values of $k_2$. Each crossing is a
+steady state; filled circles are stable, the open circle unstable.}
+\label{fig:ratebalance}
+\end{figure}
+
+A steady state is \emph{stable} if the model returns to it after a small disturbance, and \emph{unstable} if it
+moves away. The rate plot shows which is which. Just above the lowest steady state at $k_2 = 0.8$, degradation is
+faster than synthesis, so $x$ falls back; just below it, synthesis is faster, so $x$ rises back. The highest one
+is stable for the same reason. Around the middle one it is the other way round: above it synthesis wins and $x$
+rises further, below it degradation wins and $x$ falls further. The middle steady state is unstable. It is a
+threshold: from any start above 0.766 the protein goes to the high state, from any start below it to the low one.
+
+In numbers, stability is decided by the slope of $dx/dt$ at the steady state,
+\[
+  \lambda = \frac{d}{dx}\left(\frac{dx}{dt}\right) .
+\]
+A small disturbance $\delta$ then changes as $d\delta/dt \approx \lambda\,\delta$: it dies away if $\lambda < 0$
+and grows if $\lambda > 0$. At $k_2 = 0.8$, $\lambda$ is $-0.784$, $+1.191$ and $-0.732$ at the three steady
+states.
+
+A model with several species has one such number for each independent species. They are the
+\emph{eigenvalues} of the \emph{Jacobian}, the matrix of the derivatives of each species' rate of change with
+respect to each species (roadrunner\_nitro computes it exactly, from the model's equations). Eigenvalues can be complex numbers. A steady state is stable when every eigenvalue has a
+negative real part, and the number with a positive real part is the number of independent directions in which
+the model moves away from it. When the eigenvalues come as a complex pair, the model spirals: it returns to a
+stable steady state, or leaves an unstable one, in a damped or growing oscillation, whose frequency is the
+imaginary part.
+
+\section{The bifurcation diagram}
+\label{sec:bifdiagram}
+
+A \emph{bifurcation diagram} plots the steady states against a parameter, with the stable ones drawn solid and
+the unstable ones dashed. For the switch, against $k_2$:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import bifurcation
+d = bifurcation.diagram(switch, 'k2', (0.2, 3))
+print(d)
+d.plot('x')
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Bifurcation diagram in k2 (k2 over [0.2, 3]): 2 branches, 2 bifurcations
+      kind                                k2           x  period / classification
+  LP  fold                        0.36951369    0.362934
+  LP  fold                         1.2165882     1.28712
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{bif_switch}
+\caption{Left: the steady states of the switch against $k_2$, stable solid and unstable dashed. In the shaded
+range there are three; the dotted line is $k_2 = 0.8$, the case of figure~\ref{fig:ratebalance}. Right: two
+simulations at $k_2 = 0.8$ that start on either side of the unstable steady state, 0.766, and end in different
+stable ones.}
+\label{fig:bifswitch}
+\end{figure}
+
+The diagram (figure~\ref{fig:bifswitch}, left) is a single S-shaped curve. For $k_2$ between 0.3695 and 1.2166
+the switch has three steady states, two stable and one unstable between them: it is \emph{bistable}. At each end
+of that range a stable steady state and the unstable one move together, meet and vanish. The curve turns back
+there, and the point is called a \emph{fold}, also a \emph{limit point} or \emph{saddle-node}, labelled LP. At a
+fold an eigenvalue passes through zero: in figure~\ref{fig:ratebalance} it is where the degradation line touches
+the synthesis curve instead of crossing it.
+
+\paragraph{Hysteresis.} Bistability gives the switch a memory. Start with slow degradation, on the high branch,
+and raise $k_2$ slowly. The protein stays high, following the upper branch, until $k_2$ passes the fold at
+1.2166, where the high steady state vanishes and $x$ drops to the low branch. Lower $k_2$ again and $x$ stays low
+until the other fold, at 0.3695, before it jumps back up. Between the folds the state depends on the history, not
+only on the present value of $k_2$: this is \emph{hysteresis}. The right of figure~\ref{fig:bifswitch} shows the
+threshold at work: at $k_2 = 0.8$, a start at $x = 0.6$ goes to the low state and a start at $x = 1.0$ to the
+high one.
+
+A simulation alone would show only one of the two stable states, whichever the start leads to, and never the
+unstable one. That is one reason to compute the diagram directly rather than by simulating at many values of the
+parameter (section~\ref{sec:continuation}).
+
+\section{Oscillations and the Hopf point}
+\label{sec:bifhopf}
+
+The Brusselator \citep{prigogine1968} is a small model of a chemical oscillator:
+\[
+  \rxnarrow{A} X, \qquad X \rxnarrow{B X} Y, \qquad 2X + Y \rxnarrow{X^2 Y} 3X, \qquad X \rxnarrow{X}
+\]
+It has one steady state, $X = A$ and $Y = B/A$. With $A = 1$ the two eigenvalues of its Jacobian are
+\[
+  \lambda = \frac{B - 2}{2} \pm \sqrt{\frac{(B - 2)^2}{4} - 1} .
+\]
+For $B$ near 2 the square root is of a negative number, so the eigenvalues are a complex pair with real part
+$(B - 2)/2$. Below $B = 2$ the real part is negative: the steady state is stable and the model spirals into it,
+in a damped oscillation (figure~\ref{fig:bifhopf}, left, $B = 1.5$). At $B = 2$ the pair is $\pm i$, on the
+imaginary axis. Above it the real part is positive: the steady state is unstable, the model spirals away from it,
+and settles into a sustained oscillation ($B = 2.5$). The point where a complex pair of eigenvalues crosses the
+imaginary axis is a \emph{Hopf point}, labelled H.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{bif_hopf}
+\caption{The Brusselator ($A = 1$). Left: simulations below the Hopf point ($B = 1.5$, a damped oscillation into
+the steady state) and above it ($B = 2.5$, a sustained oscillation). Right: the steady state against $B$, stable
+solid and unstable dashed, and the range of $X$ over each periodic orbit, dotted.}
+\label{fig:bifhopf}
+\end{figure}
+
+The sustained oscillation is a \emph{limit cycle}, or \emph{periodic orbit}: a closed path the model goes round
+again and again, which nearby paths approach. At the Hopf point it is born with zero size and a period of
+$2\pi/\omega$, where $\omega$ is the imaginary part of the eigenvalues there; for the Brusselator $\omega = 1$ and
+the period is $2\pi = 6.28$. As $B$ rises the orbit grows (figure~\ref{fig:bifhopf}, right, where the dotted lines
+are the largest and smallest $X$ over each orbit).
+
+\paragraph{Supercritical and subcritical.} The Brusselator's Hopf point is \emph{supercritical}: the orbit born
+there is stable, and its size grows from zero as the parameter passes the point, so the oscillation starts
+gently. At a \emph{subcritical} Hopf point the orbit born there is unstable and exists on the side where the
+steady state is still stable. When the steady state loses its stability the model jumps to some distant state,
+often a large oscillation, and going back does not undo the jump at the same value: hysteresis again. Which of the
+two a Hopf point is depends on the sign of a number computed there, the \emph{first Lyapunov coefficient}
+$\ell_1$: negative for supercritical, positive for subcritical. For the Brusselator at $A = 1$, $\ell_1 = -0.5$.
+
+\section{Where two branches cross}
+\label{sec:bifbp}
+
+In some models two curves of steady states cross. The simplest is $dx/dt = r x - x^2$, which has the steady
+states $x = 0$ and $x = r$. The two lines cross at $r = 0$, and there they exchange stability: $x = 0$ is stable
+for $r < 0$ and $x = r$ for $r > 0$. The crossing is a \emph{branch point}, labelled BP. Branch points are common
+in biochemical models with a state in which a species is absent: a population of prey without predators, a
+pathway with no enzyme. They are rare otherwise, because a small change to almost any model separates the two
+curves, but a model built with such a state keeps it exactly. At a branch point the analysis can \emph{switch}
+onto the other curve and follow it too.
+
+\section{How the diagram is computed: continuation}
+\label{sec:continuation}
+
+Simulating the model to its steady state at many values of the parameter is a poor way to draw a diagram. It
+finds only stable steady states, never unstable ones; in a bistable range it finds one stable state or the other
+depending on where each simulation starts; and near a bifurcation the model approaches its steady state very
+slowly, because an eigenvalue there is close to zero. Solving for the steady state at each value with Newton's
+method finds unstable states too, but fails at a fold: past it, in the parameter, there is nothing on that part of
+the curve to find.
+
+Instead, the analysis follows the curve of steady states, a method called \emph{continuation}. From a steady
+state it predicts the next point a short step along the curve's tangent, then corrects the prediction onto the
+curve with Newton's method. The steps are measured along the curve itself, in the parameter and the states
+together, rather than in the parameter alone: this is \emph{pseudo-arclength continuation} \citep{keller1977}. A
+fold is then nothing special: the curve turns back in the parameter, and the continuation goes round it
+(figure~\ref{fig:bifcontinuation}). The step length adapts, short where the curve bends or the corrector works
+hard and long where it is straight.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bif_continuation}
+\caption{The points computed by continuation on the switch's curve of steady states, starting at $k_2 = 1$ and
+going both ways round the two folds (LP). The steps start short and lengthen where the curve is straight.}
+\label{fig:bifcontinuation}
+\end{figure}
+
+At every point the eigenvalues of the Jacobian are computed, which gives the stability. Between two points,
+\emph{test functions} that change sign at each kind of bifurcation show that one lies in between: the determinant
+of the Jacobian at a fold or branch point, and at a Hopf point the product of the sums of the eigenvalues taken
+in pairs. The bifurcation is then
+located precisely, to about eight significant figures, and classified from its \emph{normal form}, a few
+coefficients computed from the model's derivatives at that point, such as $\ell_1$ at a Hopf point.
+
+These are the methods of the established programs AUTO \citep{doedel1981} and MatCont \citep{dhooge2003}.
+roadrunner\_nitro uses bifurcata, a library written in Rust with the same methods, and runs it on the model's
+exact Jacobian.
+
+\section{Two parameters}
+\label{sec:biftwo}
+
+The fold values of the switch depend on its other parameters. Following a fold as two parameters change together
+traces a curve in the plane of the two parameters, every point of which is a fold. Such a curve divides the plane
+into regions of different behaviour. Figure~\ref{fig:bifcusp} shows the switch's fold curve in $k_2$ and the
+basal rate $k_0$. The dotted line is $k_0 = 0.1$, the value used so far; it crosses the curve at the two folds of
+figure~\ref{fig:bifswitch}, 0.3695 and 1.2166. Between the two arms of the curve the switch is bistable.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bif_cusp}
+\caption{The folds of the switch followed in $k_2$ and $k_0$. Between the two arms the switch has three steady
+states; outside them, one. The arms meet at a cusp (CP). The dotted line is $k_0 = 0.1$.}
+\label{fig:bifcusp}
+\end{figure}
+
+As the basal rate rises the bistable range narrows, until its two folds meet at a \emph{cusp} (CP), at
+$k_2 = 2.130$ and $k_0 = 1.125$. Beyond the cusp the switch is no longer a switch: $x$ rises smoothly as $k_2$
+falls, with one steady state everywhere.
+
+A fold needs one parameter to be set to a particular value, so it is a bifurcation of \emph{codimension one}; a
+cusp needs two, and is of \emph{codimension two}. Codimension-two points are where the picture of the
+codimension-one bifurcations changes. Besides the cusp, they include the \emph{Bogdanov-Takens} point, where a
+fold curve and a Hopf curve meet and the oscillation's frequency falls to zero; the \emph{Bautin} or generalised
+Hopf point, where a Hopf point changes from supercritical to subcritical ($\ell_1 = 0$); the \emph{zero-Hopf}
+point; and the \emph{double Hopf} point.
+
+\section{Periodic orbits and their bifurcations}
+\label{sec:bifcycles}
+
+Periodic orbits can be followed in a parameter like steady states, each point of the branch now being a whole
+orbit with its period. Each orbit is computed by \emph{collocation}: one period is divided into a mesh of
+intervals, and on each the orbit is a polynomial that satisfies the model's equations at a few points, as AUTO and
+MatCont do.
+
+The stability of an orbit is measured over one period. A small disturbance, carried once round the orbit, is
+multiplied by numbers called the \emph{Floquet multipliers}. One of them is always 1, for a disturbance along the
+orbit itself; the orbit is stable when all the others have a magnitude less than 1. A bifurcation of orbits is
+where a multiplier crosses the unit circle:
+\begin{itemize}
+  \item at $+1$, a \emph{fold of cycles} (LPC): two orbits, one stable and one unstable, meet and vanish, as two
+        steady states do at a fold. With a subcritical Hopf point, it bounds a range where a stable steady state
+        and a stable oscillation coexist;
+  \item at $-1$, a \emph{period doubling} (PD): an orbit of twice the period branches off. A sequence of them is a
+        common route to chaos;
+  \item as a complex pair, a \emph{Neimark-Sacker} point (NS): a second frequency appears, and the model moves on
+        the surface of a torus.
+\end{itemize}
+
+\section{Terms and labels}
+\label{sec:bifterms}
+
+The analyses label each point they find as MatCont does:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL{0.3\textwidth}Y}
+\toprule
+Label & Name & Meaning \\
+\midrule
+LP & fold (limit point) & two steady states meet and vanish; an eigenvalue is zero \\
+BP & branch point & two curves of steady states cross \\
+H & Hopf point & a complex pair of eigenvalues crosses the imaginary axis; a periodic orbit is born \\
+NS0 & neutral saddle & a pair of real eigenvalues sums to zero; it looks like a Hopf point to the test
+  function but is not a bifurcation \\
+\addlinespace
+CP & cusp & two folds meet \\
+BT & Bogdanov-Takens & a fold and a Hopf point meet; the frequency is zero \\
+GH & Bautin (generalised Hopf) & a Hopf point changes between supercritical and subcritical \\
+ZH & zero-Hopf & a zero eigenvalue and an imaginary pair together \\
+HH & double Hopf & two imaginary pairs together \\
+\addlinespace
+LPC & fold of cycles & two periodic orbits meet and vanish \\
+PD & period doubling & an orbit of twice the period branches off \\
+NS & Neimark-Sacker & a torus branches off \\
+BPC & branch point of cycles & two branches of periodic orbits cross \\
+\bottomrule
+\end{tabularx}
+\end{center}

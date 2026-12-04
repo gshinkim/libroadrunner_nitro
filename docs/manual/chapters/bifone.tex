@@ -1,0 +1,380 @@
+\chapter{Bifurcation analysis in one parameter}
+\label{ch:bifone}
+
+The module \code{roadrunner\_nitro.bifurcation} carries out the analyses of chapter~\ref{ch:bifintro}. It has
+five functions, each of which returns a \code{Diagram}:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Function & Follows \\
+\midrule
+\code{diagram} & the steady states in one parameter, with their stability; folds, branch points and Hopf points
+  located and classified (this chapter) \\
+\code{curve} & a fold or a Hopf point in two parameters, with the codimension-two points on its curve
+  (section~\ref{sec:bifcurve}) \\
+\code{cycles} & the periodic orbits in one parameter, from a Hopf point or a simulation, with the bifurcations
+  of orbits (section~\ref{sec:bifcyc}) \\
+\code{cycle\_curve} & a fold of cycles, period doubling or Neimark-Sacker point in two parameters
+  (section~\ref{sec:biflpc}) \\
+\code{explore} & the whole diagram in one parameter: every branch point switched at, and the orbits from every
+  Hopf point (section~\ref{sec:bifexplore}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\code{bifurcation.parameters(model)} lists the names that can be varied (section~\ref{sec:bifparams}). Plots need
+matplotlib. The examples of this chapter and the next are also in the Python documentation's bifurcation recipes,
+which are tested automatically.
+
+\section{A first diagram}
+\label{sec:biffirst}
+
+The switch of chapter~\ref{ch:bifintro}, with $k_2$ varied from 0.2 to 3:
+
+\begin{lstlisting}[language=Python]
+from roadrunner_nitro import bifurcation
+
+switch = """
+J0: -> x; k0 + k1*x^4/(K^4 + x^4)
+J1: x -> ; k2*x
+k0 = 0.1; k1 = 2; K = 1; k2 = 1; x = 0.1
+"""
+d = bifurcation.diagram(switch, 'k2', (0.2, 3))
+print(d)
+d.plot('x')
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Bifurcation diagram in k2 (k2 over [0.2, 3]): 2 branches, 2 bifurcations
+      kind                                k2           x  period / classification
+  LP  fold                        0.36951369    0.362934
+  LP  fold                         1.2165882     1.28712
+\end{lstlisting}
+
+The plot is the left of figure~\ref{fig:bifswitch}: stable steady states solid, unstable ones dashed, and each
+bifurcation marked with its label. \code{plot} takes a state or a list of states (default: all of them), and
+returns the matplotlib axes, so the plot can be changed or other curves drawn on it (\code{ax=} draws on given
+axes).
+
+\paragraph{The model} can be Antimony text, as here, SBML text, a file name, or a \code{RoadRunner} instance. A
+\code{RoadRunner} instance is used with its current values, which the analysis leaves unchanged.
+
+\paragraph{The range.} The analysis starts from the steady state at the model's current values, so the
+parameter's current value (here $k_2 = 1$) must lie within the range. From there the curve is followed in both
+directions until it leaves the range, going round any folds on the way.
+
+\section{Reading the results}
+\label{sec:bifresults}
+
+A \code{Diagram} holds the bifurcations found and the branches, the curves followed:
+
+\begin{lstlisting}[language=Python]
+for b in d['Fold']:                  # or d['LP']; d.bifurcations has them all
+    print(b.label, b.value, b.state['x'], b.coefficients)
+for branch in d.branches:
+    print(branch, branch.termination)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+LP 0.369513692494332 0.36293363244704785 {'a': 1.4577405997919881}
+LP 1.2165881512544785 1.287116800582059 {'a': -1.3533264021967644}
+<Branch 0: 27 points, k2 1 to 3.01854> parameterBound
+<Branch 1: 123 points, k2 0.19964 to 1.21508> parameterBound
+\end{lstlisting}
+
+There is one branch for each direction from the start: branch~0 goes up from $k_2 = 1$ to the end of the range,
+branch~1 down, round both folds, back up to 1.215 on the upper part of the curve. A branch that reaches the end
+of the range stops at its first point past it, so its last value is slightly outside.
+
+\paragraph{A bifurcation} (\code{Bifurcation}) has:
+\begin{itemize}
+  \item \code{kind} and \code{label}: \code{'Fold'} (LP), \code{'BranchPoint'} (BP), \code{'Hopf'} (H) or
+        \code{'NeutralSaddle'} (NS0), and on curves and orbits the others of section~\ref{sec:bifterms};
+        \code{d['Hopf']} or \code{d['H']} selects one kind;
+  \item \code{value}, the parameter there, and \code{state}, a dictionary of the states there;
+  \item \code{classification}: for a Hopf point \code{'supercritical'} or \code{'subcritical'}, or
+        \code{'degenerate'} when $\ell_1$ is too close to zero for its sign to be trusted (a Bautin point is
+        suspected); otherwise \code{'unknown'};
+  \item \code{coefficients}, the normal-form coefficients: \code{a} at a fold (close to zero: a cusp is
+        suspected); at a Hopf point \code{l1}, \code{omega} and \code{l1MatCont} (MatCont's scaling of $\ell_1$,
+        $\ell_1\omega$); \code{b.l1}, \code{b.omega} and \code{b.period} ($2\pi/\omega$) are shortcuts;
+  \item \code{branch}, the branch it lies on.
+\end{itemize}
+
+\paragraph{A branch} (\code{Branch}) has:
+\begin{itemize}
+  \item \code{values}, the parameter at each point, and \code{branch['x']}, a state's value at each point
+        (\code{branch['k2']} is \code{values} again); \code{states}, all of them as a matrix, with columns
+        \code{d.state\_ids};
+  \item \code{stable}, true where the steady state is stable, and \code{unstable}, the number of eigenvalues with
+        a positive real part (0 for stable, 1 for a saddle with one direction away from it, 2 past a Hopf point);
+  \item \code{eigenvalues}, those of the Jacobian at each point, complex;
+  \item \code{termination}, why it ended: \code{'parameterBound'} (it left the range), \code{'maxPoints'} (the
+        point limit, section~\ref{sec:bifsteps}), or another reason;
+  \item \code{len(branch)}, the number of points.
+\end{itemize}
+
+\paragraph{The diagram} has \code{ok}, false when the continuation failed, with the reason in \code{message};
+reaching the end of the range is the normal end. \code{declined} lists points that looked like bifurcations but
+were not confirmed, with the reason, and \code{switch\_failures} the branch points where switching failed
+(section~\ref{sec:bifbranch}).
+
+\section{Checking with a simulation}
+\label{sec:bifcheck}
+
+The diagram predicts bistability between the two folds. A simulation from a low and from a high start, inside
+that range, confirms it:
+
+\begin{lstlisting}[language=Python]
+import roadrunner_nitro as rn
+
+lo, hi = sorted(b.value for b in d['Fold'])
+print(f'bistable for {lo:.4f} < k2 < {hi:.4f}')
+
+r = rn.RoadRunner(rn.antimony_to_sbml(switch))
+r.k2 = 0.8
+for x0 in (0.1, 5):
+    r.resetAll()
+    r.x = x0
+    r.simulate(0, 100, 2)
+    print(f'from x = {x0}: settles at x = {r.x:.4f}')
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+bistable for 0.3695 < k2 < 1.2166
+from x = 0.1: settles at x = 0.1002
+from x = 5: settles at x = 1.9772
+\end{lstlisting}
+
+\section{Hopf points}
+\label{sec:bifhopfpy}
+
+The Brusselator of section~\ref{sec:bifhopf}, with $B$ varied from 1 to 4:
+
+\begin{lstlisting}[language=Python]
+brusselator = """
+J0: -> X; A
+J1: X -> Y; B*X
+J2: 2X + Y -> 3X; X^2*Y
+J3: X -> ; X
+A = 1; B = 1.2; X = 1; Y = 1.2
+"""
+d = bifurcation.diagram(brusselator, 'B', (1, 4))
+print(d)
+h = d['Hopf'][0]
+print(h.value, h.classification, h.l1, h.omega, h.period)
+\end{lstlisting}
+\begin{lstlisting}[style=outwide]
+Bifurcation diagram in B (B over [1, 4]): 2 branches, 1 bifurcation
+      kind                                 B           X           Y  period / classification
+  H   Hopf                                 2           1           2  supercritical (l1 = -0.5)
+2.0000000095633688 supercritical -0.5000000258959268 1.0 6.283185307179586
+\end{lstlisting}
+
+The Hopf point is at $B = 2$, supercritical with $\ell_1 = -0.5$, $\omega = 1$ and a period of $2\pi$, as
+section~\ref{sec:bifhopf} worked out by hand. The value is located to about eight significant figures. A
+\code{diagram} follows steady states only; the periodic orbits born at the Hopf point are followed by
+\code{cycles} (section~\ref{sec:bifcyc}).
+
+\section{Which parameters can be varied}
+\label{sec:bifparams}
+
+Global parameters (except those set by rules), boundary species and conserved totals can be varied.
+\code{bifurcation.parameters} lists them:
+
+\begin{lstlisting}[language=Python]
+signal = """
+J0: $S -> x; S*(k0 + k1*x^4/(K^4 + x^4))
+J1: x -> ; k2*x
+S = 1; k0 = 0.1; k1 = 2; K = 1; k2 = 1; x = 0.1
+"""
+print(bifurcation.parameters(signal))
+print(bifurcation.diagram(signal, 'S', (0.1, 3)))   # S, a boundary species
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+['k0', 'k1', 'K', 'k2', 'S']
+Bifurcation diagram in S (S over [0.1, 3]): 2 branches, 2 bifurcations
+      kind                                 S           x  period / classification
+  LP  fold                        0.82197085     1.28712
+  LP  fold                         2.7062597    0.362934
+\end{lstlisting}
+
+Here the switch is driven by a signal $S$, a boundary species (its concentration is varied). The switch turns on
+as $S$ rises past 2.706 and, once on, stays on until $S$ falls below 0.822.
+
+\paragraph{Conserved totals.} In a model with conservation laws, the analysis works on the independent species
+only, the others following from the totals. The totals are named \code{\_CSUM0}, \code{\_CSUM1}, \ldots, as
+libroadrunner names them, and can be varied too; each is an amount, and
+\code{r.getConservationMatrix()} shows which species it sums. In a cycle between two forms, the total $S_1 +
+S_2$:
+
+\begin{lstlisting}[language=Python]
+cycle = """
+J0: S1 -> S2; k1*S1
+J1: S2 -> S1; k2*S2
+k1 = 1; k2 = 3; S1 = 3; S2 = 1
+"""
+print(bifurcation.parameters(cycle))
+d = bifurcation.diagram(cycle, '_CSUM0', (1, 10))   # S1 + S2 from 1 to 10
+b = d.branches[0]
+print(b['_CSUM0'][:3], b['S1'][:3], b['S2'][:3])
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+['k1', 'k2', '_CSUM0']
+[4.     4.008  4.0184] [3.     3.006  3.0138] [1.     1.002  1.0046]
+\end{lstlisting}
+
+\section{Branch points and switching}
+\label{sec:bifbranch}
+
+At a branch point two curves of steady states cross (section~\ref{sec:bifbp}). With \code{switch=True} the
+analysis also follows the other curve through each branch point it finds, both ways:
+
+\begin{lstlisting}[language=Python]
+logistic = """
+J0: -> x; r*x - x^2
+r = -0.5; x = 0
+"""
+d = bifurcation.diagram(logistic, 'r', (-1, 1), switch=True)
+print(d)
+for b in d.branches:
+    print(b.id, b.parent, b.origin, round(b.values.min(), 3), round(b.values.max(), 3), b.termination)
+d.plot('x')
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+Bifurcation diagram in r (r over [-1, 1]): 4 branches, 2 bifurcations
+      kind                                 r           x  period / classification
+  BP  branch point            -2.8755553e-09           0
+  BP  branch point             5.1743314e-09  5.4371e-09
+0 None None -0.5 1.02 parameterBound
+1 None None -1.02 -0.5 parameterBound
+2 0 0 0.007 1.011 parameterBound
+3 0 0 -1.068 0.007 parameterBound
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.7\textwidth]{bif_logistic}
+\caption{The steady states of $dx/dt = r x - x^2$ with branch switching: $x = 0$ and $x = r$ cross at the branch
+point $r = 0$ and exchange stability there.}
+\label{fig:biflogistic}
+\end{figure}
+
+Branches 0 and 1 follow $x = 0$ up and down from the start, and branch~0 finds the branch point at $r = 0$
+(figure~\ref{fig:biflogistic}). Branches 2 and 3 are found by switching there and follow $x = r$ both ways. For
+them \code{parent} is the branch they were switched from and \code{origin} the index of the branch point in
+\code{d.bifurcations}. Branch~3 passes through the crossing again on its way down, so the branch point is listed
+twice, once from each curve; its value, zero to within $10^{-8}$, shows the accuracy of the location.
+\code{d.switch\_failures} lists any branch points where switching failed.
+
+\section{Choosing the starting steady state}
+\label{sec:bifstart}
+
+The analysis starts from the steady state the steady-state solver finds from the model's current values. In a
+model with several steady states this may not be the one wanted. In this predator-prey model (MatCont's
+tutorial example), $x$ is the prey and $y$ the predator. From the values given, the solver finds the state with
+prey only ($x = 1$, $y = 0$), a saddle, and the diagram from there finds nothing of interest. A simulation first
+takes the model to its stable state with both species, and the analysis then starts from there:
+
+\begin{lstlisting}[language=Python]
+lab2 = """
+J0: -> x; r*x*(1 - x) - x*y/(x + a)
+J1: -> y; -c*y + x*y/(x + a) - d*y^2/(y^2 + b^2)
+r = 2; a = 0.6; b = 0.25; c = 0.25; d = 0.1; x = 1.2; y = 1
+"""
+r = rn.RoadRunner(rn.antimony_to_sbml(lab2))
+print(bifurcation.diagram(r, 'd', (-1, 1)))   # from the prey-only saddle
+
+r.simulate(0, 500, 2)                         # to the state with both species
+print(r.x, r.y)
+d = bifurcation.diagram(r, 'd', (-1, 1))      # starts from the current state
+print(d)
+\end{lstlisting}
+\begin{lstlisting}[style=outwide]
+Bifurcation diagram in d (d over [-1, 1]): 2 branches, 0 bifurcations
+0.29041434125843296 1.2636416496922955
+Bifurcation diagram in d (d over [-1, 1]): 2 branches, 5 bifurcations
+      kind                                 d           x           y  period / classification
+  BP  branch point               -0.31302084  -2.86288e-09         1.2
+  H   Hopf                      -0.033854697    0.173692     1.27862  supercritical (l1 = -0.7162)
+  H   Hopf                    -6.7848833e-08         0.2        1.28  supercritical (l1 = -0.787)
+  LP  fold                        0.17692695    0.911266    0.268201
+  LP  fold                        0.25680463    0.619531    0.927987
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{bif_lab2}
+\caption{The predator-prey model's steady states against $d$, started from the state with both species. Between
+the two folds there are three steady states; negative values of $d$ have no biological meaning but are part of
+the mathematics.}
+\label{fig:biflab2}
+\end{figure}
+
+Setting the species near the steady state wanted (\code{r.x = 0.3; r.y = 1.3}) works the same way. The diagram
+(figure~\ref{fig:biflab2}) shows a further reason to read diagrams with the biology in mind: the curves continue
+into negative values of the parameter, and of the species, where the model has mathematical steady states that
+no real system could reach. Choose a range that covers what is meaningful.
+
+\section{Step sizes and point limits}
+\label{sec:bifsteps}
+
+The curve is followed in steps of arclength, measured in the parameter and the states together. By default the
+first step is $\max(0.01, w/1000)$ and the largest $\max(0.1, w/100)$, where $w$ is the width of the range. A
+smaller \code{max\_step} gives more points; \code{max\_points} (default 1000 per branch) limits them:
+
+\begin{lstlisting}[language=Python]
+d = bifurcation.diagram(switch, 'k2', (0.2, 3), max_step=0.02)
+print([len(b) for b in d.branches])          # [27, 123] by default
+d = bifurcation.diagram(switch, 'k2', (0.2, 3), max_points=20)
+print(d.branches[0].termination, d.message)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+[103, 570]
+maxPoints stopped at the 20-point limit (direction -); the curve is truncated, not finished; raise the point limit (max_points in Python, "maxPoints" in C)
+\end{lstlisting}
+
+The steps are not scaled to the model's units. Where the states are large, such as molecule or cell counts, the
+default steps are tiny by comparison, and a branch reaches its point limit close to the start; the message says
+so. Then pass steps of about a thousandth and a hundredth of the size of the states: \code{step=10,
+max\_step=100} for states near 1000. The locations of the bifurcations do not depend on the steps, which only
+decide how finely the curve between them is drawn.
+
+Other arguments: \code{direction='up'} or \code{'down'} follows the curve one way only; \code{min\_step} is the
+smallest step allowed; \code{normal\_forms=False} skips the classification.
+
+\section{Models that cannot be analysed}
+\label{sec:bifrefused}
+
+Bifurcation analysis is about the steady states and orbits of a fixed system of differential equations, so
+models whose equations change in time are refused: those with events, delays, algebraic rules, or rates that
+depend on time.
+
+\begin{lstlisting}[language=Python]
+try:
+    bifurcation.diagram("""
+    J0: -> x; k - x
+    k = 1; x = 0
+    at time > 1: k = 2
+    """, 'k', (0, 3))
+except Exception as e:
+    print(type(e).__name__, e)
+\end{lstlisting}
+\begin{lstlisting}[style=outwider]
+RoadRunnerError bifurcation analysis: the model has events (steady states are continued without them)
+\end{lstlisting}
+
+\section{Saving a diagram}
+\label{sec:bifsave}
+
+\code{to\_json} writes the whole run, every point with its eigenvalues, the bifurcations and the settings, in
+bifurcata's \code{bifurcata/1} format, which the web simulator websim and the Delphi program Bifurcata also read
+and write:
+
+\begin{lstlisting}[language=Python]
+d = bifurcation.diagram(switch, 'k2', (0.2, 3))
+d.to_json('switch.json')
+run = d.to_dict()                    # the same, as Python objects
+print(run['schema'], list(run))
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+bifurcata/1 ['schema', 'model', 'run', 'branches', 'bifurcations', 'status']
+\end{lstlisting}
