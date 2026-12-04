@@ -1,6 +1,6 @@
 """Steady states of the given BioModels with one engine: python ss3.py nitro|lrr out.json model..."""
 import json, os, subprocess, sys, concurrent.futures
-MODELS = 'D:/Documents/Rust/libroadrunner_nitro/tests/models/biomodels'
+MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tests', 'models', 'biomodels')
 def one(engine, path):
     import warnings; warnings.filterwarnings('ignore')
     rr = __import__('roadrunner_nitro' if engine == 'nitro' else 'roadrunner')

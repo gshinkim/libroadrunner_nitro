@@ -16,8 +16,9 @@ warnings.filterwarnings('ignore')
 import roadrunner_nitro as rn
 from roadrunner_nitro import bifurcation, fit
 
-REPO = 'D:/Documents/Rust/libroadrunner_nitro'
-BMP = 'C:/Users/hsauro/AppData/Local/Temp/claude/3a46bacf0f28c36a/52f6bd5c-b283-42ab-b2f2-0e14eee10fee/scratchpad/bmp/problems'
+REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+# the PEtab benchmark collection's problems folder (Benchmark-Models-PEtab, problems/<name>/v1)
+BMP = os.environ.get('PETAB_COLLECTION', os.path.join(REPO, '..', 'Benchmark-Models-PEtab', 'problems'))
 sys.path.insert(0, os.path.join(REPO, 'tests'))
 import sts_cases  # noqa: E402
 

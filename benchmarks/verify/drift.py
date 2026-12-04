@@ -1,5 +1,5 @@
 """From a found steady state, simulate to t = 100: how far does the state drift? python drift.py states.json model..."""
-import json, sys, numpy as np, warnings
+import json, os, sys, numpy as np, warnings
 warnings.filterwarnings('ignore')
 import roadrunner_nitro as rn
 S = json.load(open(sys.argv[1]))
@@ -7,7 +7,7 @@ for m in sys.argv[2:]:
     st = S[m]
     if isinstance(st, str): print(json.dumps({'m': m, 'r': 'no state'})); continue
     try:
-        r = rn.RoadRunner('D:/Documents/Rust/libroadrunner_nitro/tests/models/biomodels/' + m)
+        r = rn.RoadRunner(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tests', 'models', 'biomodels', m))
         r.steadyState()                      # the state found (this build), left in the model
         x0 = np.array(r.model.getFloatingSpeciesConcentrations())
         r.integrator.relative_tolerance, r.integrator.absolute_tolerance = 1e-10, 1e-14
