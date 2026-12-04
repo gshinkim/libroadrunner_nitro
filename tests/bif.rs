@@ -183,6 +183,30 @@ fn conserved_total_amounts() {
     }
 }
 
+/// A constant species that is not a boundary species (as in BioModels' BIOMD0000000033) is a conserved total of
+/// its own in libroadrunner, and no state of the engine: that total is not offered, and the others can still be
+/// varied (before, all were offered and none could be: "conserved totals cannot be varied in this model").
+#[test]
+fn conserved_total_beside_a_constant_species() {
+    let ant = "const species E; J0: S1 -> S2; k1*S1*E\n J1: S2 -> S1; k2*S2\n k1 = 1; k2 = 3; S1 = 3; S2 = 1; E = 1";
+    let sbml = antimony::sbml::write_sbml(&antimony::parse(ant).document);
+    let (was, now) = ("boundaryCondition=\"true\" constant=\"false\"", "boundaryCondition=\"false\" constant=\"true\"");
+    assert!(sbml.contains(was));
+    let mut r = RoadRunner::new();
+    r.load_sbml(&sbml.replace(was, now), None).unwrap();
+    let ids = r.bifurcation_parameter_ids().unwrap();
+    let totals: Vec<&String> = ids.iter().filter(|k| k.starts_with("_CSUM")).collect();
+    assert_eq!(totals.len(), 1, "one total can be varied: {ids:?}");
+    let d = r.bifurcation(totals[0], 1.0, 10.0, &BifOptions::default()).unwrap();
+    let n = d.state_ids.len();
+    let (i1, i2) = (d.state_ids.iter().position(|s| s == "S1").unwrap(), d.state_ids.iter().position(|s| s == "S2").unwrap());
+    for b in &d.branches {
+        for (p, t) in b.parameter.iter().enumerate() { close(b.states[p * n + i1] + b.states[p * n + i2], *t, 1e-9, "S1 + S2 = T"); }
+    }
+    r.set_conservation_laws(true).unwrap();
+    close(r.get_value(totals[0]).unwrap(), 4.0, 1e-12, "libroadrunner's total of the same name");
+}
+
 #[test]
 fn refusals() {
     let mut r = load(BRUSSELATOR);
@@ -193,6 +217,68 @@ fn refusals() {
     let mut r = load("J0: -> S; k*S - S^2\n k = 1; S = 1\n E1: at time > 5: k = 2");
     let e = r.bifurcation("k", 0.0, 2.0, &BifOptions::default()).err().unwrap();
     assert!(e.contains("events"), "{e}");
+}
+
+/// Values the continuation cannot run with are refused: before, a NaN or infinite step and an infinite range
+/// never returned, and a zero or negative step gave a curve of repeated or backward points.
+#[test]
+fn absurd_values_are_refused() {
+    let mut r = load(BRUSSELATOR);
+    let o = |f: fn(&mut BifOptions)| { let mut o = BifOptions::default(); f(&mut o); o };
+    for (o, what) in [
+        (o(|o| o.initial_step = Some(0.0)), "first step"),
+        (o(|o| o.initial_step = Some(-0.1)), "first step"),
+        (o(|o| o.max_step = Some(0.0)), "largest step"),
+        (o(|o| o.min_step = Some(f64::NAN)), "smallest step"),
+        (o(|o| o.max_points = Some(0)), "point limit"),
+        (o(|o| o.initial_step = Some(f64::NAN)), "first step"),
+        (o(|o| o.initial_step = Some(f64::INFINITY)), "first step"),
+    ] {
+        let e = r.bifurcation("B", 1.0, 4.0, &o).err().unwrap_or_else(|| panic!("{what}: accepted {o:?}"));
+        assert!(e.contains(what), "{e}");
+    }
+    for (lo, hi) in [(1.0, f64::INFINITY), (f64::NEG_INFINITY, 4.0)] {
+        let e = r.bifurcation("B", lo, hi, &BifOptions::default()).err().expect("an infinite range is refused");
+        assert!(e.contains("finite"), "{e}");
+    }
+}
+
+/// The Brusselator with its species counted in thousandths (X = 1000, Y = 1200): a step is measured in the
+/// parameter and the states together, so the default steps cover B = 1.1 to 1.3 in 1000 points and no Hopf point.
+/// The message names the remedy (before, only "raise the point limit", which would take 30 times the points), and
+/// the remedy finds the Hopf point at B = 2.
+#[test]
+fn large_states_message_names_the_step() {
+    let mut r = load("J0: -> X; 1000*A\n J1: X -> Y; B*X\n J2: 2X + Y -> 3X; X^2*Y/1e6\n J3: X -> ; X\n A = 1; B = 1.2; X = 1000; Y = 1200");
+    let d = r.bifurcation("B", 1.0, 4.0, &BifOptions::default()).unwrap();
+    assert!(found(&d, "Hopf").is_empty() && d.branches.iter().all(|b| b.termination == "maxPoints"));
+    assert!(d.message.contains("max_step") && d.message.contains("the states reach 1"), "{}", d.message);
+    let o = BifOptions { initial_step: Some(10.0), max_step: Some(100.0), ..Default::default() };
+    let d = r.bifurcation("B", 1.0, 4.0, &o).unwrap();
+    close(found(&d, "Hopf")[0].parameter, 2.0, 1e-7, "Hopf at B = 2");
+}
+
+/// A conversion factor is compiled into the model (setValue refuses it), so varying it changed nothing: it is
+/// not offered and not accepted.
+#[test]
+fn conversion_factor_is_not_a_parameter() {
+    let sbml = antimony::sbml::write_sbml(&antimony::parse("J0: -> x; k; J1: x -> ; x; k = 1; cf = 2; x = 0").document);
+    assert!(sbml.contains("<model>"));
+    let mut r = RoadRunner::new();
+    r.load_sbml(&sbml.replace("<model>", "<model conversionFactor=\"cf\">"), None).unwrap();
+    assert!(r.set_value("cf", 3.0).is_err(), "the engine holds cf as a conversion factor");
+    assert_eq!(r.bifurcation_parameter_ids().unwrap(), ["k"]);
+    let e = r.bifurcation("cf", 1.0, 4.0, &BifOptions::default()).err().expect("refused");
+    assert!(e.contains("choose one of: k"), "{e}");
+}
+
+/// A rate that switches at a time (a piecewise in time has no derivative in time, so the engine's
+/// `time_dependent` misses it) is refused like any other time dependence, as the steady-state solver refuses it.
+#[test]
+fn piecewise_in_time_is_refused() {
+    let mut r = load("J0: -> x; k*piecewise(1, time < 10, 3); J1: x -> ; x; k = 1; x = 0");
+    let e = r.bifurcation("k", 0.0, 4.0, &BifOptions::default()).err().expect("refused");
+    assert!(e.contains("depend on time"), "{e}");
 }
 
 #[test]

@@ -183,9 +183,11 @@ impl Core {
         let (mut ls_rows, mut ls_n) = (vec![], vec![]);
         if let Some(sm) = &doc.model {
             ls_rows = sm.species.iter().filter(|s| s.boundary_condition != Some(true)).map(|s| s.id.clone()).collect();
-            let nr = sm.reactions.len();
+            // the engine's reactions only: a fast reaction is none (its columns had no name in the matrices)
+            let rs: Vec<_> = sm.reactions.iter().filter(|r| info.ids[4].contains(&r.id)).collect();
+            let nr = rs.len();
             ls_n = vec![0.0; ls_rows.len() * nr];
-            for (j, r) in sm.reactions.iter().enumerate() {
+            for (j, r) in rs.iter().enumerate() {
                 for (sg, l) in [(-1.0, &r.reactants), (1.0, &r.products)] {
                     for sr in l {
                         if let Some(i) = ls_rows.iter().position(|x| *x == sr.species) { ls_n[i * nr + j] += sg * sr.stoichiometry.unwrap_or(1.0); }
@@ -193,7 +195,7 @@ impl Core {
                 }
             }
         }
-        let ls_nr = doc.model.as_ref().map_or(0, |m| m.reactions.len());
+        let ls_nr = doc.model.as_ref().map_or(0, |m| m.reactions.iter().filter(|r| info.ids[4].contains(&r.id)).count());
         let rule_init = doc.model.iter().flat_map(|sm| sm.species.iter().filter(|s| fids.contains(&s.id) && info.rule_vars.contains(&s.id)).map(|s| {
             let v = sm.compartments.iter().find(|c| c.id == s.compartment).and_then(|c| c.size).unwrap_or(1.0);
             (s.id.clone(), s.initial_concentration.or(s.initial_amount.map(|a| a / v)).unwrap_or(0.0))

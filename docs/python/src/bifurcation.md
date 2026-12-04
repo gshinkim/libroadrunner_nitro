@@ -237,6 +237,10 @@ d = bifurcation.diagram(switch, 'k2', (0.2, 3), max_points=20)
 print(d.branches[0].termination, d.message)  # maxPoints: the curve is cut off
 ```
 
+The steps are not scaled to the model's units. Where the states are large (molecule or cell counts), the default
+steps reach the point limit near the start, and the message says so: pass steps of about a thousandth and a hundredth
+of the states' size (`step=10, max_step=100` for states near 1000).
+
 `direction='up'` or `'down'` follows the curve one way only; `normal_forms=False` skips the classification.
 
 ## 9. Saving a diagram

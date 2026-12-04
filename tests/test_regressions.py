@@ -268,3 +268,17 @@ def test_sbml_queries_read_the_document():
     if os.path.exists(f):  # recorded with libroadrunner 2.11.0
         assert rn.RoadRunner(f).getAssignmentRuleIds() == ('sub1__p80',)
         assert rn.RoadRunner(os.path.join(case, '01127', '01127-sbml-l3v2.xml')).getInitialAssignmentIds() == ('param1',)
+
+
+def test_stoichiometry_ids_after_a_fast_reaction():
+    """A fast reaction is no reaction of the engine, so the reactions after it are numbered one lower than in the
+    SBML: getStoichiometryIds indexed the engine's reactions with the SBML's number and panicked (SBML Test Suite
+    00870 to 00875, 01051 to 01053), also on any attribute lookup that reads the ids."""
+    sbml = sbml_of('J1: A4 -> A2; k*A4; J2: A1 + A2 -> $A3; k*A1*A2; k = 1; A1 = 2; A2 = 3; A3 = 4; A4 = 1')
+    assert 'version2/core' in sbml and 'version="2"' in sbml  # fast exists up to Level 3 Version 1
+    fast = sbml.replace('version2/core', 'version1/core').replace('version="2"', 'version="1"', 1)
+    fast = fast.replace('<reaction id="J1"', '<reaction id="J1" fast="true"').replace('<reaction id="J2"', '<reaction id="J2" fast="false"')
+    r = rn.RoadRunner(fast)
+    assert list(r.model.getReactionIds()) == ['J2']
+    assert list(r._rr.getStoichiometryIds()) == ['stoich(A1, J2)']
+    assert r.getFullStoichiometryMatrix().shape[1] == 1

@@ -21,7 +21,7 @@ use bifurcata::run::{CurveKind, CurveRun, CycleCurveRun, CycleRun, CycleSeed, Di
 use bifurcata::serialise::{run_to_json_string, SerialiseOptions};
 use bifurcata::types::{BifurcationKind, SolveStatus};
 
-use super::RoadRunner;
+use super::{Core, RoadRunner};
 use crate::model::{Key, Model, Work};
 
 /// Settings of a run; `None` keeps the default.
@@ -267,6 +267,18 @@ fn inverse(a: &[f64], n: usize) -> Option<Vec<f64>> {
     Some((0..n * n).map(|t| inv[(t / n, t % n)]).collect())
 }
 
+/// The conserved totals that can be varied: k of `_CSUMk` and the species of the total with their coefficients,
+/// for each total with a state of the engine among its species. (A species no reaction changes is a total of its
+/// own in libroadrunner and no state of the engine: such a total is left out.)
+fn totals(c: &Core) -> Vec<(usize, Vec<(String, f64)>)> {
+    let (ls, ni) = (c.ls(), c.ls().ni);
+    c.csum_dep().iter().enumerate().filter_map(|(q, &d)| {
+        let mut terms = vec![(c.ls_rows[ls.order[ni + d]].clone(), 1.0)];
+        terms.extend((0..ni).map(|b| (c.ls_rows[ls.order[b]].clone(), -ls.l0[d * ni + b])).filter(|t| t.1 != 0.0));
+        terms.iter().any(|t| c.m.state_ids.contains(&t.0)).then_some((q, terms))
+    }).collect()
+}
+
 /// Where an analysis starts.
 #[derive(Clone, Copy, PartialEq)]
 enum Start {
@@ -357,11 +369,19 @@ impl Ctx<'_> {
             }
         }
         let names: Vec<String> = act.iter().map(|&k| self.prob.pars[k].0.clone()).collect();
+        // bifurcata's console wording names its own options
+        let mut message = r.meta.message.replace(" - raise maxPoints or --max-points", "; raise the point limit (max_points in Python, \"maxPoints\" in C)");
+        // a step is measured in the parameters and the states together: where the states are larger than all the
+        // steps of a branch, the point limit is reached near the start and more points are not the remedy
+        let big = branches.iter().filter(|b| b.termination == "maxPoints").flat_map(|b| &b.states).fold(0.0f64, |a, v| a.max(v.abs()));
+        if big > opts.max_points as f64 * opts.max_step {
+            message += &format!(", or rather the steps: the states reach {big:.0} and the largest step is {} (max_step and step in Python, \
+                                 \"maxStep\" and \"initialStep\" in C; about a hundredth and a thousandth of the states' size)", opts.max_step);
+        }
         BifDiagram {
             parameter: names[0].clone(), parameters: names, state_ids: self.prob.m.state_ids.clone(), independent_ids: self.prob.names.clone(),
             branches, bifurcations, exit_code: r.meta.exit_code,
-            // bifurcata's console wording names its own options
-            message: r.meta.message.replace(" - raise maxPoints or --max-points", "; raise the point limit (max_points in Python, \"maxPoints\" in C)"),
+            message,
             declined: r.declined.iter().map(|d| format!("{} at {} = {}: {}", d.kind.abbreviation(), self.prob.pars[a].0, d.parameter, d.detail)).collect(),
             switch_failures: r.switch_failures.clone(), json,
         }
@@ -372,6 +392,14 @@ impl Ctx<'_> {
 /// (bifurcata's defaults, 0.01 and 0.1, suit a range of about 10).
 fn options(lo: f64, hi: f64, o: &BifOptions) -> Result<ContinuationOptions, String> {
     if !(lo < hi) { return Err(format!("bifurcation analysis: the range needs lower < upper (got {lo}, {hi})")); }
+    // the continuation does not return on an infinite range or a NaN step, and walks nowhere on a step <= 0
+    if !(lo.is_finite() && hi.is_finite()) { return Err(format!("bifurcation analysis: the range needs finite bounds (got {lo}, {hi})")); }
+    for (what, v) in [("first step", o.initial_step), ("smallest step", o.min_step), ("largest step", o.max_step)] {
+        if v.is_some_and(|v| !(v > 0.0 && v.is_finite())) {
+            return Err(format!("bifurcation analysis: the {what} needs a positive finite number (got {})", v.unwrap()));
+        }
+    }
+    if o.max_points == Some(0) { return Err("bifurcation analysis: the point limit needs to be at least 1".into()); }
     let width = hi - lo;
     let mut c = ContinuationOptions { parameter_min: lo, parameter_max: hi, ..Default::default() };
     c.max_step = c.max_step.max(width / 100.0);
@@ -409,9 +437,10 @@ impl RoadRunner {
         let c = self.core()?;
         let mut v: Vec<String> = c.info.ids[2].iter().chain(&c.info.ids[1])
             .filter(|k| c.kpos.contains_key(*k) && !c.m.state_ids.contains(k) && !c.info.rule_vars.contains(k)
-                        && !c.info.changing.contains(*k))
+                        && !c.info.changing.contains(*k) && !c.info.conversion_factors.contains(k))
             .cloned().collect();
-        v.extend((0..c.csum_dep().len()).map(|q| format!("_CSUM{q}")));
+        let t = totals(c);
+        if t.len() == c.m.dep.len() { v.extend(t.iter().map(|(q, _)| format!("_CSUM{q}"))); }
         Ok(v)
     }
 
@@ -422,7 +451,8 @@ impl RoadRunner {
         if m.has_events() { return Err("bifurcation analysis: the model has events (steady states are continued without them)".into()); }
         if m.has_delays() { return Err("bifurcation analysis: the model has delays".into()); }
         if m.has_algebraic() { return Err("bifurcation analysis: the model has algebraic rules".into()); }
-        if m.time_dependent() { return Err("bifurcation analysis: the model's rates depend on time".into()); }
+        // c.nss: time anywhere in the model (a piecewise in time has no time derivative, so time_dependent misses it)
+        if m.time_dependent() || c.nss { return Err("bifurcation analysis: the model's rates depend on time".into()); }
         if m.ni() == 0 { return Err("bifurcation analysis: the model has no independent states".into()); }
         let fids = c.fids().to_vec();
         for s in m.state_ids.iter().filter(|s| c.info.comp_of.contains_key(*s)) {
@@ -443,6 +473,7 @@ impl RoadRunner {
         for k in ids {
             let Some(&q) = c.kpos.get(&k) else { continue };
             if c.m.state_ids.contains(&k) || c.info.rule_vars.contains(&k) || c.info.changing.contains(&k) { continue; }
+            if c.info.conversion_factors.contains(&k) { continue; } // compiled into the model: its value is not read
             // a boundary species held as an amount is given as a concentration
             let f = if c.info.amount_params.contains(&k) && c.info.comp_of.contains_key(&k) { c.species_raw(&k)?.1 } else { 1.0 };
             pars.push((k, Par::Key(q, f)));
@@ -460,16 +491,12 @@ impl RoadRunner {
         m.totals_of(&s0, &mut tc0);
 
         // libroadrunner's totals T = G a (amounts of libstruct's species) at the start, and d tc / d T
-        let (ls, ni_ls, dep_ls) = (c.ls().clone(), c.ls().ni, c.csum_dep().to_vec());
-        let nt = dep_ls.len();
+        let live = totals(c);
+        let nt = live.len();
         let mut g = vec![0.0; nt * nx]; // d T / d s over the engine states
         let mut t0 = vec![0.0; nt];
-        for (q, &d) in dep_ls.iter().enumerate() {
-            let mut terms = vec![(ls.order[ni_ls + d], 1.0)];
-            terms.extend((0..ni_ls).map(|b| (ls.order[b], -ls.l0[d * ni_ls + b])));
-            for (row, coef) in terms {
-                if coef == 0.0 { continue; }
-                let id = c.ls_rows[row].clone();
+        for (q, (_, terms)) in live.iter().enumerate() {
+            for (id, coef) in terms.clone() {
                 match c.m.state_ids.iter().position(|x| *x == id) {
                     Some(j) => { g[q * nx + j] += coef * amt[j]; t0[q] += coef * amt[j] * s0[j]; }
                     None => t0[q] += coef * c.species(&id, false)?, // a constant species
@@ -484,7 +511,7 @@ impl RoadRunner {
             let mmat: Vec<f64> = (0..nt * nd).map(|t| g[(t / nd) * nx + m.dep[t % nd]]).collect();
             match inverse(&mmat, nd) { Some(v) => minv = v, None => totals_ok = false }
         }
-        if totals_ok { pars.extend((0..nt).map(|q| (format!("_CSUM{q}"), Par::Total(q)))); }
+        if totals_ok { pars.extend(live.iter().enumerate().map(|(q, (k, _))| (format!("_CSUM{k}"), Par::Total(q)))); }
         let lambda0: Vec<f64> = pars.iter().map(|(_, p)| match *p { Par::Key(k, f) => c.x[k] / f, Par::Total(q) => t0[q] }).collect();
         let u0: Vec<f64> = m.indep.iter().map(|&i| s0[i]).collect();
         let names: Vec<String> = m.indep.iter().map(|&i| m.state_ids[i].clone()).collect();

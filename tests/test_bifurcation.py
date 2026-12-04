@@ -115,6 +115,14 @@ def test_plot(tmp_path):
     ax.figure.savefig(tmp_path / 'switch.png')
 
 
+def test_declined_points_are_printed():
+    # the switch with S in millionths: both folds are located and then declined (the analysis is not scaled to
+    # the model's units), and the printed diagram said only "0 bifurcations"
+    d = bifurcation.diagram(SWITCH.replace('S*(', '1e6*S*(').replace('S = 1;', 'S = 1e-6;'), 'S', (0, 3e-6))
+    assert len(d.declined) == 2 and not d['LP']
+    assert str(d).count('not confirmed: LP at S = ') == 2
+
+
 def test_refusals():
     with pytest.raises(ValueError, match='choose one of'):
         bifurcation.diagram(BRUSSELATOR, 'nope', (0, 1))
