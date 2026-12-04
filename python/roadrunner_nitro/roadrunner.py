@@ -869,10 +869,15 @@ class RoadRunner(object):
         return self._mat('getFluxControlCoefficientMatrix', True)
 
     def getCC(self, variable, parameter):
+        """Scaled control (response) coefficient of ``variable`` (a floating species or reaction) to ``parameter``
+        (a global parameter or boundary species) at the steady state: d ln variable / d ln parameter. Exact (implicit
+        function theorem at the steady state, no finite differences, so also right where the parameter is 0); the
+        model is left where it was. Repeated calls on an unchanged model reuse one steady state and factorization."""
         self._ran('getCC')
         return self._rr.getCC(variable, parameter)
 
     def getuCC(self, variable, parameter):
+        """Unscaled control coefficient d variable / d parameter at the steady state (concentrations), as getCC."""
         self._ran('getuCC')
         return self._rr.getuCC(variable, parameter)
 

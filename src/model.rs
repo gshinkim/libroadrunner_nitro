@@ -23,6 +23,7 @@ use integrate::*;
 use linalg::*;
 pub use simulate::Rows;
 pub use steady::NewtonOpts;
+pub use mca::ReducedLu;
 
 /// Rules and events on top of the reaction network. Formulas use species/parameter ids and `time`.
 #[derive(Default)]
