@@ -6,7 +6,7 @@ use super::*;
 #[derive(Debug, Clone)]
 pub struct NewtonOpts {
     pub max_iter: usize,
-    /// converged when the full step is <= rtol * |x| (and the residual small)
+    /// converged when the full step is <= rtol * |x| (and the rates of change small; see `Model::newton`)
     pub rtol: f64,
     /// smallest line-search damping factor
     pub min_damping: f64,
@@ -25,18 +25,39 @@ impl Default for NewtonOpts {
     }
 }
 
+/// The scale each rate of change can be computed to at state x: R_i = sum_j |df_i/dx_j| |x_j| (J row-major, n x n).
+/// Rounding the state to double precision moves f_i by about 1e-16 R_i, so in a stiff network f_i cannot be made
+/// smaller than that however exact the state; a rate of change that does not respond to the state has R_i = 0.
+fn rate_scale(j: &[f64], x: &[f64], r: &mut [f64]) {
+    let n = x.len();
+    for (i, ri) in r.iter_mut().enumerate() { *ri = (0..n).map(|k| j[i * n + k].abs() * x[k].abs()).sum(); }
+}
+
+/// The largest rate of change relative to its scale (`rate_scale`), the scale floored at 1e-6 of the largest one: a
+/// species at (or decaying towards) zero has a rate of change as small as itself, negligible for the system though
+/// not for its own scale. Infinite where a nonzero rate has scale 0 (no rate of change responds to the state).
+fn rate_size(f: &[f64], r: &[f64]) -> f64 {
+    let floor = 1e-6 * inf_norm(r);
+    f.iter().zip(r).fold(0.0f64, |m, (&fi, &ri)| {
+        let d = ri.max(floor);
+        m.max(if fi == 0.0 { 0.0 } else if d > 0.0 { fi.abs() / d } else { f64::INFINITY })
+    })
+}
+
+/// Whether a Newton step is negligible for every state: |dx_i| <= rtol max(|x_i|, 1e-6 |x|) (per state, as COPASI's
+/// distance, so a state far from converged cannot hide behind a large one).
+fn step_small(dx: &[f64], x: &[f64], rtol: f64) -> bool {
+    let floor = 1e-6 * inf_norm(x);
+    dx.iter().zip(x).all(|(&d, &xi)| d.abs() <= rtol * xi.abs().max(floor))
+}
+
 impl Model {
-    /// Reduced residual dS_indep/dt into f, returns (inf norm, term scale).
+    /// Reduced residual dS_indep/dt (the rates of change of the independent states) into f; returns its inf norm.
     #[inline]
-    fn resid(&self, v: &[f64], f: &mut [f64]) -> (f64, f64) {
+    fn resid(&self, v: &[f64], f: &mut [f64]) -> f64 {
         f.fill(0.0);
-        let mut sc = 0.0f64;
-        for &(a, j, c) in &self.nzr {
-            let t = c * v[j as usize];
-            f[a as usize] += t;
-            sc = sc.max(t.abs());
-        }
-        (inf_norm(f), sc)
+        for &(a, j, c) in &self.nzr { f[a as usize] += c * v[j as usize]; }
+        inf_norm(f)
     }
 
     #[inline]
@@ -50,19 +71,29 @@ impl Model {
     // ------------------------------------------------------------ steady state
 
     /// Newton on the reduced system from w.x (independent states) as `o` configures it.
+    ///
+    /// Convergence is judged on the rates of change f and their Jacobian alone (as libroadrunner's NLEQ2 and COPASI
+    /// do; how the model splits f into reactions does not enter): converged when the Newton step is negligible for
+    /// every state (`step_small`, NLEQ2's and COPASI's distance) and every rate of change is at most 1e-9 of the scale
+    /// it can be computed to (`rate_scale`, `rate_size`); or when every rate of change is at most 1e-12 of it, before a
+    /// step or after a full step of at most 1e-6 of each state (so a converged state with a
+    /// singular Jacobian is accepted); or when f is exactly zero, or |f| <= fnorm_tol when that is set.
     fn newton(&self, w: &mut Work, o: &NewtonOpts) -> bool {
         let ni = self.ni();
         let Work { rr, rf, v, ev, s, tc, x, xt, dx, f, jr, piv, hist, .. } = w;
         self.expand(x, tc, s);
         self.rates_at(hist, rr, v, s, 0.0);
-        let (mut fn0, mut sc) = self.resid(v, f);
-        let done = |fnv: f64, sc: f64| fnv <= 1e-14 * sc || (o.fnorm_tol > 0.0 && fnv <= o.fnorm_tol);
+        let mut fn0 = self.resid(v, f);
+        let abs_done = |fnv: f64| fnv == 0.0 || (o.fnorm_tol > 0.0 && fnv <= o.fnorm_tol);
+        let mut rs = vec![0.0; ni]; // ponytail: one allocation per solve, for the rate-of-change scale
         for _ in 0..o.max_iter {
             if !fn0.is_finite() { return false; }
-            if done(fn0, sc) { return true; }
+            if abs_done(fn0) { return true; }
             self.full_at_solver(hist, rf, v, ev, s, 0.0);
             jr.fill(0.0);
             for &(d, e, c) in &self.jred { jr[d as usize] += c * ev[e as usize]; }
+            rate_scale(jr, x, &mut rs); // before the factorization overwrites jr
+            if rate_size(f, &rs) <= 1e-12 { return true; }
             for (d, &y) in dx.iter_mut().zip(f.iter()) { *d = -y; }
             if lu(jr, ni, piv, 1e-15) {
                 lu_solve(jr, ni, piv, dx, 1);
@@ -80,19 +111,25 @@ impl Model {
             } else {
                 return false;
             }
+            // already there: the Newton step is negligible and so are the rates of change (the state is kept)
+            if step_small(dx, x, o.rtol) && rate_size(f, &rs) <= 1e-9 { return true; }
             let mut lam = 1.0;
             loop {
                 for b in 0..ni { xt[b] = x[b] + lam * dx[b]; }
                 self.expand(xt, tc, s);
                 self.rates_at(hist, rr, v, s, 0.0);
-                let (fnt, sct) = self.resid(v, f);
-                let decrease = fnt <= (1.0 - 1e-4 * lam) * fn0 || fnt <= 1e-14 * sct;
+                let fnt = self.resid(v, f);
+                let decrease = fnt <= (1.0 - 1e-4 * lam) * fn0 || rate_size(f, &rs) <= 1e-12;
                 if fnt.is_finite() && (decrease || !o.linesearch) {
                     x.copy_from_slice(xt);
-                    let small = lam == 1.0 && inf_norm(dx) <= o.rtol * inf_norm(x) && fnt <= 1e-8 * sct;
+                    let small = lam == 1.0 && step_small(dx, x, o.rtol) && rate_size(f, &rs) <= 1e-9;
                     let step = o.step_tol > 0.0 && lam * inf_norm(dx) <= o.step_tol;
-                    fn0 = fnt; sc = sct;
-                    if small || step || done(fnt, sct) { return true; }
+                    fn0 = fnt;
+                    // after a full step that was itself small (<= 1e-6 of each state: by quadratic convergence the
+                    // error left is ~1e-12), rates of change already negligible also end it; a large step that happens
+                    // to land where the rates look negligible (near zero) does not
+                    let settled = lam == 1.0 && step_small(dx, x, 1e-6) && rate_size(f, &rs) <= 1e-12;
+                    if small || step || abs_done(fnt) || settled { return true; }
                     break;
                 }
                 if !o.linesearch { return false; }
@@ -206,6 +243,31 @@ mod tests {
         m.load(&mut w, &[], &[]);
         assert!(m.steady_state(&mut w));
         assert!((w.s[0] - (1.0 + 5f64.sqrt()) / 2.0).abs() < 1e-10, "{}", w.s[0]);
+    }
+
+    #[test]
+    fn net_rate_reactions_converge() {
+        // MatCont's catalytic oscillator written as one net-rate reaction per state: each reaction's rate IS the
+        // state's rate of change, so a convergence test scaled by the reaction terms could never be met; judged on
+        // the rates of change (as libroadrunner and COPASI do) Newton converges to the steady state a long
+        // simulation reaches
+        let z = "(1 - x - y - s)";
+        let rates = [format!("2*q1*{z}^2 - 2*q5*x^2 - q3*x*y"), format!("q2*{z} - q6*y - q3*x*y"), format!("q4*{z} - k*q4*s")];
+        let m = Model::new(s(&["x", "y", "s"]), vec![0.001137, 0.891483, 0.062345], vec![1.; 3], s(&["J0", "J1", "J2"]),
+                           rates.to_vec(), vec![1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                           s(&["q1", "q2", "q3", "q4", "q5", "q6", "k"]), vec![2.5, 2.204678, 10., 0.0675, 1., 0.1, 0.4],
+                           Rules::default()).unwrap();
+        let mut w = m.work();
+        m.load(&mut w, &[], &[]);
+        assert!(m.steady_state(&mut w), "steady state not found");
+        let ss = w.s.clone();
+        let mut f = vec![0.0; m.ns];
+        m.rhs(&w.v, &mut f);
+        assert!(inf_norm(&f) < 1e-14, "{f:?}");
+        m.load(&mut w, &[], &[]);
+        let mut h = 0.0;
+        assert!(m.integrate(&mut w, 0.0, 2000.0, &mut h, 1e-10, 1e-14));
+        for i in 0..m.ns { assert!((w.s[i] - ss[i]).abs() < 1e-7 * ss[i].abs().max(1e-3), "{i} {} {}", w.s[i], ss[i]); }
     }
 
     #[test]

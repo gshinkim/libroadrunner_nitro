@@ -211,8 +211,8 @@ fn json_round_trip() {
 
 use roadrunner_nitro::rr::{BifPoint, CycleSettings, DiagramSettings};
 
-/// MatCont manual 8.1.5: the catalytic oscillator, z = 1 - x - y - s. Written as one net-rate reaction per state, its
-/// steady state is not confirmed by Newton (see `with_problem`); the analysis starts from the integrated one.
+/// MatCont manual 8.1.5: the catalytic oscillator, z = 1 - x - y - s, written as one net-rate reaction per state (its
+/// steady state is found from MatCont's start, which is not one, by integration and Newton).
 const CATALYTIC: &str = "
     J0: -> x; 2*q1*z^2 - 2*q5*x^2 - q3*x*y
     J1: -> y; q2*z - q6*y - q3*x*y
@@ -428,4 +428,5 @@ fn curve_and_cycle_refusals() {
     let e = r.bifurcation_cycles("B", 1.0, 4.0, &BifOptions::default(), &CycleSettings { intervals: 1, ..Default::default() }).err().unwrap();
     assert!(e.contains("mesh"), "{e}");
 }
+
 
