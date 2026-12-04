@@ -57,6 +57,103 @@ pub(super) fn conservation(stoich: &[f64], nx: usize, nv: usize, rows: usize, vo
     Cons { indep, dep, l0, lc, nzr, jred }
 }
 
+// ---------------------------------------------------------------- block triangular form
+
+/// Block lower triangular order of a square sparsity pattern (`entries`: dense positions i * n + k, row i
+/// depending on column k): the strongly connected components (Tarjan, iterative), each after every component it
+/// depends on. Returns (order: permuted position -> index, block end: per permuted position, the end of its block).
+pub(super) fn btf_order(n: usize, entries: impl Iterator<Item = usize>) -> (Vec<u32>, Vec<u32>) {
+    let mut adj = vec![vec![]; n];
+    for d in entries { let (i, k) = (d / n, d % n); if i != k { adj[i].push(k); } }
+    let (mut index, mut low, mut on) = (vec![usize::MAX; n], vec![0; n], vec![false; n]);
+    let (mut stack, mut order, mut end, mut next) = (vec![], Vec::with_capacity(n), vec![0u32; n], 0);
+    for root in 0..n {
+        if index[root] != usize::MAX { continue; }
+        let mut call = vec![(root, 0usize)]; // (node, next edge)
+        index[root] = next; low[root] = next; next += 1; stack.push(root); on[root] = true;
+        while let Some(&mut (v, ref mut e)) = call.last_mut() {
+            if *e < adj[v].len() {
+                let w = adj[v][*e];
+                *e += 1;
+                if index[w] == usize::MAX {
+                    index[w] = next; low[w] = next; next += 1; stack.push(w); on[w] = true;
+                    call.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            call.pop();
+            if let Some(&(u, _)) = call.last() { low[u] = low[u].min(low[v]); }
+            if low[v] == index[v] { // v roots a component: emitted after all it depends on
+                let start = order.len();
+                loop {
+                    let w = stack.pop().unwrap();
+                    on[w] = false;
+                    order.push(w as u32);
+                    if w == v { break; }
+                }
+                for p in start..order.len() { end[p] = order.len() as u32; }
+            }
+        }
+    }
+    (order, end)
+}
+
+/// Dense LU of A (row-major n x n, original order) for `sparse_solve`, in block triangular order (of A's nonzero
+/// entries) with partial pivoting confined to each block: rows of different blocks never mix, so an equation that does not depend on the
+/// others (a decoupled species whose correction is exactly 0) still solves exactly. Pivoting across blocks let
+/// rounding seed such a species at 1e-39, which a positive feedback loop then amplified (BIOMD0000000338: contact
+/// activator CA, held at 0 by libroadrunner and COPASI, activated factor XII). `a` is overwritten; `piv` gets
+/// LAPACK-style swaps and lo/up the factors, all in original indices.
+pub(super) fn lu_btf(a: &mut [f64], n: usize, piv: &mut [usize], lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) -> bool {
+    // the blocks of the entries that are nonzero now, not of the structural pattern: at K = XIIa = 0 the rate laws
+    // that couple K and XIIa to XII and Pk have zero derivatives, and only then do K and XIIa form a block of
+    // their own whose correction (zero right-hand side) stays exactly 0
+    let (ord, bend) = btf_order(n, (0..n * n).filter(|&d| a[d] != 0.0));
+    let src = a[..n * n].to_vec();
+    for i in 0..n { for j in 0..n { a[i * n + j] = src[ord[i] as usize * n + ord[j] as usize]; } }
+    let mut rowp: Vec<usize> = (0..n).collect(); // permuted position -> permuted row now there
+    for c in 0..n {
+        let (mut p, mut best) = (c, a[c * n + c].abs());
+        for r in c + 1..bend[c] as usize {
+            let x = a[r * n + c].abs();
+            if x > best { best = x; p = r; }
+        }
+        if !(best > 0.0) { return false; }
+        if p != c { for j in 0..n { a.swap(c * n + j, p * n + j); } rowp.swap(c, p); }
+        let inv = 1.0 / a[c * n + c];
+        let (top, bot) = a.split_at_mut((c + 1) * n);
+        let prow = &top[c * n + c + 1..c * n + n];
+        for r in 0..n - c - 1 {
+            let row = &mut bot[r * n..r * n + n];
+            let m = row[c] * inv;
+            row[c] = m;
+            if m != 0.0 { for (x, &y) in row[c + 1..].iter_mut().zip(prow) { *x -= m * y; } }
+        }
+    }
+    // the right-hand side in original indices: position c of the factored system takes b[ord[rowp[c]]] and its
+    // solution is x[ord[c]]; LAPACK-style swaps in natural order realise b'[ord[c]] = b[ord[rowp[c]]]
+    let mut want = vec![0usize; n]; // want[label]: label whose value belongs there
+    for c in 0..n { want[ord[c] as usize] = ord[rowp[c]] as usize; }
+    let (mut at, mut loc): (Vec<usize>, Vec<usize>) = ((0..n).collect(), (0..n).collect()); // at[pos]: value; loc[value]: pos
+    for x in 0..n {
+        let y = loc[want[x]];
+        piv[x] = y;
+        if y != x { let (vx, vy) = (at[x], at[y]); at.swap(x, y); loc[vx] = y; loc[vy] = x; }
+    }
+    lo.clear();
+    up.clear();
+    for i in 0..n {
+        for k in 0..i { let x = a[i * n + k]; if x != 0.0 { lo.push((ord[i], ord[k], x)); } }
+    }
+    for i in (0..n).rev() {
+        for k in i + 1..n { let x = a[i * n + k]; if x != 0.0 { up.push((ord[i], ord[k], x)); } }
+        up.push((ord[i], ord[i], 1.0 / a[i * n + i]));
+    }
+    true
+}
+
 // ---------------------------------------------------------------- dense LU (row-major, in place)
 
 pub(super) fn lu(a: &mut [f64], n: usize, piv: &mut [usize], rel_tol: f64) -> bool {
@@ -126,20 +223,6 @@ pub(super) fn lu_solve_par(a: &[f64], n: usize, piv: &[usize], b: &mut [f64], m:
     for (&j0, x) in starts.iter().zip(&blocks) {
         let w = B.min(m - j0);
         for i in 0..n { b[i * m + j0..i * m + j0 + w].copy_from_slice(&x[i * w..(i + 1) * w]); }
-    }
-}
-
-/// Nonzeros of packed LU factors in solve order: `lo` = L (row ascending); `up` = U rows descending,
-/// each row's off-diagonals then (i, i, 1/u_ii). Sparse Jacobians then solve in O(nnz).
-pub(super) fn lu_pattern(a: &[f64], n: usize, lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) {
-    lo.clear();
-    up.clear();
-    for i in 0..n {
-        for k in 0..i { let x = a[i * n + k]; if x != 0.0 { lo.push((i as u32, k as u32, x)); } }
-    }
-    for i in (0..n).rev() {
-        for k in i + 1..n { let x = a[i * n + k]; if x != 0.0 { up.push((i as u32, k as u32, x)); } }
-        up.push((i as u32, i as u32, 1.0 / a[i * n + i]));
     }
 }
 
@@ -218,7 +301,7 @@ impl SparseLu {
         for &q in &self.dc { a[q as usize] += fac; }
     }
 
-    /// Factor the packed matrix (from `load`) in place and emit solve lists as `lu_pattern` does. False if a
+    /// Factor the packed matrix (from `load`) in place and emit solve lists as `lu_btf` does. False if a
     /// pivot fails the threshold test |a_kk| > 0.1 max|a_ik| (caller falls back to partial pivoting).
     /// Solve lists use original indices, so `sparse_solve` needs no permutation.
     pub(super) fn factor(&self, a: &mut [f64], lo: &mut Vec<(u32, u32, f64)>, up: &mut Vec<(u32, u32, f64)>) -> bool {
@@ -265,6 +348,43 @@ pub(super) fn inf_norm(x: &[f64]) -> f64 { x.iter().fold(0.0f64, |m, v| m.max(v.
 #[cfg(test)]
 mod tests {
     use crate::model::tests::*;
+
+    /// x = A^-1 b through lu_btf + sparse_solve, A row-major n x n with pattern `pat` (dense positions).
+    fn solve_btf(a: &[f64], n: usize, b: &[f64]) -> Vec<f64> {
+        let (mut m, mut piv, mut lo, mut up) = (a.to_vec(), vec![0; n], vec![], vec![]);
+        assert!(super::lu_btf(&mut m, n, &mut piv, &mut lo, &mut up));
+        let mut x = b.to_vec();
+        super::sparse_solve(&piv, &lo, &up, &mut x);
+        x
+    }
+
+    #[test]
+    fn lu_btf_solves_with_pivoting() {
+        // one strongly coupled block with a tiny diagonal (forces row exchanges) feeding a second block
+        #[rustfmt::skip]
+        let a = [1e-9, 2.0, 0.0, 0.0,
+                 3.0,  1e-9, 0.0, 0.0,
+                 1.0,  0.0, 1e-8, 5.0,
+                 0.0,  4.0, 7.0, 1e-8];
+        let x = [1.0, -2.0, 0.5, 3.0];
+        let b: Vec<f64> = (0..4).map(|i| (0..4).map(|k| a[i * 4 + k] * x[k]).sum()).collect();
+        let y = solve_btf(&a, 4, &b);
+        for i in 0..4 { assert!((y[i] - x[i]).abs() < 1e-12 * (1.0 + x[i].abs()), "x[{i}] = {} not {}", y[i], x[i]); }
+    }
+
+    #[test]
+    fn lu_btf_keeps_a_decoupled_zero_exact() {
+        // state 0 depends only on itself (dCA = -k CA); states 1, 2 depend on it with entries 1e6 times larger, so
+        // partial pivoting over the whole column would take its pivot from their rows and mix the equations
+        #[rustfmt::skip]
+        let a = [1.0, 0.0, 0.0,
+                 3e6, 0.7, 0.2,
+                 2e6, 0.3, 0.9];
+        let y = solve_btf(&a, 3, &[0.0, 0.123456789, -0.987654321]);
+        assert_eq!(y[0], 0.0);
+        let r1 = 0.7 * y[1] + 0.2 * y[2] - 0.123456789;
+        assert!(r1.abs() < 1e-14, "residual {r1}");
+    }
 
     #[test]
     fn conservation() {

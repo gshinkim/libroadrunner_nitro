@@ -1,6 +1,6 @@
 """Curated BioModels that exposed integrator and event bugs, against reference time courses from COPASI or
 libroadrunner (tests/make_biomodels_regression.py says which, and what each model guards). The bugs were errors
-of 5% to 100%; the tolerance (1e-3 relative, 1e-6 of the column's largest value absolute) leaves room for the
+of 5% to 100%; the tolerance (1e-3 relative, 1e-6 of the column's largest value and 1e-12 absolute) leaves room for the
 engines' ordinary tolerance differences. tests/test_regressions.py has each bug in its smallest form.
 """
 import os
@@ -35,7 +35,7 @@ def test_against_reference(model):
     want = REF[model + '/data']
     got = simulate(model, cols)
     scale = np.abs(want).max(axis=0)
-    bad = np.abs(got - want) > 1e-3 * np.abs(want) + 1e-6 * scale
+    bad = np.abs(got - want) > 1e-3 * np.abs(want) + 1e-6 * scale + 1e-12  # 1e-12: the absolute tolerance simulated with
     if bad.any():
         i, j = np.argwhere(bad)[0]
         pytest.fail('%s (%s): %d values differ from %s; first at t = %g, %s: nitro %.8g, reference %.8g' % (
