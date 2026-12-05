@@ -19,6 +19,7 @@ mod settings;
 mod extra;
 mod bif;
 pub use bif::{BifBranch, BifDiagram, BifOptions, BifPoint, CycleSettings, DiagramSettings};
+pub use extra::Bode;
 
 pub use cons::Ls;
 pub use sel::{parse as parse_selection, Sel};
@@ -111,6 +112,8 @@ struct Core {
     w: Work, fresh: bool, live: bool, // the running simulation (event state, delay history)
     q: Work, qok: bool,               // scratch work loaded with (x, t) when qok
     rd: Option<RateDerivs>,
+    /// steady-state responses for getCC/getuCC, reused while values and solver settings are unchanged
+    resp: Option<SsResp>,
     csum: Vec<f64>,
     stoich_edit: Option<extra::StoichEdit>,
     /// every speciesReference id in the runtime SBML, filled by the first set_value (reading the SBML
@@ -119,6 +122,18 @@ struct Core {
     /// the SBML this model was compiled from (a deferred edit is not in it)
     src: String,
     internal_step: Option<(&'static str, f64, f64)>,
+}
+
+/// A steady state with what getCC needs there: the rate derivatives, the factored reduced Jacobian and the
+/// state responses solved so far (per parameter index). Valid while the values are those the steady state was
+/// solved from (`start`) or the steady state itself (`at`), under the same solver settings (`settings`).
+struct SsResp {
+    settings: String,
+    start: Vec<f64>,
+    at: Vec<f64>,
+    d: Vec<f64>,
+    lu: crate::model::ReducedLu,
+    cols: HashMap<usize, Vec<f64>>,
 }
 
 fn names_of(src: &str) -> Option<HashSet<String>> {
@@ -202,7 +217,7 @@ impl Core {
         })).collect();
         let w = m.work();
         Ok(Core { plan_cache: None, xi: x0.clone(), x: x0.clone(), x0, t: 0.0, tgt, ia: ok.then_some(ia), cconst, sp, rx, plain, nss, ls_nr, ls_cell: Default::default(), w, fresh: true,
-                  live: false, q, qok: false, rd: None, csum: vec![], stoich_edit: None, sref_ids: Default::default(), src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
+                  live: false, q, qok: false, rd: None, resp: None, csum: vec![], stoich_edit: None, sref_ids: Default::default(), src: String::new(), internal_step: None, ls_rows, ls_n, rule_init, keys, kres, kpos, xo, m, info })
     }
 
     fn fids(&self) -> &[String] { &self.info.ids[0] }
@@ -1707,8 +1722,11 @@ impl RoadRunner {
         Ok(Matrix::new(r.clone(), r, uf))
     }
 
-    /// Unscaled control coefficient d var / d par at steady state (5-point stencil of steady states,
-    /// step diff_step * par), var a floating species or reaction, par a parameter or boundary species.
+    /// Unscaled control coefficient d var / d par at steady state, var a floating species (concentration) or
+    /// reaction, par a parameter or boundary species (concentration). Exact: the implicit function theorem at
+    /// the steady state (d[S]/dp = -L Jr^-1 Nr dv/dp, dJ/dp = dv/dp + E d[S]/dp), no finite differences. The
+    /// steady state, its rate derivatives and the factored Jacobian are kept for the next call while nothing
+    /// changes, so a loop over variables and parameters solves once. The model is left as it was.
     pub fn get_ucc(&mut self, var: &str, par: &str) -> Result<f64, String> { Ok(self.ucc(var, par)?.0) }
 
     pub fn get_cc(&mut self, var: &str, par: &str) -> Result<f64, String> {
@@ -1717,9 +1735,10 @@ impl RoadRunner {
         Ok(u * p / now)
     }
 
+    /// (d var / d par, par, var now, var is a flux).
     fn ucc(&mut self, var: &str, par: &str) -> Result<(f64, f64, f64, bool), String> {
-        let ds = self.diff_step;
         let cfg = ss::SsCfg::of(&self.ss)?;
+        let settings = format!("{:?}", self.ss);
         let c = self.core_mut()?;
         c.need_mca()?;
         let var = var.trim_matches(['[', ']']).to_string();
@@ -1727,9 +1746,47 @@ impl RoadRunner {
         let j = *c.kpos.get(par).filter(|&&j| j < off).ok_or_else(|| format!("cc: '{par}' is not a parameter or boundary species"))?;
         if c.cconst.contains(par) { return Err(format!("cc: compartment '{par}' is compiled into the model")); }
         let (flux, idx) = match c.fids().iter().position(|x| *x == var) {
-            Some(i) => (false, c.sp[i].unwrap()),
+            Some(i) => (false, c.sp[i].ok_or_else(|| format!("cc: '{var}' is set by an assignment rule (not supported)"))?),
             None => (true, c.rx[c.info.ids[4].iter().position(|x| *x == var).ok_or_else(|| format!("cc: '{var}' is not a floating species or reaction"))?]),
         };
+        // a parameter of the engine model (not a rule target or state); delays would add the delayed
+        // terms' derivatives, which the rate derivatives keep apart: finite differences there
+        let k = match c.m.pnames.iter().position(|q| q == par) {
+            Some(k) if !c.m.has_delays() => k,
+            _ => return self.ucc_fd(&var, j, flux, idx),
+        };
+        let (x0, t0, fresh) = (c.x.clone(), c.t, c.fresh);
+        if !c.resp.as_ref().is_some_and(|r| r.settings == settings && (r.start == c.x || r.at == c.x)) {
+            c.resp = None;
+            let solved = c.solve(&cfg).map_err(|e| format!("cc: {e}")).and_then(|_| {
+                let (_, d) = c.rate_derivs();
+                let lu = c.m.reduced_lu(&d).ok_or("cc: singular Jacobian at the steady state")?;
+                Ok(SsResp { settings, start: x0.clone(), at: c.x.clone(), d, lu, cols: HashMap::new() })
+            });
+            (c.x, c.t, c.fresh) = (x0, t0, fresh);
+            c.touch();
+            c.resp = Some(solved?);
+        }
+        let r = c.resp.as_mut().unwrap();
+        let (nx, m) = (c.m.nx, &c.m);
+        let nz = nx + m.pnames.len();
+        let s = r.cols.entry(k).or_insert_with(|| m.steady_response(&r.lu, &r.d, k));
+        let u = if flux {
+            let row = &r.d[idx * nz..(idx + 1) * nz];
+            row[nx + k] + row[..nx].iter().zip(s.iter()).map(|(e, x)| e * x).sum::<f64>()
+        } else { s[idx] };
+        // a boundary species held as an amount: per concentration, as libroadrunner
+        let vol = if c.info.amount_params.contains(par) { c.species_raw(par)?.1 } else { 1.0 };
+        let now = if flux { let r = c.reg(&var)?; c.out(&[r])[0] } else { c.species(&var, true)? };
+        Ok((u * vol, c.x[j] / vol, now, flux))
+    }
+
+    /// d var / d key j by a 5-point stencil of steady states (step diff_step * value): parameters the exact
+    /// path cannot take (rule targets, states, models with delays).
+    fn ucc_fd(&mut self, var: &str, j: usize, flux: bool, idx: usize) -> Result<(f64, f64, f64, bool), String> {
+        let ds = self.diff_step;
+        let cfg = ss::SsCfg::of(&self.ss)?;
+        let c = self.core_mut()?;
         let p0 = c.x[j];
         let mut h = ds * p0;
         if h.abs() < 1e-12 { h = ds; }

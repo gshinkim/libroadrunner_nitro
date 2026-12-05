@@ -310,55 +310,124 @@ impl RoadRunner {
 
     // ------------------------------------------------------------ frequency response
 
-    /// getFrequencyResponse: at the steady state (the model is left there), H(iw) = (iwI - J)^-1 df/dp
-    /// of floating species `var` on parameter (or boundary species) `par`, at `points` frequencies w
-    /// from `start` over `decades` decades. Rows (w, or w / 2pi with `hz`; |H|, in dB with `db`;
-    /// phase in degrees in [0, 360)).
-    #[allow(clippy::too_many_arguments)]
-    pub fn frequency_response(&mut self, start: f64, decades: f64, points: usize, par: &str, var: &str, db: bool, hz: bool) -> Result<Vec<f64>, String> {
-        use nalgebra::{Complex, DMatrix, DVector};
-        if start <= 0.0 || !start.is_finite() || !decades.is_finite() || points == 0 {
-            return Err("frequency response requires a positive start, finite decades and at least one point".into());
-        }
+    /// The linearised system at the steady state (the model is left there) for an input `par` (a global parameter
+    /// or boundary species, per concentration): x' = J x + b u, with the rate derivatives d v / d [states | input]
+    /// for flux outputs. Exact derivatives (the tape), not finite differences.
+    fn linearised(&mut self, par: &str, what: &str) -> Result<Lin, String> {
         if !self.global_parameter_ids().iter().chain(&self.boundary_ids()).any(|p| p == par) {
-            return Err(format!("frequency response: '{par}' is not a global parameter or boundary species"));
-        }
-        if !self.floating_ids().iter().any(|s| s == var) {
-            return Err(format!("frequency response: '{var}' is not a floating species"));
+            return Err(format!("{what}: '{par}' is not a global parameter or boundary species"));
         }
         if self.steady_state()? > self.steady_state_threshold() {
             return Err("steady-state residual exceeds steadyStateThresh".into());
         }
         let c = self.core_mut()?;
         if c.m.has_algebraic() || c.m.has_delays() {
-            return Err("frequency response requires an ordinary differential equation".into());
+            return Err(format!("{what} requires an ordinary differential equation"));
         }
         let nx = c.m.nx;
-        let k = c.m.state_ids.iter().position(|s| s == var)
-            .ok_or_else(|| format!("frequency response: '{var}' has no differential equation"))?;
         let p = c.m.pnames.iter().position(|s| s == par)
-            .ok_or_else(|| format!("frequency response: '{par}' is not an independent parameter"))?;
+            .ok_or_else(|| format!("{what}: '{par}' is not an independent parameter"))?;
         let (nv, nz) = (c.m.nv, nx + c.m.pnames.len());
         let (_, d) = c.rate_derivs();
         let scale = if c.info.amount_params.contains(par) { c.species_raw(par)?.1 } else { 1.0 };
         let partial = |i: usize, q: usize| (0..nv)
             .map(|r| c.m.stoich[i * nv + r] * d[r * nz + q] / if r < c.m.nr { c.m.vol[i] } else { 1.0 })
             .sum::<f64>();
-        let j = DMatrix::from_fn(nx, nx, |r, c| partial(r, c));
-        let b = DVector::from_iterator(nx, (0..nx).map(|r| Complex::new(partial(r, nx + p) * scale, 0.0)));
+        let j = (0..nx * nx).map(|e| partial(e / nx, e % nx)).collect();
+        let b = (0..nx).map(|r| partial(r, nx + p) * scale).collect();
+        Ok(Lin { nx, nz, p, scale, j, b, d })
+    }
+
+    /// getFrequencyResponse: at the steady state (the model is left there), H(iw) = (iwI - J)^-1 df/dp
+    /// of floating species `var` on parameter (or boundary species) `par`, at `points` frequencies w
+    /// from `start` over `decades` decades. Rows (w, or w / 2pi with `hz`; |H|, in dB with `db`;
+    /// phase in degrees in [0, 360)).
+    #[allow(clippy::too_many_arguments)]
+    pub fn frequency_response(&mut self, start: f64, decades: f64, points: usize, par: &str, var: &str, db: bool, hz: bool) -> Result<Vec<f64>, String> {
+        if start <= 0.0 || !start.is_finite() || !decades.is_finite() || points == 0 {
+            return Err("frequency response requires a positive start, finite decades and at least one point".into());
+        }
+        if !self.floating_ids().iter().any(|s| s == var) {
+            return Err(format!("frequency response: '{var}' is not a floating species"));
+        }
+        let lin = self.linearised(par, "frequency response")?;
+        let k = self.core()?.m.state_ids.iter().position(|s| s == var)
+            .ok_or_else(|| format!("frequency response: '{var}' has no differential equation"))?;
         let size = points.checked_mul(3).ok_or("too many frequency points")?;
         let mut out = Vec::new();
         out.try_reserve_exact(size).map_err(|_| "too many frequency points")?;
         for p in 0..points {
             let w = 10f64.powf(start.log10() + if points > 1 { decades * p as f64 / (points - 1) as f64 } else { 0.0 });
             if !w.is_finite() || w <= 0.0 { return Err("frequency grid overflows or underflows".into()); }
-            let a = DMatrix::from_fn(nx, nx, |r, c| Complex::new(-j[(r, c)], if r == c { w } else { 0.0 }));
-            let h = a.lu().solve(&b).ok_or("frequency response: singular iwI - J")?[k];
+            let h = lin.solve(w).ok_or("frequency response: singular iwI - J")?[k];
             let phase = h.im.atan2(h.re).to_degrees();
             out.extend([if hz { w / (2.0 * std::f64::consts::PI) } else { w },
                         if db { 20.0 * h.norm().log10() } else { h.norm() }, if phase < 0.0 { phase + 360.0 } else { phase }]);
         }
         Ok(out)
+    }
+
+    /// Bode data at the steady state (the model is left there): the transfer functions from `input` (a global
+    /// parameter or boundary species) to each output (a floating species concentration or a reaction rate),
+    /// H(iw) = (iwI - J)^-1 b for a species and dv/du + E H for a reaction, at `points` frequencies spaced
+    /// logarithmically from `fmin` to `fmax` (angular, or in Hz with `hz`). A range bound <= 0 takes the default:
+    /// two decades below the slowest and above the fastest time scale of the Jacobian (its nonzero eigenvalues).
+    /// The phase is unwrapped along the frequencies (continuous, starting in (-180, 180]), as Bode plots draw it.
+    pub fn bode(&mut self, input: &str, outputs: &[String], fmin: f64, fmax: f64, points: usize, hz: bool) -> Result<Bode, String> {
+        if points < 2 { return Err("Bode plot: at least two frequencies".into()); }
+        if outputs.is_empty() { return Err("Bode plot: no output".into()); }
+        let (fl, rxn) = (self.floating_ids(), self.reaction_ids());
+        for o in outputs {
+            if !fl.contains(o) && !rxn.contains(o) {
+                return Err(format!("Bode plot: '{o}' is not a floating species or reaction"));
+            }
+        }
+        let lin = self.linearised(input, "Bode plot")?;
+        let c = self.core()?;
+        let (nx, nz) = (lin.nx, lin.nz);
+        // output -> (state index) or (engine reaction row)
+        let mut which = vec![];
+        for o in outputs {
+            which.push(match c.m.state_ids.iter().position(|s| s == o) {
+                Some(k) => Ok(k),
+                None if fl.contains(o) => return Err(format!("Bode plot: '{o}' has no differential equation")),
+                None => Err(c.rx[rxn.iter().position(|r| r == o).unwrap()]),
+            });
+        }
+        let ev = if nx > 0 { eig::eigenvalues(&lin.j, nx)? } else { vec![] };
+        let big = ev.iter().fold(0.0f64, |m, e| m.max(e.0.hypot(e.1)));
+        let unstable = ev.iter().filter(|e| e.0 > 1e-9 * big.max(1e-300)).count();
+        let tscale: Vec<f64> = ev.iter().map(|e| e.0.hypot(e.1)).filter(|&a| a > 1e-9 * big && a > 0.0).collect();
+        let two_pi = 2.0 * std::f64::consts::PI;
+        let unit = if hz { 1.0 / two_pi } else { 1.0 }; // angular frequency -> the frequency reported
+        let (dlo, dhi) = match tscale.iter().copied().reduce(f64::min).zip(tscale.iter().copied().reduce(f64::max)) {
+            Some((lo, hi)) => (0.01 * lo * unit, 100.0 * hi * unit),
+            None => (0.01 * unit, 100.0 * unit),
+        };
+        let (lo, hi) = (if fmin > 0.0 { fmin } else { dlo }, if fmax > 0.0 { fmax } else { dhi });
+        if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+            return Err(format!("Bode plot: the frequency range ({lo}, {hi}) is not increasing and positive"));
+        }
+        let frequency: Vec<f64> = (0..points).map(|i| 10f64.powf(lo.log10() + (hi / lo).log10() * i as f64 / (points - 1) as f64)).collect();
+        let no = outputs.len();
+        let (mut magnitude, mut phase) = (vec![vec![0.0; points]; no], vec![vec![0.0; points]; no]);
+        for (i, &f) in frequency.iter().enumerate() {
+            let x = lin.solve(f / unit).ok_or("Bode plot: iwI - J is singular")?;
+            for (o, w) in which.iter().enumerate() {
+                let h = match *w {
+                    Ok(k) => x[k],
+                    Err(r) => {
+                        let row = &lin.d[r * nz..(r + 1) * nz];
+                        nalgebra::Complex::new(row[nx + lin.p] * lin.scale, 0.0) + (0..nx).map(|k| x[k] * row[k]).sum::<nalgebra::Complex<f64>>()
+                    }
+                };
+                magnitude[o][i] = h.norm();
+                phase[o][i] = if h.norm() > 0.0 { h.im.atan2(h.re).to_degrees() } else { f64::NAN };
+            }
+        }
+        for ph in &mut phase { unwrap_degrees(ph); }
+        let magnitude_db = magnitude.iter().map(|m| m.iter().map(|&a| 20.0 * a.log10()).collect()).collect();
+        Ok(Bode { input: input.to_string(), outputs: outputs.to_vec(), frequency, hz, magnitude, magnitude_db, phase, unstable })
     }
 
     // ------------------------------------------------------------ internalOneStep
@@ -675,4 +744,46 @@ fn value_at(c: &Core, w: &mut crate::model::Work, t: f64, expr: &E, fd: &Fdefs) 
         c.m.record(w, t, &[reg], &mut v[..1]);
         Ok(v[0])
     }, fd).map_err(|e| e.to_string())
+}
+
+/// The linearised system at a steady state: x' = J x + b u (J row-major nx x nx), with the rate derivatives
+/// d v / d [states | parameters] (rows of nz) for flux outputs; `p` the input's parameter index, `scale` its
+/// amount-to-concentration factor.
+struct Lin { nx: usize, nz: usize, p: usize, scale: f64, j: Vec<f64>, b: Vec<f64>, d: Vec<f64> }
+
+impl Lin {
+    /// (iwI - J)^-1 b.
+    fn solve(&self, w: f64) -> Option<nalgebra::DVector<nalgebra::Complex<f64>>> {
+        use nalgebra::{Complex, DMatrix, DVector};
+        let n = self.nx;
+        let a = DMatrix::from_fn(n, n, |r, c| Complex::new(-self.j[r * n + c], if r == c { w } else { 0.0 }));
+        a.lu().solve(&DVector::from_iterator(n, self.b.iter().map(|&x| Complex::new(x, 0.0))))
+    }
+}
+
+/// Bode data (RoadRunner::bode): per output (rows) and frequency (columns), |H|, 20 log10 |H| and the phase in
+/// degrees, unwrapped; `unstable`: eigenvalues of the Jacobian with positive real part at the steady state (a
+/// Bode plot describes small oscillations about a stable steady state).
+#[derive(Clone, Debug)]
+pub struct Bode {
+    pub input: String,
+    pub outputs: Vec<String>,
+    /// angular frequencies, or in Hz with `hz`
+    pub frequency: Vec<f64>,
+    pub hz: bool,
+    pub magnitude: Vec<Vec<f64>>,
+    pub magnitude_db: Vec<Vec<f64>>,
+    pub phase: Vec<Vec<f64>>,
+    pub unstable: usize,
+}
+
+/// Unwrap a phase in degrees along its points: each step taken as the nearest equivalent (jumps of 360 removed),
+/// the first point kept in (-180, 180]; NaN (zero magnitude) left as is and skipped.
+fn unwrap_degrees(ph: &mut [f64]) {
+    let mut prev: Option<f64> = None;
+    for x in ph.iter_mut() {
+        if x.is_nan() { continue; }
+        if let Some(p) = prev { *x -= 360.0 * ((*x - p) / 360.0).round(); }
+        prev = Some(*x);
+    }
 }

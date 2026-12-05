@@ -929,6 +929,25 @@ impl PyRR {
                                                      parameterName, variableName, useDB, useHz)).map_err(rerr)?;
         arr(py, data, &[numberOfPoints, 3])
     }
+    /// Bode data (rr::RoadRunner::bode) as a dict: frequency, magnitude, magnitude_db, phase (outputs x points),
+    /// outputs, input, hz, unstable. Wrapped by roadrunner_nitro.RoadRunner.bode.
+    #[pyo3(signature = (input, outputs, fmin=0.0, fmax=0.0, points=200, hz=false))]
+    fn _bode<'py>(&mut self, py: Python<'py>, input: &str, outputs: Vec<String>, fmin: f64, fmax: f64, points: usize,
+                  hz: bool) -> PyResult<Bound<'py, PyDict>> {
+        let r = self.rr();
+        let b = py.detach(|| r.bode(input, &outputs, fmin, fmax, points, hz)).map_err(rerr)?;
+        let (no, np) = (b.outputs.len(), b.frequency.len());
+        let d = PyDict::new(py);
+        d.set_item("frequency", arr(py, b.frequency, &[np])?)?;
+        d.set_item("magnitude", arr(py, b.magnitude.concat(), &[no, np])?)?;
+        d.set_item("magnitude_db", arr(py, b.magnitude_db.concat(), &[no, np])?)?;
+        d.set_item("phase", arr(py, b.phase.concat(), &[no, np])?)?;
+        d.set_item("outputs", b.outputs)?;
+        d.set_item("input", b.input)?;
+        d.set_item("hz", b.hz)?;
+        d.set_item("unstable", b.unstable)?;
+        Ok(d)
+    }
     #[pyo3(signature = (currentTime, stepSize, reset=true))]
     fn internalOneStep(&mut self, currentTime: f64, stepSize: f64, reset: bool) -> PyResult<f64> {
         self.rr().internal_one_step(currentTime, stepSize, reset).map_err(rerr)

@@ -2,9 +2,9 @@
 members = [".", "capi"]
 
 # The one place the version is written: the C library (capi) inherits it, and the Python package takes it from
-# here through maturin (pyproject.toml: dynamic = ["version"]; 1.0.0-rc.5 becomes 1.0.0rc5).
+# here through maturin (pyproject.toml: dynamic = ["version"]; 1.0.0-rc.6 becomes 1.0.0rc6).
 [workspace.package]
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 
 [package]
 name = "roadrunner_nitro"

@@ -43,6 +43,8 @@ SOURCE = {
     'BIOMD0000000928': ('copasi', 'time == 20 trigger'),
     'BIOMD0000000162': ('copasi', '5 ms pulse windows in rate laws'),
     'BIOMD0000000711': ('copasi', 'event reset leaving its trigger on the boundary (V < 0: V = 0)'),
+    'BIOMD0000000338': ('copasi', 'dense LU fallback pivoting across blocks seeded CA (exactly 0) at 1e-39; feedback activated XII'),
+    'BIOMD0000000918': ('copasi', 'dense LU fallback pivoting across blocks: a zero state seeded, error 1e27'),
     'BIOMD0000000879': ('libroadrunner', 'infusion windows (time >= 21) at atol 1e-12; COPASI misses them'),
     'BIOMD0000000722': ('libroadrunner', 'state switch in a rate law at atol 1e-12; COPASI stops early'),
     'BIOMD0000000859': ('libroadrunner', 'time % 24 switch at atol 1e-12; COPASI stops early'),

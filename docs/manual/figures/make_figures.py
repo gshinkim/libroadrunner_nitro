@@ -419,7 +419,362 @@ def boehm(path):
     save('bootstrap', (7.5, 6.5))
 
 
+# ---------------------------------------------------------------- bifurcation analysis (part III)
+
+SWITCH = """
+    J0: -> x; k0 + k1*x^4/(K^4 + x^4)
+    J1: x -> ; k2*x
+    k0 = 0.1; k1 = 2; K = 1; k2 = 1; x = 0.1
+"""
+BRUSSELATOR = """
+    J0: -> X; A
+    J1: X -> Y; B*X
+    J2: 2X + Y -> 3X; X^2*Y
+    J3: X -> ; X
+    A = 1; B = 1.2; X = 1; Y = 1.2
+"""
+
+
+def bif_rate_balance():
+    """Bifurcation concepts: synthesis and degradation of the switch, the steady states where they cross."""
+    from scipy.optimize import brentq
+    x = np.linspace(0, 7.5, 600)
+    syn = lambda x: 0.1 + 2 * x**4 / (1 + x**4)          # noqa: E731
+    dsyn = lambda x: 8 * x**3 / (1 + x**4)**2              # noqa: E731
+    plt.plot(x, syn(x), color='black', label='synthesis')
+    for k2, col in ((0.3, 'C0'), (0.8, 'C1'), (1.6, 'C2')):
+        plt.plot(x, k2 * x, color=col, label=f'degradation, k2 = {k2}')
+        g = lambda x: syn(x) - k2 * x                      # noqa: E731
+        grid = np.linspace(1e-6, 8, 4000)
+        for a, b in zip(grid[:-1], grid[1:]):
+            if g(a) * g(b) < 0:
+                s = brentq(g, a, b)
+                stable = dsyn(s) - k2 < 0
+                plt.plot(s, syn(s), 'o', color=col, markersize=7, markerfacecolor=col if stable else 'white')
+    plt.xlim(0, 7.5)
+    plt.ylim(0, 2.4)
+    plt.xlabel('x')
+    plt.ylabel('rate')
+    plt.legend(loc='lower right', fontsize=8)
+    save('bif_rate_balance')
+
+
+def bif_switch():
+    """Bifurcation concepts: the switch's diagram in k2, and two simulations in its bistable range."""
+    from roadrunner_nitro import bifurcation
+    fig, (a1, a2) = plt.subplots(1, 2)
+    d = bifurcation.diagram(SWITCH, 'k2', (0.2, 3))
+    lo, hi = sorted(b.value for b in d['Fold'])
+    a1.axvspan(lo, hi, color='0.92')
+    d.plot('x', ax=a1)
+    a1.axvline(0.8, color='0.5', linewidth=0.8, linestyle=':')
+    a1.set_ylim(0, 3.5)
+    a1.set_title('steady states', fontsize=10)
+    r = rn.RoadRunner(rn.antimony_to_sbml(SWITCH))
+    r.k2 = 0.8
+    for x0 in (0.6, 1.0):
+        r.resetAll()
+        r.x = x0
+        res = r.simulate(0, 15, 301, ['time', 'x'])
+        a2.plot(res[:, 0], res[:, 1], label=f'x = {x0} at the start')
+    a2.set_xlabel('time')
+    a2.set_ylabel('x')
+    a2.set_ylim(0, 3.5)
+    a2.set_title('k2 = 0.8', fontsize=10)
+    a2.legend(fontsize=8)
+    save('bif_switch', (6.2, 3.0))
+
+
+def bif_continuation():
+    """Bifurcation concepts: the points continuation computes, round the two folds."""
+    from roadrunner_nitro import bifurcation
+    d = bifurcation.diagram(SWITCH, 'k2', (0.2, 3), max_step=0.15)
+    for b in d.branches:
+        plt.plot(b.values, b['x'], 'o', color='C0', markersize=3)
+        plt.plot(b.values, b['x'], color='C0', linewidth=0.6)
+    for b in d['Fold']:
+        plt.plot(b.value, b.state['x'], 'o', color='black', markersize=6)
+        plt.annotate('LP', (b.value, b.state['x']), textcoords='offset points', xytext=(-16, -4), fontsize=8)
+    plt.xlim(0.2, 3)
+    plt.ylim(0, 3.5)
+    plt.xlabel('k2')
+    plt.ylabel('x')
+    save('bif_continuation', (5.0, 3.0))
+
+
+def bif_hopf():
+    """Bifurcation concepts: the Brusselator before and after its Hopf point, and its diagram with the orbits."""
+    from roadrunner_nitro import bifurcation
+    fig, (a1, a2) = plt.subplots(1, 2)
+    r = rn.RoadRunner(rn.antimony_to_sbml(BRUSSELATOR))
+    for B, col in ((1.5, 'C0'), (2.5, 'C1')):
+        r.resetAll()
+        r.B = B
+        res = r.simulate(0, 40, 801, ['time', 'X'])
+        a1.plot(res[:, 0], res[:, 1], color=col, label=f'B = {B}')
+    a1.set_xlabel('time')
+    a1.set_ylabel('X')
+    a1.set_ylim(0, 3.3)
+    a1.legend(fontsize=8, loc='upper center', ncol=2)
+    a1.set_title('time courses', fontsize=10)
+    steady = bifurcation.diagram(BRUSSELATOR, 'B', (1, 4))
+    orbits = bifurcation.cycles(BRUSSELATOR, 'B', (1, 4), max_step=0.5)
+    steady.plot('X', ax=a2)
+    orbits.plot('X', ax=a2)
+    a2.set_title('steady state and orbits', fontsize=10)
+    save('bif_hopf', (6.2, 3.0))
+
+
+def bif_cusp():
+    """Bifurcation concepts: the folds of the switch followed in two parameters, meeting at a cusp."""
+    from roadrunner_nitro import bifurcation
+    c = bifurcation.curve(SWITCH, ('k2', 'k0'), (0.2, 3), kind='fold')
+    ax = c.plot()
+    ax.set_xlim(0.2, 3)
+    ax.set_ylim(0, 1.3)
+    ax.text(1.04, 0.24, 'bistable', fontsize=8, ha='center')
+    ax.text(2.5, 0.35, 'one steady state', fontsize=8, ha='center')
+    ax.text(0.6, 0.8, 'one steady state', fontsize=8, ha='center')
+    ax.axhline(0.1, color='0.5', linewidth=0.8, linestyle=':')
+    save('bif_cusp', (5.0, 3.0))
+
+
+LOGISTIC = """
+    J0: -> x; r*x - x^2
+    r = -0.5; x = 0
+"""
+LAB2 = """
+    J0: -> x; r*x*(1 - x) - x*y/(x + a)
+    J1: -> y; -c*y + x*y/(x + a) - d*y^2/(y^2 + b^2)
+    r = 2; a = 0.6; b = 0.25; c = 0.25; d = 0.1; x = 1.2; y = 1
+"""
+MORRIS_LECAR = """
+    minf := (1 + tanh((v + 0.01)/0.15))/2
+    winf := (1 + tanh((v - z)/0.145))/2
+    tauw := cosh((v - 0.1)/0.29)
+    J0: -> v; y - 0.5*(v + 0.5) - 2*w*(v + 0.7) - minf*(v - 1)
+    J1: -> w; 1.15*(winf - w)*tauw
+    y = 0.11047; z = 0.1; v = 0.047222; w = 0.32564
+"""
+CATALYTIC = """
+    J0: -> x; 2*q1*z^2 - 2*q5*x^2 - q3*x*y
+    J1: -> y; q2*z - q6*y - q3*x*y
+    J2: -> s; q4*z - k*q4*s
+    z := 1 - x - y - s
+    q1 = 2.5; q2 = 2.204678; q3 = 10; q4 = 0.0675; q5 = 1; q6 = 0.1; k = 0.4
+    x = 0.001137; y = 0.891483; s = 0.062345
+"""
+PP2 = """
+    J0: -> fish;   p2*fish*(1 - fish) - fish*sharks - p1*(1 - exp(-p3*fish))
+    J1: -> sharks; -sharks + p4*fish*sharks
+    p1 = 0; p2 = 3; p3 = 5; p4 = 3; fish = 0; sharks = 0
+"""
+
+
+def bif_logistic():
+    """Bifurcation, one parameter: branch switching at the branch point of dx/dt = r x - x^2."""
+    from roadrunner_nitro import bifurcation
+    d = bifurcation.diagram(LOGISTIC, 'r', (-1, 1), switch=True)
+    ax = d.plot('x')
+    ax.set_ylim(-1, 1)
+    save('bif_logistic', (5.0, 3.0))
+
+
+def bif_lab2():
+    """Bifurcation, one parameter: the predator-prey model, started from its coexistence state."""
+    from roadrunner_nitro import bifurcation
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAB2))
+    r.simulate(0, 500, 2)
+    d = bifurcation.diagram(r, 'd', (-1, 1))
+    ax = d.plot(['x', 'y'])
+    ax.set_xlim(-0.5, 0.5)
+    ax.set_ylim(-0.1, 1.6)
+    save('bif_lab2', (5.5, 3.2))
+
+
+def bif_hopf_curve():
+    """Bifurcation, two parameters: the Brusselator's Hopf curve in (B, A)."""
+    from roadrunner_nitro import bifurcation
+    hc = bifurcation.curve(BRUSSELATOR, ('B', 'A'), (1, 4), kind='hopf', max_points=60)
+    ax = hc.plot()
+    ax.text(3.2, 0.6, 'oscillates', fontsize=8, ha='center')
+    ax.text(1.6, 1.4, 'stable steady state', fontsize=8, ha='center')
+    ax.set_xlim(1, 4)
+    ax.set_ylim(0, 1.8)
+    save('bif_hopf_curve', (5.0, 3.0))
+
+
+def bif_morris_lecar():
+    """Bifurcation, periodic orbits: Morris-Lecar's subcritical Hopf point and fold of cycles."""
+    from roadrunner_nitro import bifurcation
+    rest = bifurcation.diagram(MORRIS_LECAR, 'y', (-0.1, 0.15), max_step=0.01)
+    spikes = bifurcation.cycles(MORRIS_LECAR, 'y', (-0.1, 0.15), intervals=30)
+    fig, (a1, a2) = plt.subplots(1, 2)
+    rest.plot('v', ax=a1)
+    spikes.plot('v', ax=a1)
+    a1.set_title('y from -0.1 to 0.15', fontsize=10)
+    rest.plot('v', ax=a2)
+    spikes.plot('v', ax=a2)
+    a2.set_xlim(0.06, 0.1)
+    a2.set_ylim(-0.4, 0.5)
+    a2.set_title('near the Hopf point', fontsize=10)
+    save('bif_morris_lecar', (6.2, 3.0))
+
+
+def bif_catalytic():
+    """Bifurcation, two parameters: the catalytic oscillator's fold and Hopf curves."""
+    from roadrunner_nitro import bifurcation
+    folds = bifurcation.curve(CATALYTIC, ('q2', 'k'), (0.8, 2.3), kind='fold', max_step=0.025, max_points=300)
+    hopfs = bifurcation.curve(CATALYTIC, ('q2', 'k'), (0.8, 2.3), kind='hopf', max_step=0.1, max_points=400)
+    ax = folds.plot(label='folds')
+    hopfs.plot(ax=ax, color='C1', label='Hopf points')
+    ax.set_xlim(0.8, 1.8)
+    ax.set_ylim(0, 2)
+    save('bif_catalytic', (5.5, 3.4))
+
+
+def bif_lpc():
+    """Bifurcation, two parameters: Morris-Lecar's fold of cycles followed in (y, z)."""
+    from roadrunner_nitro import bifurcation
+    hopf = bifurcation.curve(MORRIS_LECAR, ('y', 'z'), (0.02, 0.2), kind='hopf', max_step=0.005)
+    ax = hopf.plot(color='C1', label='Hopf points', labels=False)
+    for direction, n in (('up', 150), ('down', 60)):
+        lpc = bifurcation.cycle_curve(MORRIS_LECAR, ('y', 'z'), (-0.1, 0.2), kind='lpc', intervals=30,
+                                      max_points=n, direction=direction)
+        print(direction, lpc.branches)
+        lpc.plot(ax=ax, color='C0', label='folds of cycles' if direction == 'up' else None, labels=False)
+    for b in hopf['GH']:
+        ax.plot(b.value, b.value2, 'o', color='red', markersize=5)
+        ax.annotate('GH', (b.value, b.value2), textcoords='offset points', xytext=(4, 4), fontsize=8)
+    ax.plot(0.0757, 0.1, 'o', color='black', markersize=4)
+    ax.plot(0.0846, 0.1, 'o', color='black', markersize=4)
+    ax.axhline(0.1, color='0.5', linewidth=0.8, linestyle=':')
+    ax.set_xlim(0.02, 0.2)
+    ax.set_ylim(0.06, 0.125)
+    save('bif_lpc', (5.0, 3.2))
+
+
+def bif_pp2():
+    """Bifurcation, automatic diagram: AUTO's predator-prey model PP2."""
+    from roadrunner_nitro import bifurcation
+    x = bifurcation.explore(PP2, 'p1', (0, 1), cycles=True, max_step=0.02)
+    ax = x.plot('fish')
+    ax.set_ylim(-0.1, 1.1)
+    save('bif_pp2', (5.5, 3.4))
+
+
+# ---------------------------------------------------------------- frequency response (Bode plots)
+
+LAG = """
+    J0: $X -> S1; k0*X
+    J1: S1 -> ; k1*S1
+    X = 2; k0 = 0.5; k1 = 0.3; S1 = 1
+"""
+SPRING = """
+    R1: -> x1; u - 2*z*wn*x1 - wn^2*x2
+    R2: -> x2; x1
+    u = 1; z = 0.1; wn = 2; x1 = 0; x2 = 0
+"""
+PATHWAY = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 0.5; k2 = 0.3; k3 = 0.1
+"""
+
+
+def bode_driven():
+    """Frequency response: the lag driven by a sinusoidal k0, input and output after the transient."""
+    w, a = 0.6, 0.05
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAG.replace('k0 = 0.5;', '') + '\n    k0 := 0.5 + a*sin(w*time)\n'
+                                          f'    a = {a}; w = {w}\n'))
+    res = r.simulate(0, 200, 8001, ['time', 'S1'])
+    t, s1 = res[:, 0], res[:, 1]
+    keep = t >= 150
+    fig, (a1, a2) = plt.subplots(2, 1, sharex=True)
+    a1.plot(t[keep], 0.5 + a * np.sin(w * t[keep]), color='C0')
+    a1.set_ylabel('input k0')
+    a2.plot(t[keep], s1[keep], color='C1')
+    a2.set_ylabel('output S1')
+    a2.set_xlabel('time')
+    late = s1[keep]
+    print('S1 amplitude', (late.max() - late.min()) / 2, 'mean', (late.max() + late.min()) / 2)
+    # the lag: from a peak of the input to the next peak of the output
+    tk = t[keep]
+    ip = tk[np.argmax(0.5 + a * np.sin(w * tk[tk < 150 + 2 * np.pi / w]))]
+    later = tk > ip
+    op = tk[later][np.argmax(s1[keep][later][tk[later] < ip + 2 * np.pi / w])]
+    print('input peak', ip, 'output peak', op, 'lag', op - ip)
+    for ax in (a1, a2):
+        ax.axvline(ip, color='0.5', linewidth=0.8, linestyle=':')
+        ax.axvline(op, color='0.5', linewidth=0.8, linestyle=':')
+    save('bode_driven', (5.5, 3.6))
+
+
+def bode_lag():
+    """Frequency response: the Bode plot of the first-order lag, with its corner frequency marked."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAG))
+    b = r.bode('k0', 'S1')
+    gain, ph = b.plot(title='')
+    for ax in (gain, ph):
+        ax.axvline(0.3, color='0.5', linewidth=0.8, linestyle=':')
+    save('bode_lag', (5.5, 4.4))
+
+
+def bode_pathway():
+    """Frequency response: the two-step pathway of chapter 4, input k1, outputs S1 and S2."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(PATHWAY))
+    b = r.bode('k1', ['S1', 'S2'])
+    b.plot(title='')
+    save('bode_pathway', (5.5, 4.4))
+
+
+def bode_spring():
+    """Frequency response: resonance of the damped oscillator for three damping ratios."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(SPRING))
+    axes = None
+    for z in (0.05, 0.2, 0.7):
+        r.setValue('z', z)
+        b = r.bode('u', 'x2', fmin=0.02, fmax=200, points=400)
+        if axes is None:
+            _, axes = plt.subplots(2, 1, sharex=True)
+        axes[0].semilogx(b.frequency, b.magnitude_db_of('x2'), label=rf'$\zeta$ = {z}')
+        axes[1].semilogx(b.frequency, b.phase_of('x2'), label=rf'$\zeta$ = {z}')
+    axes[0].set_ylabel('gain (dB)')
+    axes[1].set_ylabel('phase (degrees)')
+    axes[1].set_xlabel('frequency (rad / time)')
+    axes[0].legend(fontsize=8)
+    for ax in axes:
+        ax.grid(True, which='both', alpha=0.3)
+    save('bode_spring', (5.5, 4.4))
+
+
+def bode_rates():
+    """Frequency response: reaction rates as outputs of the lag."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAG))
+    b = r.bode('k0', ['S1', 'J1', 'J0'])
+    b.plot(title='')
+    save('bode_rates', (5.5, 4.4))
+
+
 if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == 'bode':
+        for name in sys.argv[2:]:
+            globals()['bode_' + name]()
+        sys.exit()
+    if len(sys.argv) > 1 and sys.argv[1] == 'bode':
+        for f in (bode_driven, bode_lag, bode_pathway, bode_spring, bode_rates):
+            f()
+        sys.exit()
+    if len(sys.argv) > 2 and sys.argv[1] == 'bif':
+        for name in sys.argv[2:]:
+            globals()['bif_' + name]()
+        sys.exit()
+    if len(sys.argv) > 1 and sys.argv[1] == 'bif':
+        for f in (bif_rate_balance, bif_switch, bif_continuation, bif_hopf, bif_cusp, bif_logistic, bif_lab2,
+                  bif_hopf_curve, bif_morris_lecar, bif_catalytic, bif_lpc, bif_pp2):
+            f()
+        sys.exit()
     basics_normal()
     basics_line()
     basics_landscape_1d()

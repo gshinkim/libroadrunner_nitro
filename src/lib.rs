@@ -12,6 +12,6 @@ pub mod sbml;
 #[cfg(test)]
 mod tape_bench;
 
-/// The engine's version in Cargo's form (1.0.0-rc.5): what `getVersionStr` reports in the C API, for programs
+/// The engine's version in Cargo's form (1.0.0-rc.6): what `getVersionStr` reports in the C API, for programs
 /// that link this crate directly.
 pub fn version_str() -> &'static str { env!("CARGO_PKG_VERSION") }

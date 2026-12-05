@@ -1,0 +1,369 @@
+\chapter{Frequency response and Bode plots}
+\label{ch:bode}
+
+A cell rarely sees a constant world. Signals rise and fall, nutrients come and go, and many inputs repeat: the
+day, the cell cycle, a pulsing hormone. The \emph{frequency response} of a model says how it passes on an input
+that rises and falls repeatedly. Slow changes may come through in full while fast ones are smoothed away, or a
+model may respond most strongly at one particular frequency. The \emph{Bode plot} shows this over a whole range of
+frequencies at once. The ideas come from control engineering, where they have long been used to analyse feedback
+systems, and they apply to biochemical networks as they stand \citep{ingalls2013}.
+
+\section{A sinusoidal input}
+\label{sec:bodeidea}
+
+Take the simplest model with some dynamics: $S_1$ is made at a rate $k_0 X$ and removed at a rate $k_1 S_1$,
+\[
+  X \rxnarrow{k_0 X} S_1 \rxnarrow{k_1 S_1}
+  \qquad
+  \frac{dS_1}{dt} = k_0 X - k_1 S_1 ,
+\]
+with $X = 2$, $k_0 = 0.5$ and $k_1 = 0.3$. At steady state $S_1 = k_0 X / k_1 = 3.33$. Now let the synthesis
+rate constant oscillate about its value, $k_0(t) = 0.5 + 0.05 \sin(\omega t)$ with $\omega = 0.6$. Once the
+transient has died away, $S_1$ oscillates too, at the same frequency (figure~\ref{fig:bodedriven}), but with two
+differences:
+
+\begin{itemize}
+  \item its \emph{amplitude}, 0.149, is 2.98 times the input's, 0.05: this ratio is the \emph{gain} at
+        $\omega = 0.6$;
+  \item its peaks come 1.85 time units after the input's: the output lags behind. As a fraction of the period,
+        $2\pi/\omega = 10.47$, the lag is the \emph{phase}, here $-63.4$ degrees (a lag is a negative phase).
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{bode_driven}
+\caption{The model driven by $k_0(t) = 0.5 + 0.05\sin(0.6\,t)$, after the transient. The output $S_1$ oscillates
+at the same frequency, with 2.98 times the amplitude and 1.85 time units later (dotted lines: a peak of the input
+and the next peak of the output).}
+\label{fig:bodedriven}
+\end{figure}
+
+Repeat this at other frequencies and the gain and the phase change. Slow oscillations of $k_0$ come through in
+full, with $S_1$ following them closely; fast ones are averaged out, because $S_1$ cannot rise and fall quickly
+enough to keep up. The model is a \emph{low-pass filter}. Plotting the gain and the phase against the frequency
+gives the Bode plot. It would be slow to compute by simulating at every frequency, and it is not necessary: for
+small oscillations it follows directly from the model's equations, as the next section shows.
+
+\section{The transfer function}
+\label{sec:bodetheory}
+
+\paragraph{Small changes about a steady state.} Write the model as $d\mathbf{x}/dt = \mathbf{f}(\mathbf{x}, u)$,
+with $\mathbf{x}$ the independent species and $u$ the input, a parameter or a boundary species. Near a steady
+state, a small change $\delta u$ in the input causes small changes $\delta\mathbf{x}$ in the species, which obey
+the linear equations
+\[
+  \frac{d\,\delta\mathbf{x}}{dt} = \mathbf{J}\,\delta\mathbf{x} + \mathbf{b}\,\delta u ,
+\]
+where $\mathbf{J} = \partial\mathbf{f}/\partial\mathbf{x}$ is the Jacobian (section~\ref{sec:bifstability}) and
+$\mathbf{b} = \partial\mathbf{f}/\partial u$ says how strongly the input acts on each rate of change.
+
+\paragraph{A sinusoidal input.} Let $\delta u = a\sin(\omega t)$. A linear system driven at one frequency settles,
+once its transients have died away, to an oscillation at that same frequency. It is easiest to work with the
+complex exponential $e^{i\omega t}$, whose imaginary part is the sine: trying $\delta\mathbf{x} =
+\mathbf{H}\,a\,e^{i\omega t}$ in the linear equations gives $i\omega\mathbf{H} = \mathbf{J}\mathbf{H} + \mathbf{b}$, so
+\[
+  \mathbf{H}(i\omega) = (i\omega\mathbf{I} - \mathbf{J})^{-1}\,\mathbf{b} ,
+\]
+where $\mathbf{I}$ is the identity matrix. $\mathbf{H}$ is the \emph{transfer function} from the input to the
+species. Each entry $H_j$ is a complex number, and
+the species oscillates as
+\[
+  \delta x_j(t) = |H_j(i\omega)|\, a \,\sin\bigl(\omega t + \arg H_j(i\omega)\bigr) :
+\]
+the gain is the modulus $|H_j|$ and the phase the argument $\arg H_j$.
+
+\paragraph{Reaction rates as outputs.} A reaction rate $v$ depends on the species, through its elasticities
+$\partial v/\partial\mathbf{x}$, a row vector, and may depend on the input directly. Its transfer function is
+\[
+  H_v(i\omega) = \frac{\partial v}{\partial u}
+    + \frac{\partial v}{\partial\mathbf{x}}\,(i\omega\mathbf{I} - \mathbf{J})^{-1}\,\mathbf{b} .
+\]
+
+\paragraph{In terms of the stoichiometry and the elasticities.} The rates of change come from the reactions:
+with $\mathbf{N}$ the stoichiometry matrix and $\mathbf{v}$ the vector of reaction rates, the species $\mathbf{s}$
+change as $d\mathbf{s}/dt = \mathbf{N}\,\mathbf{v}(\mathbf{s}, u)$. Where there are conservation laws, only some of
+the species are independent, $\mathbf{x}$, and $\mathbf{N} = \mathbf{L}\,\mathbf{N}_R$: the reduced stoichiometry
+matrix $\mathbf{N}_R$ holds the rows of the independent species, so $d\mathbf{x}/dt = \mathbf{N}_R\,\mathbf{v}$, and
+the link matrix $\mathbf{L}$ gives the change in every species from the change in the independent ones,
+$\delta\mathbf{s} = \mathbf{L}\,\delta\mathbf{x}$. Without conservation laws $\mathbf{N}_R = \mathbf{N}$ and
+$\mathbf{L} = \mathbf{I}$. Let $\boldsymbol{\varepsilon}_s = \partial\mathbf{v}/\partial\mathbf{s}$ be the
+(unscaled) elasticity matrix, with one row per reaction and one column per species, and
+$\boldsymbol{\varepsilon}_u = \partial\mathbf{v}/\partial u$ the vector of the reactions' elasticities to the input.
+By the chain rule
+\[
+  \mathbf{J} = \mathbf{N}_R\,\boldsymbol{\varepsilon}_s\,\mathbf{L} , \qquad
+  \mathbf{b} = \mathbf{N}_R\,\boldsymbol{\varepsilon}_u ,
+\]
+and the transfer functions to all the species and to all the reaction rates are
+\begin{align*}
+  \mathbf{H}_s(i\omega) &= \mathbf{L}\,\bigl(i\omega\mathbf{I} - \mathbf{N}_R\,\boldsymbol{\varepsilon}_s\,\mathbf{L}\bigr)^{-1}
+    \mathbf{N}_R\,\boldsymbol{\varepsilon}_u , \\
+  \mathbf{H}_v(i\omega) &= \boldsymbol{\varepsilon}_u + \boldsymbol{\varepsilon}_s\,\mathbf{H}_s(i\omega) .
+\end{align*}
+The input enters only through $\boldsymbol{\varepsilon}_u$, at the end. What comes before it depends on the network
+alone:
+\[
+  \mathbf{C}^s(i\omega) = \mathbf{L}\,\bigl(i\omega\mathbf{I} - \mathbf{N}_R\,\boldsymbol{\varepsilon}_s\,\mathbf{L}\bigr)^{-1}
+    \mathbf{N}_R , \qquad
+  \mathbf{C}^v(i\omega) = \mathbf{I} + \boldsymbol{\varepsilon}_s\,\mathbf{C}^s(i\omega) ,
+\]
+so that $\mathbf{H}_s = \mathbf{C}^s\boldsymbol{\varepsilon}_u$ and $\mathbf{H}_v = \mathbf{C}^v\boldsymbol{\varepsilon}_u$.
+These are frequency-dependent control coefficients \citep{ingalls2004}: at zero frequency $\mathbf{C}^s(0)$ and
+$\mathbf{C}^v(0)$ are the unscaled concentration and flux control coefficients of metabolic control analysis, and
+the two products are its response theorem, a response coefficient being a control coefficient times an
+elasticity. At other frequencies they say how strongly, and with what delay, a reaction whose rate is made to
+oscillate drives each species and each rate.
+
+\paragraph{The Bode plot} shows the gain and the phase against the frequency, both on logarithmic scales: the
+frequency on a log axis and the gain in \emph{decibels}, $20\log_{10}|H|$. A factor of 10 in the gain is 20~dB,
+a factor of 2 is 6~dB, and a factor of $\sqrt{2}$ is 3~dB. On these scales the gain of simple systems is made of
+nearly straight lines, which makes Bode plots quick to read.
+
+\paragraph{At zero frequency} the input changes infinitely slowly, and the model moves from one steady state to
+the next. Then $\mathbf{H}(0) = -\mathbf{J}^{-1}\mathbf{b}$, which is the derivative of the steady state with respect to the
+input: the unscaled response coefficient of control analysis (section~\ref{sec:mca} gives the scaled ones). The
+Bode plot extends it to inputs that change at every speed.
+
+roadrunner\_nitro computes $\mathbf{J}$, $\mathbf{b}$, the elasticities and $\partial v/\partial u$ exactly, from
+the model's equations, and solves $(i\omega\mathbf{I} - \mathbf{J})\,\mathbf{H} = \mathbf{b}$ at each frequency.
+
+\paragraph{Stability.} All this describes small oscillations about a \emph{stable} steady state. At an unstable
+one, the transfer function can still be computed, but the model does not stay near the steady state to oscillate
+about it, and the Bode plot means nothing; \code{bode} warns.
+
+\section{A first Bode plot}
+\label{sec:bodefirst}
+
+For the model of section~\ref{sec:bodeidea}, with $k_0$ as input and $S_1$ as output, $\mathbf{J}$ and $\mathbf{b}$ have a single entry each, $-k_1$ and $X$, so
+\[
+  H(i\omega) = \frac{X}{i\omega + k_1} , \qquad
+  |H| = \frac{X}{\sqrt{\omega^2 + k_1^2}} , \qquad
+  \arg H = -\arctan\frac{\omega}{k_1} .
+\]
+At $\omega = 0.6$ these are 2.98 and $-63.4$ degrees, the values of figure~\ref{fig:bodedriven}. In Python:
+
+\begin{lstlisting}[language=Python]
+import roadrunner_nitro as rn
+
+lag = rn.RoadRunner(rn.antimony_to_sbml('''
+    J0: $X -> S1; k0*X
+    J1: S1 -> ; k1*S1
+    X = 2; k0 = 0.5; k1 = 0.3; S1 = 1
+'''))
+b = lag.bode('k0', 'S1')          # input, output
+b.plot()
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bode_lag}
+\caption{The Bode plot of $S_1$'s response to $k_0$: flat gain at low frequency, a corner at $\omega = k_1 = 0.3$
+(dotted), then a fall of 20~dB per decade; the phase falls from 0 to $-90$ degrees, through $-45$ at the corner.}
+\label{fig:bodelag}
+\end{figure}
+
+The plot (figure~\ref{fig:bodelag}) has three parts:
+\begin{itemize}
+  \item At low frequency the gain is flat at $X/k_1 = 6.67$, or 16.5~dB: the steady-state response.
+  \item At the \emph{corner frequency} $\omega = k_1$ the gain is $1/\sqrt{2}$ of that, 3~dB lower, and the phase
+        is $-45$ degrees. The corner frequency is the inverse of the model's time scale, $1/k_1$.
+  \item Above the corner the gain falls by a factor of 10 for each factor of 10 in frequency, 20~dB per decade,
+        and the phase approaches $-90$ degrees.
+\end{itemize}
+
+The numbers are arrays. \code{b.frequency} holds the frequencies, and for each output \code{b.magnitude},
+\code{b.magnitude\_db} and \code{b.phase} hold the gain, the gain in decibels and the phase in degrees, one row
+per output; \code{b.magnitude\_db\_of('S1')} and the like select one output's row. At three frequencies, the
+corner among them:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+
+b = lag.bode('k0', 'S1', fmin=0.3, fmax=30, points=3)    # 0.3, 3 and 30
+print(b.frequency)
+print(b.magnitude_db_of('S1'))
+print(b.phase_of('S1'))
+low = 20 * np.log10(2 / 0.3)                             # zero-frequency gain
+print(round(low - b.magnitude_db_of('S1')[0], 3))        # 3 dB down at the corner
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+[ 0.3  3.  30. ]
+[ 13.46787486  -3.56503892 -23.52225945]
+[-45.         -84.28940686 -89.4270613 ]
+3.01
+\end{lstlisting}
+
+\section{A pathway of two steps}
+\label{sec:bodepathway}
+
+The two-step pathway of the calibration chapters (section~\ref{sec:running}), with $k_1$ as input:
+\[
+  X_0 \rxnarrow{k_1 X_0} S_1 \rxnarrow{k_2 S_1} S_2 \rxnarrow{k_3 S_2}
+\]
+with $X_0 = 10$, $k_1 = 0.5$, $k_2 = 0.3$ and $k_3 = 0.1$. $S_1$ responds as the lag above, with its corner at
+$k_2 = 0.3$. $S_2$ is made from $S_1$ and so filters the input twice:
+\[
+  H_{S_2}(i\omega) = \frac{X_0\,k_2}{(i\omega + k_2)(i\omega + k_3)} .
+\]
+Its gain has two corners, at $k_3 = 0.1$ and $k_2 = 0.3$, and falls by 40~dB per decade above both; its phase
+falls to $-180$ degrees (figure~\ref{fig:bodepathway}). Each step of a pathway adds a corner and up to 90
+degrees of lag. Several outputs can be given at once:
+
+\begin{lstlisting}[language=Python]
+pathway = rn.RoadRunner(rn.antimony_to_sbml('''
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 0.5; k2 = 0.3; k3 = 0.1
+'''))
+b = pathway.bode('k1', ['S1', 'S2'])
+b.plot()
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bode_pathway}
+\caption{The two-step pathway: $S_1$ and $S_2$ responding to $k_1$. $S_2$ has two corners, a fall of 40~dB per
+decade above them, and a phase that falls to $-180$ degrees.}
+\label{fig:bodepathway}
+\end{figure}
+
+The phase is \emph{unwrapped}: it is kept continuous along the frequencies, so a lag that grows past 180 degrees
+goes on to $-270$ (for three steps) rather than jumping back to $+90$. The phase at the lowest frequency lies
+between $-180$ and 180 degrees.
+
+\section{Resonance}
+\label{sec:boderesonance}
+
+Pathways without feedback only filter: their gain never rises above its value at zero frequency. A system that
+can oscillate by itself, such as one with negative feedback acting through several steps, can respond most
+strongly at a particular frequency: it \emph{resonates}. The classic example is the damped oscillator of
+mechanics, a mass on a spring with damping,
+\[
+  \ddot x + 2\zeta\omega_n\,\dot x + \omega_n^2\,x = u ,
+\]
+with natural frequency $\omega_n$ and damping ratio $\zeta$. Written as two first-order equations ($x_1 =
+\dot x$, $x_2 = x$) it can be simulated as a model:
+
+\begin{lstlisting}[language=Python]
+spring = rn.RoadRunner(rn.antimony_to_sbml('''
+    R1: -> x1; u - 2*z*wn*x1 - wn^2*x2
+    R2: -> x2; x1
+    u = 1; z = 0.1; wn = 2; x1 = 0; x2 = 0
+'''))
+b = spring.bode('u', 'x2', fmin=0.02, fmax=200, points=400)
+k = b.magnitude_of('x2').argmax()
+print('peak at w =', round(b.frequency[k], 2), 'gain', round(b.magnitude_db_of('x2')[k], 1), 'dB')
+b.plot()
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+peak at w = 1.98 gain 2.0 dB
+\end{lstlisting}
+
+Its transfer function is $H = 1/(\omega_n^2 - \omega^2 + 2i\zeta\omega_n\omega)$. With little damping the gain
+peaks close to $\omega_n$, at $\omega_n\sqrt{1 - 2\zeta^2}$, by a factor of $1/(2\zeta\sqrt{1 - \zeta^2})$ above its
+value at zero frequency: for $\zeta = 0.1$ and $\omega_n = 2$, at $\omega = 1.98$, five times higher, or 14~dB.
+The printout agrees: at zero frequency the gain is $1/\omega_n^2 = 0.25$, or $-12.0$~dB, and the peak, 2.0~dB, is
+14~dB above it.
+The phase falls from 0 to $-180$ degrees, through $-90$ at $\omega_n$. The less damping, the sharper and higher
+the peak; above $\zeta = 1/\sqrt{2} = 0.707$ there is none (figure~\ref{fig:bodespring}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bode_spring}
+\caption{The damped oscillator with $\omega_n = 2$ for three damping ratios $\zeta$. With little damping the gain peaks near $\omega_n$ and the phase drops sharply there; at $\zeta = 0.7$ there is no peak. Above
+the peak the gain falls by 40~dB per decade.}
+\label{fig:bodespring}
+\end{figure}
+
+A resonance in a Bode plot is also a warning about stability. The peak comes from a pair of complex eigenvalues
+close to the imaginary axis; as a parameter moves them closer the peak grows, and when they cross it the steady
+state becomes unstable and the model oscillates by itself: a Hopf point (section~\ref{sec:bifhopf}).
+
+\section{Reaction rates as outputs}
+\label{sec:boderates}
+
+Outputs can be reaction rates as well as species, in any mixture. In the first model, $J_1 = k_1 S_1$ follows
+$S_1$, while $J_0 = k_0 X$ depends on the input $k_0$ directly and responds to it at once, with no lag at any
+frequency:
+
+\begin{lstlisting}[language=Python]
+b = lag.bode('k0', ['S1', 'J1', 'J0'])
+print(b.outputs)
+print(b.phase[:, -1])     # at the highest frequency
+b.plot()
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+['S1', 'J1', 'J0']
+[-89.4270613 -89.4270613   0.       ]
+\end{lstlisting}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{bode_rates}
+\caption{Reaction rates as outputs: $J_1$ has the shape of $S_1$'s response, 10.5~dB lower ($20\log_{10} k_1$, with
+$k_1 = 0.3$), and the same phase, so their phase curves coincide; $J_0$ responds directly to its own rate
+constant, with a constant gain of $X = 2$ (6~dB) and no phase lag.}
+\label{fig:boderates}
+\end{figure}
+
+\section{The frequency range and units}
+\label{sec:bodeunits}
+
+By default the frequencies run from two decades below the model's slowest time scale to two decades above its
+fastest, read from the eigenvalues of the Jacobian at the steady state, at 200 frequencies spaced evenly on a
+log scale. \code{fmin}, \code{fmax} and \code{points} change them. Frequencies are \emph{angular}, in radians per
+unit of time, unless \code{hz=True}: then the range and the results are in cycles per unit of time, $f =
+\omega/2\pi$. The unit of time is the model's.
+
+\begin{lstlisting}[language=Python]
+b = lag.bode('k0', 'S1', fmin=0.001, fmax=10, points=50, hz=True)
+print(b.frequency[0], b.frequency[-1], b.hz)
+table = b.to_table()['S1']      # columns: frequency, gain (dB), phase
+print(table.shape)
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+0.001 10.0 True
+(50, 3)
+\end{lstlisting}
+
+\code{bode} first takes the model to its steady state, and leaves it there. \code{plot} draws the two panels and
+returns their axes; \code{plot(outputs=...)} chooses outputs, \code{db=False} plots the gain itself, and
+\code{axes=} draws on a pair of axes already made, for comparing models.
+
+\section{Checking a Bode plot by simulation}
+\label{sec:bodecheck}
+
+A good exercise for a class, and a check on any Bode plot, is to drive the input in a simulation, as in
+figure~\ref{fig:bodedriven}, and compare the amplitude of the output with the prediction. The input is made to
+oscillate by an assignment rule:
+
+\begin{lstlisting}[language=Python]
+w, a = 0.6, 0.05                      # the input's frequency and amplitude
+driven = rn.RoadRunner(rn.antimony_to_sbml('''
+    J0: $X -> S1; k0*X
+    J1: S1 -> ; k1*S1
+    X = 2; k1 = 0.3; S1 = 1
+    k0 := 0.5 + a*sin(w*time)
+    a = %g; w = %g
+''' % (a, w)))
+r = driven.simulate(0, 200, 4001, ['time', 'S1'])
+late = r[r[:, 0] > 120, 1]                           # after the transient
+measured = float(late.max() - late.min()) / 2
+predicted = float(lag.bode('k0', 'S1', fmin=w, fmax=10 * w, points=2).magnitude_of('S1')[0]) * a
+print(round(measured, 4), round(predicted, 4))
+\end{lstlisting}
+\begin{lstlisting}[style=out]
+0.1491 0.1491
+\end{lstlisting}
+
+The two agree when the input's amplitude is small. With a large one the model's nonlinearities show: the output
+is no longer a pure sine, and the Bode plot, which describes the linearised model, is only an approximation.
+
+\section{Compatibility with libroadrunner}
+\label{sec:bodelibrr}
+
+libroadrunner has a method for the same data, \code{getFrequencyResponse}, and roadrunner\_nitro keeps it with
+the same arguments, so existing programs run unchanged. It wraps the phase into the range 0 to 360 degrees,
+which makes the phase plot jump; \code{bode} keeps the phase continuous, as a Bode plot draws it, takes reaction
+rates as outputs, and chooses the frequency range from the model. From C, \code{bodeRun} in \code{rrc\_bode.h} returns the same data (section~\ref{sec:capibode}).

@@ -101,7 +101,7 @@ impl Model {
             let hh = if clipped { t1 - t } else { *h };
             if hh <= 1e-14 * t.abs().max(1.0) && !clipped { return None; }
             let fac = 1.0 / (hh * GAM);
-            // sparse LU on the precomputed fill pattern; dense partial pivoting if a pivot is weak
+            // sparse LU on the precomputed fill pattern; dense partial pivoting within blocks if a pivot is weak
             self.sp.load(jf, &self.jfull, ev, fac);
             if self.sp.factor(jf, lo, up) {
                 for (i, p) in pivf.iter_mut().enumerate() { *p = i; }
@@ -109,8 +109,7 @@ impl Model {
                 jf.fill(0.0);
                 for &(d, e, c) in &self.jfull { jf[d as usize] -= c * ev[e as usize]; }
                 for i in 0..nx { jf[i * nx + i] += fac; }
-                if !lu(jf, nx, pivf, 0.0) { *h = hh * ctl.shrink(hh, 0.25)?; rejected = true; w_stats[2] += 1; continue; }
-                lu_pattern(jf, nx, lo, up);
+                if !lu_btf(jf, nx, pivf, lo, up) { *h = hh * ctl.shrink(hh, 0.25)?; rejected = true; w_stats[2] += 1; continue; }
             }
             // stage 1
             for i in 0..nx { k[0][i] = f0[i] + hh * D[0] * fx[i]; }
@@ -177,9 +176,7 @@ impl Model {
         jf.fill(0.0);
         for &(d, e, c) in &self.jfull { jf[d as usize] -= c * jev[e as usize]; }
         for i in 0..nx { jf[i * nx + i] += fac; }
-        if !lu(jf, nx, pivf, 0.0) { return false; }
-        lu_pattern(jf, nx, lo, up);
-        true
+        lu_btf(jf, nx, pivf, lo, up)
     }
 
     /// One accepted BDF step from (t, w.s) towards t1 (never past it): variable-order (1-5) NDF in

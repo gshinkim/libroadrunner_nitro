@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod bif;
+pub mod bode;
 pub mod fit;
 pub mod types;
 pub mod utilities;

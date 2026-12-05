@@ -24,6 +24,7 @@ before, and use roadrunner_nitro where the extensions are needed.
 | libroadrunner's C API | `rrc_api.h`, `rrc_types.h`, `rrc_utilities.h` | Load SBML, simulate, steady states, metabolic control analysis, stochastic simulation: the functions of libroadrunner's C wrapper, so programs written for libroadrunner work unchanged | Stable |
 | Parameter estimation | `rrc_fit.h` (functions prefixed `fit`) | Fit models to data: PEtab problems or problems built in C, exact gradients, local and global optimizers, Fisher and profile-likelihood intervals, the bootstrap, prediction bands | Provisional in 1.0: may still change in 1.x |
 | Bifurcation analysis | `rrc_bif.h` (functions prefixed `bif`) | Follow steady states in a parameter, with their stability; locate and classify folds, branch points and Hopf points; switch branches; fold and Hopf curves in two parameters; periodic orbits and their bifurcations; automatic diagrams | Provisional in 1.0: may still change in 1.x |
+| Bode plots | `rrc_bode.h` (`bodeRun`) | The frequency response of a model at its steady state for Bode plots: gain (also in dB) and unwrapped phase of a species or reaction rate against a sinusoidal input on a parameter or boundary species, exact derivatives | Provisional in 1.0: may still change in 1.x |
 
 The libroadrunner headers are verbatim copies of libroadrunner's (Apache License 2.0, (C) University of Washington)
 and their descriptions are libroadrunner's; where those are wrong or need a warning, a note is added on the

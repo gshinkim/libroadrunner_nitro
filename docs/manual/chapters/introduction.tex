@@ -1,9 +1,12 @@
-\chapter{About roadrunner\_nitro}
+\chapter{About libroadrunner\_nitro}
 \label{ch:about}
 
-roadrunner\_nitro is an engine for simulating biochemical models written in SBML, the Systems Biology Markup
+libroadrunner\_nitro is an engine for simulating biochemical models written in SBML, the Systems Biology Markup
 Language. It does the same job as libroadrunner and is written in Rust. It needs neither libroadrunner nor libsbml:
-it reads SBML itself and compiles each model to native code when it loads.
+it reads SBML itself and compiles each model to native code when it loads. The names follow
+libroadrunner's: the project is libroadrunner\_nitro, its C library \code{libroadrunner\_nitro\_c\_api}, and its
+Python package \code{roadrunner\_nitro}, as libroadrunner's Python package is \code{roadrunner}. This manual
+calls the engine roadrunner\_nitro.
 
 It gives the same answers as libroadrunner on almost every model. Over the 1075 curated models of BioModels,
 time courses agree to a relative $10^{-5}$ on 959; where the two engines differ, the independent simulator
@@ -21,9 +24,15 @@ libroadrunner~2.11.
         towards the steady state when Newton's method alone fails.
   \item \textbf{Metabolic control analysis}: exact Jacobians, elasticities, flux and concentration control
         coefficients, computed from exact derivatives rather than finite differences.
+  \item \textbf{Frequency response}: Bode plots of species and reaction rates responding to a parameter or
+        boundary species, from the exact transfer function at the steady state.
   \item \textbf{Parameter estimation}: fitting models to data with exact gradients, local and global optimizers,
         priors, and confidence intervals from profile likelihood, the bootstrap and the Fisher information;
         problems can be built in Python or C, or read from PEtab files.
+  \item \textbf{Bifurcation analysis}: how the steady states and periodic orbits change with one or two
+        parameters, with their stability; folds, branch points and Hopf points, the codimension-two points on
+        their curves, and the bifurcations of periodic orbits, located and classified; whole diagrams built
+        automatically.
 \end{itemize}
 
 \paragraph{Not supported:} flux-balance models; fast reactions, which SBML Level~3 Version~2 removed; and fitting
@@ -58,12 +67,17 @@ touched and both can be used side by side.
 
 \section{About this manual}
 
-Chapter~\ref{ch:calibration} introduces model calibration: the ideas, the workflow, the terms and the running
-example that the later chapters use. Chapter~\ref{ch:installation} installs the Python package and the C library.
-Chapter~\ref{ch:simulation} covers
-simulation, steady states and control analysis from Python. Chapter~\ref{ch:fitting} covers parameter
-estimation, from a single call that fits one experiment to PEtab problems with many experiments.
-Chapter~\ref{ch:capi} shows the C library, and chapter~\ref{ch:differences} the differences from libroadrunner.
+The manual has four parts. Part~I, \emph{Simulation and analysis}, is this chapter, the installation of the
+Python package and the C library (chapter~\ref{ch:installation}), simulation, steady states and control analysis
+from Python (chapter~\ref{ch:simulation}), and frequency response and Bode plots (chapter~\ref{ch:bode}). Part~II, \emph{Model calibration}, introduces the ideas, the workflow
+and the terms (chapter~\ref{ch:calibration}), the basics of fitting (chapter~\ref{ch:basics}), and then parameter
+estimation in roadrunner\_nitro, from a single call that fits one experiment to PEtab problems with many
+experiments (chapter~\ref{ch:fitting}). Part~III, \emph{Bifurcation analysis}, introduces the ideas
+(chapter~\ref{ch:bifintro}), then shows how to compute how a model's steady states change with one parameter
+(chapter~\ref{ch:bifone}), and its oscillations and the curves of its bifurcations in two parameters
+(chapter~\ref{ch:biftwo}). Part~IV, \emph{Reference}, shows the C library, for simulation, Bode plots,
+fitting and bifurcation analysis (chapter~\ref{ch:capi}), and the differences from libroadrunner
+(chapter~\ref{ch:differences}).
 Appendix~\ref{ch:troubleshooting} lists common problems and their fixes, and appendix~\ref{ch:biomodels} the
 BioModels on which the engines differ.
 

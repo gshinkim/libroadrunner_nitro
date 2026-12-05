@@ -51,6 +51,9 @@
   belowskip=0.8em,
 }
 \lstdefinestyle{out}{backgroundcolor=\color{white}, frame=leftline, rulecolor=\color{gray}, keywordstyle={}, stringstyle={}, commentstyle={}}
+% printouts too wide for the page at the normal size (the bifurcation tables)
+\lstdefinestyle{outwide}{style=out, basicstyle=\ttfamily\scriptsize}
+\lstdefinestyle{outwider}{style=out, basicstyle=\ttfamily\tiny}
 
 % table columns: ragged right (code names do not stretch the spacing)
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
@@ -62,7 +65,10 @@
 \newcommand{\codeinner}[1]{\texttt{#1}\endgroup}
 \AtBeginDocument{\pdfstringdefDisableCommands{\def\code#1{#1}}}
 
-\title{\textbf{roadrunner\_nitro}\\[0.5em]\Large User manual\\[0.3em]\normalsize Simulation, steady states, sensitivity analysis and parameter estimation for SBML models}
+% a shorter underscore for the title, where the font's own \_ is as wide as a letter m
+\newcommand{\titleus}{\kern0.03em\rule[-0.08ex]{0.38em}{0.07ex}\kern0.03em}
+\title{\textbf{libroadrunner\titleus nitro}\\[0.5em]\Large User manual\\[0.3em]\normalsize Simulation, steady states, sensitivity analysis, parameter estimation and bifurcation analysis for SBML
+models}
 \author{Herbert Sauro and Gio Kim}
 \date{Draft, \today}
 
@@ -73,12 +79,23 @@
 \maketitle
 \tableofcontents
 
-\include{chapters/calibration}
-\include{chapters/basics}
+\part{Simulation and analysis}
 \include{chapters/introduction}
 \include{chapters/installation}
 \include{chapters/simulation}
+\include{chapters/frequency}
+
+\part{Model calibration}
+\include{chapters/calibration}
+\include{chapters/basics}
 \include{chapters/fitting}
+
+\part{Bifurcation analysis}
+\include{chapters/bifintro}
+\include{chapters/bifone}
+\include{chapters/biftwo}
+
+\part{Reference}
 \include{chapters/capi}
 \include{chapters/differences}
 
@@ -121,10 +138,41 @@ M.~Clerc.
 \newblock Standard particle swarm optimisation.
 \newblock Technical report, HAL open archive, hal-00764996, 2012.
 
+\bibitem[Dhooge et~al.(2003)Dhooge, Govaerts, and Kuznetsov]{dhooge2003}
+A.~Dhooge, W.~Govaerts, and Yu.~A. Kuznetsov.
+\newblock {MATCONT}: a {MATLAB} package for numerical bifurcation analysis of {ODEs}.
+\newblock \emph{ACM Transactions on Mathematical Software}, 29(2):141--164, 2003.
+
+\bibitem[Doedel(1981)]{doedel1981}
+E.~J. Doedel.
+\newblock {AUTO}: a program for the automatic bifurcation analysis of autonomous systems.
+\newblock \emph{Congressus Numerantium}, 30:265--284, 1981.
+
 \bibitem[Gao and Han(2012)]{gao2012}
 F.~Gao and L.~Han.
 \newblock Implementing the {Nelder-Mead} simplex algorithm with adaptive parameters.
 \newblock \emph{Computational Optimization and Applications}, 51(1):259--277, 2012.
+
+\bibitem[Ingalls(2013)]{ingalls2013}
+B.~P. Ingalls.
+\newblock \emph{Mathematical Modeling in Systems Biology: An Introduction}.
+\newblock MIT Press, Cambridge, MA, 2013.
+
+\bibitem[Ingalls(2004)]{ingalls2004}
+B.~P. Ingalls.
+\newblock A frequency domain approach to sensitivity analysis of biochemical networks.
+\newblock \emph{The Journal of Physical Chemistry B}, 108(3):1143--1152, 2004.
+
+\bibitem[Keller(1977)]{keller1977}
+H.~B. Keller.
+\newblock Numerical solution of bifurcation and nonlinear eigenvalue problems.
+\newblock In P.~H. Rabinowitz, editor, \emph{Applications of Bifurcation Theory}, pages 359--384. Academic Press,
+  New York, 1977.
+
+\bibitem[Kuznetsov(2004)]{kuznetsov2004}
+Yu.~A. Kuznetsov.
+\newblock \emph{Elements of Applied Bifurcation Theory}.
+\newblock Springer, New York, 3rd edition, 2004.
 
 \bibitem[Levenberg(1944)]{levenberg1944}
 K.~Levenberg.
@@ -136,10 +184,20 @@ D.~W. Marquardt.
 \newblock An algorithm for least-squares estimation of nonlinear parameters.
 \newblock \emph{Journal of the Society for Industrial and Applied Mathematics}, 11(2):431--441, 1963.
 
+\bibitem[Morris and Lecar(1981)]{morris1981}
+C.~Morris and H.~Lecar.
+\newblock Voltage oscillations in the barnacle giant muscle fiber.
+\newblock \emph{Biophysical Journal}, 35(1):193--213, 1981.
+
 \bibitem[Nelder and Mead(1965)]{nelder1965}
 J.~A. Nelder and R.~Mead.
 \newblock A simplex method for function minimization.
 \newblock \emph{The Computer Journal}, 7(4):308--313, 1965.
+
+\bibitem[Prigogine and Lefever(1968)]{prigogine1968}
+I.~Prigogine and R.~Lefever.
+\newblock Symmetry breaking instabilities in dissipative systems. {II}.
+\newblock \emph{The Journal of Chemical Physics}, 48(4):1695--1700, 1968.
 
 \bibitem[Schmiester et~al.(2021)]{schmiester2021}
 L.~Schmiester, Y.~Sch\"alte, F.~T. Bergmann, T.~Camba, E.~Dudkin, J.~Egert, F.~Fr\"ohlich, L.~Fuhrmann, A.~L.
@@ -154,6 +212,12 @@ R.~Storn and K.~Price.
 \newblock Differential evolution: a simple and efficient heuristic for global optimization over continuous
   spaces.
 \newblock \emph{Journal of Global Optimization}, 11(4):341--359, 1997.
+
+\bibitem[Strogatz(2015)]{strogatz2015}
+S.~H. Strogatz.
+\newblock \emph{Nonlinear Dynamics and Chaos: With Applications to Physics, Biology, Chemistry, and
+  Engineering}.
+\newblock Westview Press, Boulder, 2nd edition, 2015.
 
 \bibitem[Tanabe and Fukunaga(2013)]{tanabe2013}
 R.~Tanabe and A.~Fukunaga.

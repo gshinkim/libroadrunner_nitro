@@ -71,6 +71,22 @@ by simulation (`cycles`: period and amplitude, folds of cycles, period doublings
 parameters (`cycle_curve`), and builds a whole diagram automatically (`explore`). See the
 [bifurcation recipes](bifurcation.md) and the [API reference](api/bifurcation.md).
 
+## Bode plots
+
+`RoadRunner.bode` gives the frequency response of a model at its steady state: how strongly, and with what phase
+lag, an output (a species or a reaction rate) follows a small sinusoidal change of an input (a parameter or a
+boundary species). Exact derivatives; the phase is unwrapped, as Bode plots draw it.
+
+```python
+import roadrunner_nitro as rn
+
+lag = rn.RoadRunner(rn.antimony_to_sbml(model))   # the model above: X0 -> S1 ->, a first-order lag
+b = lag.bode('k1', 'S1')      # input, output (or a list of outputs); frequency range chosen from the model
+b.plot()                      # gain (dB) and phase (degrees) against log frequency
+```
+
+See the [Bode plot recipes](bode.md) and the [API reference](api/bode.md).
+
 ## Also
 
 - The [C API reference](../capi/), for using the same fitting and bifurcation analysis from C and other languages.

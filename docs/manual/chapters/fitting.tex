@@ -139,8 +139,8 @@ Nothing needs to be packed into a dictionary, and each call checks its input at 
         \code{add\_prior('k1', 'normal', 0.5, 0.05)} (section~\ref{sec:shortpriors}).
   \item \code{set\_variable(name)}: measurements against a model symbol instead of time, such as a substrate
         concentration or a dose (section~\ref{sec:xvar}).
-  \item \code{fit()}: the fit, with the options \code{n\_starts}, \code{seed}, \code{global\_method} and
-        \code{level} (section~\ref{sec:options}). It returns the result, a \code{ModelFit}
+  \item \code{fit()}: the fit, with the options \code{n\_starts}, \code{seed}, \code{global\_method},
+        \code{method}, \code{level} and \code{threads} (section~\ref{sec:options}). It returns the result, a \code{ModelFit}
         (section~\ref{sec:shortresult}).
 \end{itemize}
 
@@ -413,7 +413,11 @@ initial concentrations, doses or knockouts, are fitted together with \code{fit.P
 \code{n\_starts} (default 10) is the number of starting points of the multistart fit, and \code{seed} the random
 seed that places them. \code{global\_method} searches the whole range first with \code{'pso'}, \code{'de'} or
 \code{'shade'} (section~\ref{sec:optimizers}); \code{n\_starts} is then the number of the search's best points
-refined. \code{level} (default 0.95) is the confidence level of the intervals.
+refined. \code{method} chooses the local optimizer of each start (default \code{'auto'}; the others are in
+section~\ref{sec:optimizers}). \code{level} (default 0.95) is the confidence level of the intervals.
+\code{threads} is the number of cores the fit may use, and the profiles for the intervals after it; 0, the
+default, uses all of them. The same \code{seed} gives the same result whatever the number of threads, so
+limiting the cores changes only how long the fit takes.
 
 \subsection{The result}
 \label{sec:shortresult}
@@ -558,7 +562,8 @@ whatever the parameters are (figure~\ref{fig:bands}).
         simulated data sets (\code{n\_bootstrap}); the band is the middle 95\% of the 1000 fitted curves at each
         point, and \code{value} their median. It takes longer (0.3 seconds here) and stays valid when the model is
         far from linear in its parameters, or a parameter is poorly estimated. The bootstrap is kept in
-        \code{result.bootstrap\_result} and used again by later calls.
+        \code{result.bootstrap\_result} and used again by later calls. \code{threads} limits the cores it uses
+        (default 0: all).
 \end{itemize}
 
 For the first fit the two agree: at time 15 the bootstrap band is 23.16 to 24.37 (median 23.73). When they
@@ -1687,9 +1692,12 @@ optimizers. Conditions, starts, profile directions, bootstrap replicates and pop
 all cores by one work-stealing thread pool. On the Boehm problem (9 parameters), for example, the profiles of all
 parameters take 2.4~s and 1000 bootstrap replicates 23~s, on 10 cores.
 
-\paragraph{Limiting the cores.} Every method that runs in parallel takes \code{threads} (default 0: all cores).
-To limit every parallel run in a program at once, set the environment variable \code{RAYON\_NUM\_THREADS}
-before starting Python, e.g.\ \code{RAYON\_NUM\_THREADS=8}.
+\paragraph{Limiting the cores.} Every function that runs in parallel takes \code{threads}, the number of cores it
+may use (default 0: all): \code{fit\_model}, \code{ModelFitter.fit}, \code{prediction\_bands} with the
+bootstrap, and \code{Problem.fit} (multistart and the global searches alike), \code{Problem.profile} and
+\code{Problem.bootstrap}; in C, \code{fitSetOption(o, "threads", 8)}. The results do not depend on it: the
+same seed gives the same answer on 1 core or 20. To limit every parallel run in a program at once, set the
+environment variable \code{RAYON\_NUM\_THREADS} before starting Python, e.g.\ \code{RAYON\_NUM\_THREADS=8}.
 
 \paragraph{Memory.} Exact gradients integrate the sensitivities of every state to every estimated parameter,
 in every condition, so the working memory grows with the number of conditions, the number of states squared,

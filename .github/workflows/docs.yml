@@ -2,6 +2,7 @@
 #   /         docs/site/index.html (landing page)
 #   /capi/    the C API reference (Doxygen, capi/docs/Doxyfile)
 #   /python/  the Python fitting docs: recipes and API reference (MkDocs, docs/python/mkdocs.yml)
+#   /roadrunner_nitro_manual.pdf  the user manual (LaTeX, docs/manual/manual.tex)
 # Published for each release tag (v*), so the site matches a released version, and when started by hand
 # (Actions > docs > Run workflow). Pages must be set to "GitHub Actions" (Settings > Pages > Source).
 name: docs
@@ -44,12 +45,20 @@ jobs:
         run: |
           python -m pip install mkdocs==1.6.1 mkdocs-material==9.8.2 mkdocstrings==1.0.8 mkdocstrings-python==2.0.11
           NO_MKDOCS_2_WARNING=1 mkdocs build -f docs/python/mkdocs.yml
+      - name: Build the user manual (LaTeX; its figures are committed PDFs, so no Python or Rust is needed)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends latexmk lmodern texlive-latex-base \
+            texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended texlive-pictures
+          cd docs/manual
+          latexmk -pdf -interaction=nonstopmode -halt-on-error manual.tex
       - name: Assemble the site
         run: |
           mkdir -p site
           cp docs/site/index.html site/
           cp -r target/doc-capi/html site/capi
           cp -r target/doc-python-site site/python
+          cp docs/manual/manual.pdf site/roadrunner_nitro_manual.pdf
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

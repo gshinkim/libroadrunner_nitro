@@ -1,0 +1,194 @@
+diff --git a/src/model/dae.rs b/src/model/dae.rs
+index aca7c9c..10cef31 100644
+--- a/src/model/dae.rs
++++ b/src/model/dae.rs
+@@ -23,6 +23,7 @@ impl Model {
+         let get = |y: &NalgebraVec<f64>, o: &mut [f64]| for (i, x) in o.iter_mut().enumerate() { *x = y.get_index(i) };
+         let ctl = w.ctl;
+         let (mut t, mut q, mut steps, mut n, mut row) = (times[0], 0, 0, 0, true); // row: a variable-step row due after the events
++        macro_rules! segments { ($method:ident) => {
+         'seg: loop {
+             // a fresh problem per segment: events may have changed parameters and states
+             let (rr, rf) = (RefCell::new(w.rr.clone()), RefCell::new(w.rf.clone()));
+@@ -32,9 +33,15 @@ impl Model {
+                 self.rates_at(&hs, &mut rr.borrow_mut(), &mut v, x, t);
+                 self.rhs(&v, y);
+             };
++            let at = RefCell::new((vec![f64::NAN; nx], f64::NAN)); // (x, t) the entries in ev belong to
+             let jac = |x: &[f64], _p: &[f64], t: f64, u: &[f64], y: &mut [f64]| {
+                 let (mut v, mut ev) = (v.borrow_mut(), ev.borrow_mut());
+-                self.full_at_solver(&hs, &mut rf.borrow_mut(), &mut v, &mut ev, x, t);
++                let mut at = at.borrow_mut();
++                if at.1 != t || at.0[..] != x[..] { // diffsol asks column by column: evaluate once per (x, t)
++                    self.full_at_solver(&hs, &mut rf.borrow_mut(), &mut v, &mut ev, x, t);
++                    at.0.copy_from_slice(x);
++                    at.1 = t;
++                }
+                 y.fill(0.0);
+                 for &(d, e, c) in &self.jfull {
+                     let (i, k) = (d as usize / nx, d as usize % nx);
+@@ -50,7 +57,7 @@ impl Model {
+             // Algebraic equations always use BDF, even with stiff=false.
+             problem.ode_options.min_timestep = ctl.hmin.max(f64::EPSILON);
+             if ctl.max_steps > 0 { problem.ode_options.max_number_timesteps = MAX_STEPS * 10; }
+-            let Ok(mut solver) = problem.bdf::<NalgebraLU<f64>>() else { return false };
++            let Ok(mut solver) = problem.$method::<NalgebraLU<f64>>() else { return false };
+             let h0 = ctl.lim(if ctl.h0 > 0.0 { ctl.h0 } else { solver.state().h });
+             if h0 != solver.state().h { *solver.state_mut().h = h0; }
+             get(solver.state().y, &mut w.s); // consistent algebraic states
+@@ -145,9 +152,21 @@ impl Model {
+                 ta = tn;
+             }
+         }
++        } }
++        match diffsol_method() {
++            Some("tr_bdf2") => segments!(tr_bdf2),
++            Some("esdirk34") => segments!(esdirk34),
++            _ => segments!(bdf),
++        }
+     }
+ }
+ 
++/// EXPERIMENT: RRN_DIFFSOL=bdf|tr_bdf2|esdirk34 sends ODE time courses through diffsol too.
++pub(super) fn diffsol_method() -> Option<&'static str> {
++    static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("RRN_DIFFSOL").ok()).as_deref()
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/model/integrate.rs b/src/model/integrate.rs
+index f5b11ce..037b6c7 100644
+--- a/src/model/integrate.rs
++++ b/src/model/integrate.rs
+@@ -34,6 +34,13 @@ pub(super) fn bdf_change(d: &mut [f64], tmp: &mut [f64], nx: usize, order: usize
+     }
+ }
+ 
++/// A fixed pseudo-random sign per state component (test vectors that favour no direction).
++fn test_sign(j: usize) -> f64 { if (j as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 63 == 0 { 1.0 } else { -1.0 } }
++thread_local! { static TRACE_IT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
++/// Steps a Jacobian is kept at most (CVODE's msbj)
++const JAC_MAX_AGE: usize = 50;
++fn trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var_os("RRN_BDF_TRACE").is_some()) }
++
+ #[inline]
+ fn rms(n: usize, f: impl Fn(usize) -> f64) -> f64 { ((0..n).map(|i| f(i).powi(2)).sum::<f64>() / n.max(1) as f64).sqrt() }
+ 
+@@ -41,6 +48,9 @@ fn rms(n: usize, f: impl Fn(usize) -> f64) -> f64 { ((0..n).map(|i| f(i).powi(2)
+ /// rtol 1e-5 down (roadrunner's default is 1e-6) with roadrunner-level error; Rodas4 wins on small
+ /// or event-heavy models at looser tolerances.
+ pub(super) const BDF_BELOW_RTOL: f64 = 2e-5;
++/// Largest contraction factor of the simplified Newton iteration tolerated before the Jacobian is refreshed
++fn jac_check() -> usize { static A: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *A.get_or_init(|| std::env::var("RRN_JAC_CHECK").ok().and_then(|s| s.parse().ok()).unwrap_or(4)) }
++fn jac_stale() -> f64 { static A: std::sync::OnceLock<f64> = std::sync::OnceLock::new(); *A.get_or_init(|| std::env::var("RRN_JAC_STALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.5)) }
+ // Rodas4 (Hairer & Wanner), transformed coefficients.
+ const GAM: f64 = 0.25;
+ const A: [[f64; 5]; 5] = [
+@@ -252,7 +262,7 @@ impl Model {
+             let c = *h / BDF_ALPHA[k];
+             let converged = loop {
+                 if !*has_lu || (c * *lufac - 1.0).abs() > 0.3 || *nlu >= 20 {
+-                    if *jage >= 50 && !fresh_jac {
++                    if *jage >= JAC_MAX_AGE && !fresh_jac {
+                         self.full_at_solver(hist, rf, v, ev, yp, tn);
+                         jev.copy_from_slice(ev);
+                         *jage = 0;
+@@ -273,6 +283,7 @@ impl Model {
+                 let ntol = newton_tol.max(0.1 / BDF_ERR[k]);
+                 let (mut old, mut conv) = (0.0, false);
+                 for kk in 0..3 {
++                    TRACE_IT.with(|c| c.set(kk));
+                     self.rates_at(hist, rr, v, yn, tn);
+                     self.rhs(v, f);
+                     if !f.iter().all(|x| x.is_finite()) { break; }
+@@ -319,6 +330,7 @@ impl Model {
+                 *neq = 0;
+                 continue;
+             }
++            if trace() { eprintln!("TRACE t={tn:.17e} y={:?} h={:.3e} k={k} en={en:.3e} it={} crate={:.2e} jage={} fresh={} nef={nef} c/lu={:.3}", yn, *h, TRACE_IT.with(|c| c.get()), *crate_, *jage, fresh_jac, c * *lufac); }
+             break (tn, en);
+         };
+         let k = *order;
+@@ -339,6 +351,31 @@ impl Model {
+             self.full_at_solver(hist, rf, v, ev, y, ynew_t);
+             if !self.sens_step(st, ev, &rr[nx..nx + np], y, ynew_t, *h / BDF_ALPHA[k], k) { st.failed = true; }
+         }
++        // Is the Jacobian in the factorisation still good enough for Newton? With M = lufac I - J_old factored,
++        // the simplified Newton iteration contracts its error by M^-1 (J - J_old). Where the stiffness changes
++        // fast (a steep rate law switching on or off), J_old's stiff eigenvalues can be orders of magnitude off:
++        // the iteration then barely corrects the stiff direction while its corrections there look tiny, so the
++        // convergence test passes and the state drifts off the slow manifold undetected, until a refresh pulls it
++        // back (a jump). Estimate the contraction on one tolerance unit per component with fixed pseudo-random
++        // signs (x_j = +-1 / wt_j: all-positive x is parallel to the state, which on a slow manifold is blind to the
++        // very stiff mode that went stale) and take the current Jacobian when it exceeds jac_stale().
++        if *jage > 0 && *jage % jac_check() == 0 && *has_lu {
++            if sens.is_none() { self.full_at_solver(hist, rf, v, ev, y, ynew_t); }
++            dy.fill(0.0);
++            for &(dst, e, cf) in &self.jfull {
++                let (i, j) = (dst as usize / nx, dst as usize % nx);
++                dy[i] += cf * (ev[e as usize] - jev[e as usize]) * test_sign(j) / wt[j];
++            }
++            sparse_solve(pivf, lo, up, dy);
++            let rho = rms(nx, |i| dy[i] * wt[i]);
++            if trace() { eprintln!("STALE t={ynew_t:.6} rho={rho:.2e} jage={}", *jage); }
++            if !(rho <= jac_stale()) {
++                // due: the next step refactors with a Jacobian taken at its predicted state, as every refresh is
++                // (one taken here, at a state where a fractional power is near 0, can hold a huge finite entry)
++                *jage = JAC_MAX_AGE;
++                *has_lu = false;
++            }
++        }
+         if std::mem::replace(defer, false) { return Some(ynew_t); } // no growth right after an error failure
+         // CVODE's step/order choice: h ratios at orders k-1, k, k+1 with error biases 6, 6, 10
+         let eta = |e: f64, q: usize, bias: f64| 1.0 / ((bias * e).powf(1.0 / q as f64) + 1e-6);
+diff --git a/src/model/simulate.rs b/src/model/simulate.rs
+index d3db5f9..d2c5ee4 100644
+--- a/src/model/simulate.rs
++++ b/src/model/simulate.rs
+@@ -71,7 +71,9 @@ impl Model {
+         crate::rand::seed(w.rng.next_u64()); // distrib draws
+         w.rows.0.clear();
+         w.rows.1.clear();
+-        if self.alg.contains(&true) { return self.simulate_dae(w, times, rtol, atol, outs, out, step_out.map(|(t, _)| t)); }
++        if self.alg.contains(&true) || (dae::diffsol_method().is_some() && !w.ctl.nonstiff && self.dly.is_empty() && w.sens.is_none()) {
++            return self.simulate_dae(w, times, rtol, atol, outs, out, step_out.map(|(t, _)| t));
++        }
+         let (no, nt) = (outs.len(), times.len());
+         let ev = self.has_events() || !self.comps.is_empty(); // events, or switches in rate laws to stop at
+         let tend = times[nt - 1];
+diff --git a/tests/bdf_trace_tmp.rs b/tests/bdf_trace_tmp.rs
+new file mode 100644
+index 0000000..f6c5232
+--- /dev/null
++++ b/tests/bdf_trace_tmp.rs
+@@ -0,0 +1,13 @@
++use roadrunner_nitro::rr::RoadRunner;
++#[test]
++fn trace() {
++    let ant = "J0: $X0 -> S1; v0\nJ1: S1 -> ; k3*S1\nJ2: S1 -> S2; (k1*S1 - k_1*S2)*(1 + c*S2^q)\nJ3: S2 ->; k2*S2\nS1 = 0; S2 = 1; X0 = 1\nv0 = 8; k3 = 0\nk1 = 1; k_1 = 0\nc = 1;  q = 3\nk2 = 5;\n";
++    let sbml = antimony::sbml::write_sbml(&antimony::parse(ant).document);
++    let mut r = RoadRunner::new();
++    r.load_sbml(&sbml, None).unwrap();
++    r.set_value("init([X0])", 3.084452).unwrap();
++    for (k, v) in [("v0", 8.044355), ("k_1", 0.401413), ("c", std::env::var("C").ok().and_then(|s| s.parse().ok()).unwrap_or(3.842964)), ("q", 13.745426)] { r.set_value(k, v).unwrap(); }
++    r.start = 0.0; r.end = 2.5; r.points = 11;
++    let m = r.simulate().unwrap();
++    eprintln!("{:?}", m.data);
++}
+diff --git a/tests/bdf_trace_tmp2.rs b/tests/bdf_trace_tmp2.rs
+new file mode 100644
+index 0000000..a0310e0
+--- /dev/null
++++ b/tests/bdf_trace_tmp2.rs
+@@ -0,0 +1,9 @@
++use roadrunner_nitro::rr::RoadRunner;
++#[test]
++fn trace451() {
++    let mut r = RoadRunner::new();
++    r.load_sbml(&std::env::var("MODEL").unwrap(), None).unwrap();
++    r.start = 0.0; r.end = 100.0; r.points = 101;
++    let res = r.simulate().map(|_| ());
++    eprintln!("RESULT {res:?}");
++}
