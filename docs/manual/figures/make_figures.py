@@ -738,8 +738,8 @@ def bode_spring():
         b = r.bode('u', 'x2', fmin=0.02, fmax=200, points=400)
         if axes is None:
             _, axes = plt.subplots(2, 1, sharex=True)
-        axes[0].semilogx(b.frequency, b.magnitude_db_of('x2'), label=f'z = {z}')
-        axes[1].semilogx(b.frequency, b.phase_of('x2'), label=f'z = {z}')
+        axes[0].semilogx(b.frequency, b.magnitude_db_of('x2'), label=rf'$\zeta$ = {z}')
+        axes[1].semilogx(b.frequency, b.phase_of('x2'), label=rf'$\zeta$ = {z}')
     axes[0].set_ylabel('gain (dB)')
     axes[1].set_ylabel('phase (degrees)')
     axes[1].set_xlabel('frequency (rad / time)')

@@ -1,11 +1,6 @@
 \chapter{Frequency response and Bode plots}
 \label{ch:bode}
 
-% Pending (2026-12-04): the printouts and the figures made by RoadRunner.bode wait for a wheel with the Bode
-% code; figures/make_figures.py bode makes them. Until then those figures show a placeholder (\bodefigure).
-\newcommand{\bodefigure}[2]{\IfFileExists{figures/#1.pdf}{\includegraphics[width=#2]{#1}}%
-  {\fbox{\parbox{#2}{\centering\vspace{2cm}figure \texttt{#1} to come\vspace{2cm}}}}}
-
 A cell rarely sees a constant world. Signals rise and fall, nutrients come and go, and many inputs repeat: the
 day, the cell cycle, a pulsing hormone. The \emph{frequency response} of a model says how it passes on an input
 that rises and falls repeatedly. Slow changes may come through in full while fast ones are smoothed away, or a
@@ -161,7 +156,7 @@ b.plot()
 
 \begin{figure}[ht]
 \centering
-\bodefigure{bode_lag}{0.75\textwidth}
+\includegraphics[width=0.75\textwidth]{bode_lag}
 \caption{The Bode plot of $S_1$'s response to $k_0$: flat gain at low frequency, a corner at $\omega = k_1 = 0.3$
 (dotted), then a fall of 20~dB per decade; the phase falls from 0 to $-90$ degrees, through $-45$ at the corner.}
 \label{fig:bodelag}
@@ -188,10 +183,15 @@ b = lag.bode('k0', 'S1', fmin=0.3, fmax=30, points=3)    # 0.3, 3 and 30
 print(b.frequency)
 print(b.magnitude_db_of('S1'))
 print(b.phase_of('S1'))
-low = 20 * np.log10(2 / 0.3)                             # the gain at zero frequency
+low = 20 * np.log10(2 / 0.3)                             # zero-frequency gain
 print(round(low - b.magnitude_db_of('S1')[0], 3))        # 3 dB down at the corner
 \end{lstlisting}
-% printout pending
+\begin{lstlisting}[style=out]
+[ 0.3  3.  30. ]
+[ 13.46787486  -3.56503892 -23.52225945]
+[-45.         -84.28940686 -89.4270613 ]
+3.01
+\end{lstlisting}
 
 \section{A pathway of two steps}
 \label{sec:bodepathway}
@@ -222,7 +222,7 @@ b.plot()
 
 \begin{figure}[ht]
 \centering
-\bodefigure{bode_pathway}{0.75\textwidth}
+\includegraphics[width=0.75\textwidth]{bode_pathway}
 \caption{The two-step pathway: $S_1$ and $S_2$ responding to $k_1$. $S_2$ has two corners, a fall of 40~dB per
 decade above them, and a phase that falls to $-180$ degrees.}
 \label{fig:bodepathway}
@@ -256,19 +256,23 @@ k = b.magnitude_of('x2').argmax()
 print('peak at w =', round(b.frequency[k], 2), 'gain', round(b.magnitude_db_of('x2')[k], 1), 'dB')
 b.plot()
 \end{lstlisting}
-% printout pending
+\begin{lstlisting}[style=out]
+peak at w = 1.98 gain 2.0 dB
+\end{lstlisting}
 
 Its transfer function is $H = 1/(\omega_n^2 - \omega^2 + 2i\zeta\omega_n\omega)$. With little damping the gain
 peaks close to $\omega_n$, at $\omega_n\sqrt{1 - 2\zeta^2}$, by a factor of $1/(2\zeta\sqrt{1 - \zeta^2})$ above its
 value at zero frequency: for $\zeta = 0.1$ and $\omega_n = 2$, at $\omega = 1.98$, five times higher, or 14~dB.
+The printout agrees: at zero frequency the gain is $1/\omega_n^2 = 0.25$, or $-12.0$~dB, and the peak, 2.0~dB, is
+14~dB above it.
 The phase falls from 0 to $-180$ degrees, through $-90$ at $\omega_n$. The less damping, the sharper and higher
 the peak; above $\zeta = 1/\sqrt{2} = 0.707$ there is none (figure~\ref{fig:bodespring}).
 
 \begin{figure}[ht]
 \centering
-\bodefigure{bode_spring}{0.75\textwidth}
-\caption{The damped oscillator with $\omega_n = 2$ for three damping ratios. With little damping the gain peaks
-near $\omega_n$; at $\zeta = 0.7$ there is no peak.}
+\includegraphics[width=0.75\textwidth]{bode_spring}
+\caption{The damped oscillator with $\omega_n = 2$ for three damping ratios $\zeta$. With little damping the gain peaks near $\omega_n$ and the phase drops sharply there; at $\zeta = 0.7$ there is no peak. Above
+the peak the gain falls by 40~dB per decade.}
 \label{fig:bodespring}
 \end{figure}
 
@@ -289,14 +293,17 @@ print(b.outputs)
 print(b.phase[:, -1])     # at the highest frequency
 b.plot()
 \end{lstlisting}
-% printout pending
+\begin{lstlisting}[style=out]
+['S1', 'J1', 'J0']
+[-89.4270613 -89.4270613   0.       ]
+\end{lstlisting}
 
 \begin{figure}[ht]
 \centering
-\bodefigure{bode_rates}{0.75\textwidth}
+\includegraphics[width=0.75\textwidth]{bode_rates}
 \caption{Reaction rates as outputs: $J_1$ has the shape of $S_1$'s response, 10.5~dB lower ($20\log_{10} k_1$, with
-$k_1 = 0.3$); $J_0$
-responds directly to its own rate constant, with constant gain and no phase lag.}
+$k_1 = 0.3$), and the same phase, so their phase curves coincide; $J_0$ responds directly to its own rate
+constant, with a constant gain of $X = 2$ (6~dB) and no phase lag.}
 \label{fig:boderates}
 \end{figure}
 
@@ -315,7 +322,10 @@ print(b.frequency[0], b.frequency[-1], b.hz)
 table = b.to_table()['S1']      # columns: frequency, gain (dB), phase
 print(table.shape)
 \end{lstlisting}
-% printout pending
+\begin{lstlisting}[style=out]
+0.001 10.0 True
+(50, 3)
+\end{lstlisting}
 
 \code{bode} first takes the model to its steady state, and leaves it there. \code{plot} draws the two panels and
 returns their axes; \code{plot(outputs=...)} chooses outputs, \code{db=False} plots the gain itself, and
@@ -329,7 +339,7 @@ figure~\ref{fig:bodedriven}, and compare the amplitude of the output with the pr
 oscillate by an assignment rule:
 
 \begin{lstlisting}[language=Python]
-w, a = 0.6, 0.05                                     # frequency and amplitude of the input
+w, a = 0.6, 0.05                      # the input's frequency and amplitude
 driven = rn.RoadRunner(rn.antimony_to_sbml('''
     J0: $X -> S1; k0*X
     J1: S1 -> ; k1*S1
@@ -343,7 +353,9 @@ measured = float(late.max() - late.min()) / 2
 predicted = float(lag.bode('k0', 'S1', fmin=w, fmax=10 * w, points=2).magnitude_of('S1')[0]) * a
 print(round(measured, 4), round(predicted, 4))
 \end{lstlisting}
-% printout pending
+\begin{lstlisting}[style=out]
+0.1491 0.1491
+\end{lstlisting}
 
 The two agree when the input's amplitude is small. With a large one the model's nonlinearities show: the output
 is no longer a pure sine, and the Bode plot, which describes the linearised model, is only an approximation.
