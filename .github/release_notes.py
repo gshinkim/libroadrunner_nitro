@@ -30,7 +30,11 @@ def main(repo, tag, folder):
            '(versions 1 and 2) or a model and a data table, exact gradients (also through events that change '
            'species, parameters or compartment sizes), multistart with four local optimizers (trust-region least '
            'squares, Levenberg-Marquardt, L-BFGS-B, Nelder-Mead) and global optimizers, Fisher and profile '
-           'likelihood intervals, the bootstrap, priors, and residuals. Documentation: '
+           'likelihood intervals, the bootstrap, priors, and residuals. Bifurcation analysis '
+           '(`roadrunner_nitro.bifurcation`, `rrc_bif.h`): steady states followed in a parameter with their '
+           'stability, folds, branch points and Hopf points located and classified, fold and Hopf curves in two '
+           'parameters, periodic orbits and automatic diagrams. Bode plots (`RoadRunner.bode`, `rrc_bode.h`): the '
+           'frequency response at the steady state, exact. Documentation: '
            'https://hsauro.github.io/libroadrunner_nitro/', '']
     if candidate:
         out += ['**Release candidate for testing.** Please report problems as issues on this repository.', '']

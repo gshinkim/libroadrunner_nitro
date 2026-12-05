@@ -1373,7 +1373,7 @@ dependencies = [
 
 [[package]]
 name = "roadrunner_nitro"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "antimony-rs",
  "bifurcata",
@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "roadrunner_nitro_c_api"
-version = "1.0.0-rc.5"
+version = "1.0.0-rc.6"
 dependencies = [
  "antimony-rs",
  "libc",
