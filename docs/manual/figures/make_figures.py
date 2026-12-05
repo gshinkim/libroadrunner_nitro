@@ -663,7 +663,109 @@ def bif_pp2():
     save('bif_pp2', (5.5, 3.4))
 
 
+# ---------------------------------------------------------------- frequency response (Bode plots)
+
+LAG = """
+    J0: $X -> S1; k0*X
+    J1: S1 -> ; k1*S1
+    X = 2; k0 = 0.5; k1 = 0.3; S1 = 1
+"""
+SPRING = """
+    R1: -> x1; u - 2*z*wn*x1 - wn^2*x2
+    R2: -> x2; x1
+    u = 1; z = 0.1; wn = 2; x1 = 0; x2 = 0
+"""
+PATHWAY = """
+    J1: $X0 -> S1; k1*X0
+    J2: S1 -> S2;  k2*S1
+    J3: S2 -> ;    k3*S2
+    X0 = 10; S1 = 0; S2 = 0; k1 = 0.5; k2 = 0.3; k3 = 0.1
+"""
+
+
+def bode_driven():
+    """Frequency response: the lag driven by a sinusoidal k0, input and output after the transient."""
+    w, a = 0.6, 0.05
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAG.replace('k0 = 0.5;', '') + '\n    k0 := 0.5 + a*sin(w*time)\n'
+                                          f'    a = {a}; w = {w}\n'))
+    res = r.simulate(0, 200, 8001, ['time', 'S1'])
+    t, s1 = res[:, 0], res[:, 1]
+    keep = t >= 150
+    fig, (a1, a2) = plt.subplots(2, 1, sharex=True)
+    a1.plot(t[keep], 0.5 + a * np.sin(w * t[keep]), color='C0')
+    a1.set_ylabel('input k0')
+    a2.plot(t[keep], s1[keep], color='C1')
+    a2.set_ylabel('output S1')
+    a2.set_xlabel('time')
+    late = s1[keep]
+    print('S1 amplitude', (late.max() - late.min()) / 2, 'mean', (late.max() + late.min()) / 2)
+    # the lag: from a peak of the input to the next peak of the output
+    tk = t[keep]
+    ip = tk[np.argmax(0.5 + a * np.sin(w * tk[tk < 150 + 2 * np.pi / w]))]
+    later = tk > ip
+    op = tk[later][np.argmax(s1[keep][later][tk[later] < ip + 2 * np.pi / w])]
+    print('input peak', ip, 'output peak', op, 'lag', op - ip)
+    for ax in (a1, a2):
+        ax.axvline(ip, color='0.5', linewidth=0.8, linestyle=':')
+        ax.axvline(op, color='0.5', linewidth=0.8, linestyle=':')
+    save('bode_driven', (5.5, 3.6))
+
+
+def bode_lag():
+    """Frequency response: the Bode plot of the first-order lag, with its corner frequency marked."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAG))
+    b = r.bode('k0', 'S1')
+    gain, ph = b.plot(title='')
+    for ax in (gain, ph):
+        ax.axvline(0.3, color='0.5', linewidth=0.8, linestyle=':')
+    save('bode_lag', (5.5, 4.4))
+
+
+def bode_pathway():
+    """Frequency response: the two-step pathway of chapter 4, input k1, outputs S1 and S2."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(PATHWAY))
+    b = r.bode('k1', ['S1', 'S2'])
+    b.plot(title='')
+    save('bode_pathway', (5.5, 4.4))
+
+
+def bode_spring():
+    """Frequency response: resonance of the damped oscillator for three damping ratios."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(SPRING))
+    axes = None
+    for z in (0.05, 0.2, 0.7):
+        r.setValue('z', z)
+        b = r.bode('u', 'x2', fmin=0.02, fmax=200, points=400)
+        if axes is None:
+            _, axes = plt.subplots(2, 1, sharex=True)
+        axes[0].semilogx(b.frequency, b.magnitude_db_of('x2'), label=f'z = {z}')
+        axes[1].semilogx(b.frequency, b.phase_of('x2'), label=f'z = {z}')
+    axes[0].set_ylabel('gain (dB)')
+    axes[1].set_ylabel('phase (degrees)')
+    axes[1].set_xlabel('frequency (rad / time)')
+    axes[0].legend(fontsize=8)
+    for ax in axes:
+        ax.grid(True, which='both', alpha=0.3)
+    save('bode_spring', (5.5, 4.4))
+
+
+def bode_rates():
+    """Frequency response: reaction rates as outputs of the lag."""
+    r = rn.RoadRunner(rn.antimony_to_sbml(LAG))
+    b = r.bode('k0', ['S1', 'J1', 'J0'])
+    b.plot(title='')
+    save('bode_rates', (5.5, 4.4))
+
+
 if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == 'bode':
+        for name in sys.argv[2:]:
+            globals()['bode_' + name]()
+        sys.exit()
+    if len(sys.argv) > 1 and sys.argv[1] == 'bode':
+        for f in (bode_driven, bode_lag, bode_pathway, bode_spring, bode_rates):
+            f()
+        sys.exit()
     if len(sys.argv) > 2 and sys.argv[1] == 'bif':
         for name in sys.argv[2:]:
             globals()['bif_' + name]()
