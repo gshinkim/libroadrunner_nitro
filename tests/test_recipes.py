@@ -92,3 +92,21 @@ def test_bifurcation_recipes(tmp_path, monkeypatch):
                       ('GH', 0.891319), ('GH', 0.924255)]
     assert any(abs(b.value - 0.671593847479) < 1e-8 for b in ns['x']['Hopf'])
     assert {b.kind for b in ns['x'].branches} == {'equilibrium', 'cycle'}
+
+
+def test_bode_recipes(tmp_path, monkeypatch):
+    # the Bode plot recipes (docs/python/src/bode.md) run as written, in order, in one namespace
+    mpl = pytest.importorskip('matplotlib')
+    mpl.use('Agg')
+    import matplotlib.pyplot as plt
+    monkeypatch.chdir(tmp_path)
+    text = open(os.path.join(os.path.dirname(RECIPES), 'bode.md'), encoding='utf-8').read()
+    ns = {}
+    for i, code in enumerate(re.findall(r'```python\n(.*?)```', text, re.S)):
+        try:
+            exec(compile(code, f'bode.md block {i}', 'exec'), ns)
+        except Exception as e:  # noqa: BLE001
+            raise AssertionError(f'bode.md block {i} failed: {e!r}\n{code}') from e
+        plt.close('all')
+    # the simulation check says what the text says: the driven amplitude is the Bode gain times the input's
+    assert ns['measured'] == pytest.approx(ns['predicted'], rel=0.01)

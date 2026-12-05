@@ -40,6 +40,9 @@ nav:
   - Bifurcation analysis:
       - Recipes: bifurcation.md
       - API reference: api/bifurcation.md
+  - Bode plots:
+      - Recipes: bode.md
+      - API reference: api/bode.md
 
 extra_css:
   - stylesheets/extra.css

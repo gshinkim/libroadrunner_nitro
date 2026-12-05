@@ -798,6 +798,29 @@ class RoadRunner(object):
         return self._rr.getFrequencyResponse(startFrequency, numberOfDecades, numberOfPoints,
                                              parameterName, variableName, useDB, useHz)
 
+    def bode(self, input, outputs, fmin=None, fmax=None, points=200, hz=False):
+        """Bode data for a Bode plot at the steady state (the model is left there): the response of each output (a
+        floating species or a reaction rate; one id or a list) to a small sinusoidal change of ``input`` (a global
+        parameter or boundary species).
+
+        fmin, fmax: the frequency range (angular, or in Hz with ``hz=True``); by default two decades below the
+        slowest and above the fastest time scale of the model at its steady state. ``points``: frequencies, spaced
+        logarithmically. Returns a :class:`roadrunner_nitro.bode.Bode`: ``frequency``, ``magnitude``,
+        ``magnitude_db``, ``phase`` (degrees, unwrapped) and ``plot()``. Warns if the steady state is unstable.
+
+            b = r.bode('k1', 'S2')
+            b.plot()
+        """
+        from .bode import Bode
+        self._ran('bode')
+        outs = [outputs] if isinstance(outputs, str) else list(outputs)
+        b = Bode(self._rr._bode(input, outs, fmin or 0.0, fmax or 0.0, int(points), bool(hz)))
+        if b.unstable:
+            warnings.warn('the steady state is unstable (%d eigenvalue%s with positive real part): a Bode plot '
+                          'describes small oscillations about a stable steady state' % (b.unstable, '' if b.unstable == 1 else 's'),
+                          stacklevel=2)
+        return b
+
     def getReducedStoichiometryMatrix(self):
         return self._mat('getNrMatrix')
 
